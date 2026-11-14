@@ -752,10 +752,24 @@ async function syncFiscalCompany(overrides: Record<string, unknown> = {}) {
 
         <UFormField
           name="initial_service_order_number"
-          label="Número inicial de OS"
-          description="As novas ordens de serviço serão numeradas a partir deste valor."
           class="grid gap-2"
         >
+          <template #label>
+            <span class="inline-flex items-center gap-1.5">
+              Número inicial de OS
+              <UTooltip
+                :content="{ side: 'right' }"
+                :ui="{ content: 'h-auto max-w-xs whitespace-normal py-2' }"
+                text="As novas ordens de serviço serão numeradas a partir deste valor."
+              >
+                <UIcon
+                  name="i-lucide-info"
+                  class="size-4 text-muted cursor-help"
+                  aria-label="Como funciona o número inicial de OS"
+                />
+              </UTooltip>
+            </span>
+          </template>
           <UInput
             v-model.number="form.initial_service_order_number"
             type="number"
@@ -767,10 +781,24 @@ async function syncFiscalCompany(overrides: Record<string, unknown> = {}) {
 
         <UFormField
           name="commission_release_mode"
-          label="Liberação de comissão"
-          description="Vale para novas OS e para OS que ainda não tiveram comissão liberada. Conforme o recebimento: libera proporcional ao que o cliente pagou e o estorno desfaz a parte pendente. Integral ao gerar o pagamento: libera o valor total ao gerar o plano de pagamento e o estorno não desfaz."
           class="grid gap-2 mt-4"
         >
+          <template #label>
+            <span class="inline-flex items-center gap-1.5">
+              Liberação de comissão
+              <UTooltip
+                :content="{ side: 'right' }"
+                :ui="{ content: 'h-auto max-w-xs whitespace-normal py-2' }"
+                text="Vale para novas OS e para OS que ainda não tiveram comissão liberada. Conforme o recebimento: libera proporcional ao que o cliente pagou e o estorno desfaz a parte pendente. Integral ao gerar o pagamento: libera o valor total ao gerar o plano de pagamento e o estorno não desfaz."
+              >
+                <UIcon
+                  name="i-lucide-info"
+                  class="size-4 text-muted cursor-help"
+                  aria-label="Como funciona a liberação de comissão"
+                />
+              </UTooltip>
+            </span>
+          </template>
           <USelect
             v-model="form.commission_release_mode"
             :items="commissionReleaseModeOptions"
