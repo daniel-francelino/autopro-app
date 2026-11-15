@@ -46,20 +46,63 @@ function isPending(commission: ServiceOrderCommission) {
 const confirmingId = ref<string | null>(null)
 const payingId = ref<string | null>(null)
 
+// Conta bancária que paga a comissão: abre na conta padrão (a mesma que o servidor usaria sem escolha:
+// preferencial da organização, senão a 1ª ativa por nome) e pode ser trocada antes de confirmar.
+type PayAccountOption = { id: string, account_name?: string | null, bank_name?: string | null }
+const payAccounts = ref<PayAccountOption[]>([])
+const defaultPayAccountId = ref<string | undefined>(undefined)
+const selectedAccountId = ref<string | undefined>(undefined)
+const accountsLoading = ref(false)
+const accountsLoadFailed = ref(false)
+
+const accountOptions = computed(() =>
+  payAccounts.value.map(a => ({
+    value: a.id,
+    label: [a.account_name, a.bank_name].filter(Boolean).join(' — ') || 'Conta'
+  }))
+)
+
+async function loadPayAccounts() {
+  if (payAccounts.value.length || accountsLoading.value) return
+  accountsLoading.value = true
+  accountsLoadFailed.value = false
+  try {
+    const [list, defaultAccount] = await Promise.all([
+      $fetch<{ items: PayAccountOption[] }>('/api/bank-accounts', { query: { is_active: 'true', page_size: 100 } }),
+      $fetch<{ data?: PayAccountOption }>('/api/financial/commission-pay-account').catch(() => null)
+    ])
+    payAccounts.value = list.items ?? []
+    const defaultId = defaultAccount?.data?.id
+    defaultPayAccountId.value = defaultId && payAccounts.value.some(a => a.id === defaultId)
+      ? defaultId
+      : payAccounts.value[0]?.id
+    // Só preenche se o usuário ainda não escolheu outra enquanto carregava.
+    if (!selectedAccountId.value) selectedAccountId.value = defaultPayAccountId.value
+  } catch {
+    accountsLoadFailed.value = true
+  } finally {
+    accountsLoading.value = false
+  }
+}
+
 function requestPay(id: string) {
   confirmingId.value = id
+  selectedAccountId.value = defaultPayAccountId.value
+  void loadPayAccounts()
 }
 
 async function confirmPaySingle() {
   if (!confirmingId.value) return
   const id = confirmingId.value
+  const accountId = selectedAccountId.value
+  if (!accountId) return
   payingId.value = id
   confirmingId.value = null
 
   try {
     const res = await $fetch<{ data?: unknown }>('/api/financial/pay-commissions-bulk', withOrigin('os_detail', {
       method: 'POST',
-      body: { registroIds: [id] }
+      body: { registroIds: [id], contaBancariaId: accountId }
     }))
     const summary = summarizeCommissionBulkResult('pay', res?.data, [id])
     if (summary.severity === 'success') {
@@ -149,14 +192,35 @@ async function confirmPaySingle() {
       title="Confirmar pagamento"
       confirm-label="Pagar comissão"
       confirm-color="success"
+      :confirm-disabled="accountsLoading || !selectedAccountId"
       @update:open="confirmingId = null"
       @confirm="confirmPaySingle"
     >
       <template #description>
-        <p class="text-sm text-muted">
-          Deseja registrar o pagamento desta comissão? O valor será debitado da
-          conta bancária ativa da organização.
-        </p>
+        <div class="space-y-3">
+          <p class="text-sm text-muted">
+            Deseja registrar o pagamento desta comissão? O valor será debitado da
+            conta bancária selecionada abaixo.
+          </p>
+          <UFormField label="Conta bancária">
+            <USelect
+              v-model="selectedAccountId"
+              :items="accountOptions"
+              value-key="value"
+              label-key="label"
+              placeholder="Selecione a conta"
+              :loading="accountsLoading"
+              :disabled="accountsLoading || !accountOptions.length"
+              class="w-full"
+            />
+          </UFormField>
+          <p v-if="accountsLoadFailed" class="text-xs text-error">
+            Não foi possível carregar as contas bancárias. Feche e tente novamente.
+          </p>
+          <p v-else-if="!accountsLoading && !accountOptions.length" class="text-xs text-error">
+            Nenhuma conta bancária ativa encontrada. Configure uma conta antes de pagar comissões.
+          </p>
+        </div>
       </template>
     </AppConfirmModal>
   </div>
