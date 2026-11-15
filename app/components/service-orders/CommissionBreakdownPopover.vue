@@ -1,10 +1,17 @@
 <script setup lang="ts">
 import { formatCurrency } from '~/utils/service-orders'
+import {
+  formatCommissionFormula,
+  getCommissionCalcRows,
+  type CommissionLineCalc
+} from '~/utils/commission-calc'
 
 export type CommissionBreakdownLine = {
   label: string
   sublabel?: string | null
   amount: number
+  /** Passo a passo do cálculo (quando disponível). */
+  calc?: CommissionLineCalc
 }
 
 defineProps<{
@@ -30,7 +37,7 @@ const open = ref(false)
 
     <template #content>
       <div
-        class="w-64 p-3"
+        class="w-80 p-3"
         @mouseenter="open = true"
         @mouseleave="open = false"
       >
@@ -48,23 +55,43 @@ const open = ref(false)
           {{ emptyMessage ?? 'Nenhuma comissão calculada' }}
         </div>
 
-        <div v-else class="space-y-2">
+        <div v-else class="max-h-[60vh] space-y-3 overflow-y-auto pr-1">
           <div
             v-for="(line, i) in lines"
             :key="i"
-            class="flex items-start justify-between gap-3"
+            class="space-y-1.5"
           >
-            <div class="min-w-0 flex-1">
-              <p class="truncate text-sm font-medium text-highlighted">
-                {{ line.label }}
-              </p>
-              <p v-if="line.sublabel" class="mt-0.5 text-xs text-muted">
-                {{ line.sublabel }}
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-sm font-medium text-highlighted">
+                  {{ line.label }}
+                </p>
+                <p v-if="line.sublabel" class="mt-0.5 text-xs text-muted">
+                  {{ line.sublabel }}<template v-if="line.calc?.ruleName"> · {{ line.calc.ruleName }}</template>
+                </p>
+              </div>
+              <span class="shrink-0 text-sm font-semibold text-info">
+                {{ formatCurrency(line.amount) }}
+              </span>
+            </div>
+
+            <div
+              v-if="line.calc"
+              class="space-y-0.5 rounded-md bg-elevated/50 px-2 py-1.5 text-[11px] text-muted"
+            >
+              <div
+                v-for="(row, r) in getCommissionCalcRows(line.calc)"
+                :key="r"
+                class="flex items-center justify-between gap-3"
+                :class="row.strong ? 'font-medium text-default' : ''"
+              >
+                <span>{{ row.label }}</span>
+                <span class="tabular-nums">{{ formatCurrency(row.value) }}</span>
+              </div>
+              <p class="pt-0.5 font-medium text-highlighted">
+                {{ formatCommissionFormula(line.calc, line.amount) }}
               </p>
             </div>
-            <span class="shrink-0 text-sm font-semibold text-info">
-              {{ formatCurrency(line.amount) }}
-            </span>
           </div>
         </div>
 

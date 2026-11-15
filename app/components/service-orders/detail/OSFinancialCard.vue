@@ -33,7 +33,7 @@ const estimatedProfit = computed(() =>
       </div>
     </template>
 
-    <div class="space-y-4">
+    <div class="@container space-y-4">
       <div class="rounded-2xl bg-primary/8 p-4 text-center">
         <p class="flex items-center justify-center gap-1.5 text-sm text-muted">
           <UIcon
@@ -47,7 +47,7 @@ const estimatedProfit = computed(() =>
         </p>
       </div>
 
-      <div class="grid grid-cols-2 gap-3 text-center">
+      <div class="grid grid-cols-2 gap-3 text-center @xl:grid-cols-4">
         <div class="rounded-xl bg-elevated/70 p-3">
           <p
             class="flex items-center justify-center gap-1.5 text-xs uppercase tracking-wide text-muted"
@@ -97,7 +97,7 @@ const estimatedProfit = computed(() =>
         </div>
       </div>
 
-      <div class="grid grid-cols-2 gap-4">
+      <div class="grid grid-cols-1 gap-4 @md:grid-cols-2">
         <UFormField>
           <template #label>
             <span class="flex items-center gap-1.5">

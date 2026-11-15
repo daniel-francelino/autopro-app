@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import type { DropdownMenuItem } from '@nuxt/ui'
 import { ActionCode } from '~/constants/action-codes'
+import { buildEmployeeCommissionPdf } from '~/utils/commission-pdf'
+import { toCommissionLineCalc } from '~/utils/commission-calc'
 import type { ServiceOrderDetailFull, ServiceOrderCommissionManualAdjustmentLogEntry } from '~/types/service-orders'
 import {
   computeServiceOrderCommissionBreakdown,
@@ -139,7 +142,8 @@ const responsiblesInfo = computed<ResponsibleInfo[]>(() => {
       item_breakdown.push({
         label: item.description || item.name || `Item ${itemIndex + 1}`,
         sublabel: formatCommissionRuleSublabel(c),
-        amount: c.amount
+        amount: c.amount,
+        calc: toCommissionLineCalc(c) ?? undefined
       })
     }
 
@@ -328,16 +332,97 @@ async function confirmRemoveOverride() {
     overrideSubmittingEmployeeId.value = null
   }
 }
+
+// ─── Ações do card (menu ⋯) ────────────────────────────────────────────────────
+
+const exportingEmployeeId = ref<string | null>(null)
+
+async function exportCommissionPdf(assignee: ResponsibleInfo) {
+  if (exportingEmployeeId.value) return
+  exportingEmployeeId.value = assignee.employee_id
+  try {
+    const blob = await buildEmployeeCommissionPdf({
+      orderNumber: props.order.number ?? null,
+      employeeName: assignee.name ?? 'Funcionário',
+      overridePlanName: assignee.override ? (assignee.override.override_commission_plan_name ?? 'configuração removida') : null,
+      lines: assignee.item_breakdown,
+      total: assignee.commission_amount
+    })
+    const safeName = (assignee.name ?? 'funcionario').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `comissao_OS${props.order.number ?? ''}_${safeName}.pdf`
+    anchor.click()
+    URL.revokeObjectURL(url)
+  } catch {
+    toast.add({ title: 'Erro ao exportar PDF da comissão', color: 'error' })
+  } finally {
+    exportingEmployeeId.value = null
+  }
+}
+
+function getActionItems(assignee: ResponsibleInfo): DropdownMenuItem[][] {
+  const busy = !!overrideSubmittingEmployeeId.value
+  const manage: DropdownMenuItem[] = []
+
+  if (props.canUpdate && assignee.has_commission_plan && !assignee.has_paid_commission) {
+    manage.push({ label: 'Recalcular', icon: 'i-lucide-refresh-cw', onSelect: () => requestRecalculate(assignee) })
+  }
+  if (canRegenerate.value && assignee.has_commission_plan && assignee.has_paid_commission) {
+    manage.push({ label: 'Estornar e regerar', icon: 'i-lucide-rotate-ccw', onSelect: () => requestRecalculate(assignee, 'regenerate') })
+  }
+  if (props.canUpdate && assignee.has_commission_plan) {
+    manage.push({
+      label: assignee.override ? 'Trocar comissão' : 'Aplicar comissão diferente',
+      icon: 'i-lucide-sparkles',
+      color: 'warning',
+      disabled: busy,
+      onSelect: () => requestApplyOverride(assignee)
+    })
+  }
+  if (props.canUpdate && assignee.override) {
+    manage.push({
+      label: 'Remover comissão manual',
+      icon: 'i-lucide-undo-2',
+      color: 'error',
+      disabled: busy,
+      onSelect: () => requestRemoveOverride(assignee)
+    })
+  }
+
+  const items: DropdownMenuItem[][] = [[
+    {
+      label: 'Exportar PDF',
+      icon: 'i-lucide-file-down',
+      disabled: exportingEmployeeId.value === assignee.employee_id,
+      onSelect: () => { void exportCommissionPdf(assignee) }
+    }
+  ]]
+  if (manage.length) items.push(manage)
+  return items
+}
 </script>
 
 <template>
   <UCard variant="subtle">
     <template #header>
-      <div class="flex items-center gap-2">
-        <UIcon name="i-lucide-user-round-cog" class="size-4 text-primary" />
-        <h3 class="font-semibold text-highlighted">
-          Responsáveis e comissão
-        </h3>
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2">
+          <UIcon name="i-lucide-user-round-cog" class="size-4 text-primary" />
+          <h3 class="font-semibold text-highlighted">
+            Responsáveis e comissão
+          </h3>
+        </div>
+
+        <div v-if="responsiblesInfo.length" class="text-right">
+          <p class="text-[11px] uppercase tracking-wide text-muted">
+            Total estimado
+          </p>
+          <p class="text-base font-semibold leading-tight text-success">
+            {{ formatCurrency(totalCommissionAmount) }}
+          </p>
+        </div>
       </div>
     </template>
 
@@ -364,14 +449,32 @@ async function confirmRemoveOverride() {
           :key="assignee.employee_id"
           class="flex flex-col overflow-hidden rounded-xl border border-default bg-default shadow-xs"
         >
-          <div class="relative h-14 bg-primary/15" />
+          <div class="relative h-14 bg-primary/15">
+            <UDropdownMenu
+              :items="getActionItems(assignee)"
+              :content="{ align: 'end' }"
+            >
+              <UButton
+                icon="i-lucide-ellipsis-vertical"
+                color="neutral"
+                variant="ghost"
+                size="sm"
+                class="absolute right-2 top-2"
+                aria-label="Ações da comissão"
+                :loading="exportingEmployeeId === assignee.employee_id || overrideSubmittingEmployeeId === assignee.employee_id"
+              />
+            </UDropdownMenu>
+          </div>
 
           <div class="-mt-8 flex flex-col items-center px-4 text-center">
-            <UAvatar
-              :text="getInitials(assignee.name)"
-              size="3xl"
-              class="ring-4 ring-default bg-primary/10 text-primary font-semibold"
-            />
+            <div class="rounded-full bg-default p-1 shadow-sm">
+              <UAvatar
+                :text="getInitials(assignee.name)"
+                size="3xl"
+                class="font-semibold text-primary"
+                :style="{ backgroundColor: 'color-mix(in srgb, var(--ui-primary) 18%, var(--ui-bg))' }"
+              />
+            </div>
             <h4 class="mt-2 max-w-full truncate text-sm font-semibold text-highlighted">
               {{ assignee.name ?? "Funcionário não encontrado" }}
             </h4>
@@ -424,74 +527,21 @@ async function confirmRemoveOverride() {
             >
               <button
                 type="button"
-                class="w-full rounded-lg bg-elevated/60 py-2 transition"
-                :class="assignee.item_breakdown.length ? 'cursor-pointer hover:bg-elevated' : 'cursor-default'"
+                class="w-full py-1"
+                :class="assignee.item_breakdown.length ? 'cursor-pointer' : 'cursor-default'"
               >
                 <p class="text-lg font-semibold text-highlighted">
                   {{ formatCurrency(assignee.commission_amount) }}
                 </p>
                 <p class="text-xs text-muted">
-                  Comissão
+                  Comissão estimada
                 </p>
               </button>
             </ServiceOrdersCommissionBreakdownPopover>
           </div>
 
-          <div class="mt-auto flex flex-wrap items-center justify-center gap-2 p-4">
-            <UButton
-              v-if="canUpdate && assignee.has_commission_plan && !assignee.has_paid_commission"
-              size="xs"
-              color="neutral"
-              variant="soft"
-              icon="i-lucide-refresh-cw"
-              label="Recalcular"
-              @click="requestRecalculate(assignee)"
-            />
-            <UButton
-              v-if="canRegenerate && assignee.has_commission_plan && assignee.has_paid_commission"
-              size="xs"
-              color="neutral"
-              variant="soft"
-              icon="i-lucide-rotate-ccw"
-              label="Estornar e regerar"
-              @click="requestRecalculate(assignee, 'regenerate')"
-            />
-            <UButton
-              v-if="canUpdate && assignee.has_commission_plan"
-              size="xs"
-              color="warning"
-              variant="outline"
-              icon="i-lucide-sparkles"
-              :label="assignee.override ? 'Trocar comissão' : 'Aplicar comissão diferente'"
-              :loading="overrideSubmittingEmployeeId === assignee.employee_id"
-              :disabled="!!overrideSubmittingEmployeeId"
-              @click="requestApplyOverride(assignee)"
-            />
-            <UButton
-              v-if="canUpdate && assignee.override"
-              size="xs"
-              color="error"
-              variant="outline"
-              icon="i-lucide-rotate-ccw"
-              label="Remover"
-              :loading="overrideSubmittingEmployeeId === assignee.employee_id"
-              :disabled="!!overrideSubmittingEmployeeId"
-              @click="requestRemoveOverride(assignee)"
-            />
-          </div>
+          <div class="pb-4" />
         </article>
-      </div>
-
-      <div
-        v-if="responsiblesInfo.length"
-        class="rounded-xl border border-success/20 bg-success/10 p-4"
-      >
-        <p class="text-xs uppercase tracking-wide text-success/80">
-          Total de comissão estimada
-        </p>
-        <p class="mt-1 text-lg font-semibold text-success">
-          {{ formatCurrency(totalCommissionAmount) }}
-        </p>
       </div>
     </div>
   </UCard>

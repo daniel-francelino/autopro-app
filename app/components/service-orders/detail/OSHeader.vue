@@ -232,7 +232,6 @@ const canEdit = computed(() =>
             :aria-expanded="historyOpen ? 'true' : 'false'"
             @click="emit('toggle-history')"
           />
-
         </div>
       </div>
     </div>

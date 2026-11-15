@@ -194,6 +194,26 @@ describe('computeEmployeeOrderCommission', () => {
     )
     expect(result.total).toBe(5)
   })
+  it('exposes the intermediate calculation (calc) consistent with the amount', () => {
+    const result = computeEmployeeOrderCommission(
+      [rule({ is_default: true, commission_base: 'profit', commission_amount: 10 })],
+      [item({ total: 100, cost: 40 }), item({ total: 100, cost: 0 })],
+      { discount: 20, totalTaxesAmount: 10 }
+    )
+    // desconto/impostos rateados 50/50 entre os 2 itens elegíveis
+    const first = result.perItem[0]!
+    expect(first.calc).toEqual({
+      quantity: 1,
+      itemTotal: 100,
+      discount: 10,
+      taxes: 5,
+      revenue: 90,
+      itemCost: 40,
+      profit: 45
+    })
+    expect(first.amount).toBe(4.5) // 10% de 45
+    expect(result.perItem[1]!.calc.profit).toBe(85) // 100 - 10 - 0 - 5
+  })
   it('fixed amount multiplies by quantity', () => {
     expect(computeEmployeeOrderCommission([fixedDefault(20)], [item({ total: 400, quantity: 4 })], ctx).total).toBe(80)
   })

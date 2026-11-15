@@ -214,9 +214,30 @@ export interface CommissionOrderItemInput {
   quantity: number
 }
 
+/**
+ * Intermediate numbers behind one item's commission, exposed so the UI/PDF can
+ * show the calculation step by step. Purely informational: computed from the same
+ * values as `amount`, never fed back into it.
+ */
+export interface CommissionItemCalc {
+  quantity: number
+  /** Item total, already quantity-multiplied (before discount). */
+  itemTotal: number
+  /** This item's share of the order discount (prorated over the employee's eligible items). */
+  discount: number
+  /** This item's share of the order taxes (same proration). */
+  taxes: number
+  /** itemTotal − discount. */
+  revenue: number
+  itemCost: number
+  /** max(0, revenue − itemCost − taxes). */
+  profit: number
+}
+
 export interface CommissionOrderItemResult {
   amount: number
   rule: ResolvedCommissionRule
+  calc: CommissionItemCalc
 }
 
 export interface EmployeeOrderCommissionResult {
@@ -285,9 +306,18 @@ export function computeEmployeeOrderCommission(
     const profit = Math.max(0, revenue - item.cost - itemTaxes)
 
     const amount = computeCommissionAmount(rule, { revenue, profit, quantity })
-    allMatches[index] = { amount, rule }
+    const calc: CommissionItemCalc = {
+      quantity,
+      itemTotal: item.total,
+      discount: itemDiscount,
+      taxes: itemTaxes,
+      revenue,
+      itemCost: item.cost,
+      profit
+    }
+    allMatches[index] = { amount, rule, calc }
     if (amount > 0) {
-      perItem[index] = { amount, rule }
+      perItem[index] = { amount, rule, calc }
       total = roundMoney(total + amount)
     }
   }
