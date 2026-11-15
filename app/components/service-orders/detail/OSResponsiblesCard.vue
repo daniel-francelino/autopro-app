@@ -3,7 +3,12 @@ import type { DropdownMenuItem } from '@nuxt/ui'
 import { ActionCode } from '~/constants/action-codes'
 import { buildEmployeeCommissionPdf } from '~/utils/commission-pdf'
 import { toCommissionLineCalc } from '~/utils/commission-calc'
-import type { ServiceOrderDetailFull, ServiceOrderCommissionManualAdjustmentLogEntry } from '~/types/service-orders'
+import type {
+  ServiceOrderCommission,
+  ServiceOrderCommissionManualAdjustmentLogEntry,
+  ServiceOrderDetailFull,
+  ServiceOrderEmployee
+} from '~/types/service-orders'
 import {
   computeServiceOrderCommissionBreakdown,
   formatCommissionRuleSublabel,
@@ -27,10 +32,13 @@ const props = defineProps<{
   order: ServiceOrderDetailFull['order']
   responsibleNames: ServiceOrderDetailFull['responsibleNames']
   commissions: ServiceOrderDetailFull['commissions']
+  /** Nome dos funcionários — só para exibir comissões de quem não é mais responsável da OS. */
+  employees?: ServiceOrderEmployee[]
+  releaseMode?: string | null
   canUpdate?: boolean
 }>()
 
-const emit = defineEmits<{ recalculated: [] }>()
+const emit = defineEmits<{ recalculated: [], paid: [] }>()
 
 // "Estornar e regerar" estorna pagamento (DELETE /api/reports/commissions/:id exige financial.delete) além de editar a OS.
 const workshop = useWorkshopPermissions()
@@ -75,16 +83,32 @@ type ResponsibleInfo = {
   effectiveRules: ResolvedCommissionRule[]
   /** Active override entry for this employee on this OS, or null. */
   override: ServiceOrderCommissionManualAdjustmentLogEntry | null
+  /** Comissões já lançadas (employee_financial_records) deste funcionário nesta OS. */
+  launched: ServiceOrderCommission[]
+  launched_total: number
 }
 
 const { rulesByEmployeeId, ensureRules } = useEmployeeCommissionRules()
 const { rulesByPlanId, ensureRules: ensurePlanRules } = usePlanCommissionRules()
 
+// Enquanto as regras de comissão (por funcionário e por configuração manual) não chegam, o valor estimado
+// ainda não é confiável (começa em 0 / "Sem comissão"): mostramos skeleton nesses pontos.
+const pendingRuleLoads = ref(0)
+const rulesLoading = computed(() => pendingRuleLoads.value > 0)
+async function trackRuleLoad(load: Promise<unknown>) {
+  pendingRuleLoads.value++
+  try {
+    await load
+  } finally {
+    pendingRuleLoads.value--
+  }
+}
+
 watch(
   () => [props.order.responsible_employees, props.order.entry_date] as const,
   ([responsibleEmployees, entryDate]) => {
     const responsibleEmployeeIds = (responsibleEmployees ?? []).map(r => r.employee_id)
-    ensureRules(responsibleEmployeeIds, entryDate || new Date().toISOString().substring(0, 10))
+    void trackRuleLoad(ensureRules(responsibleEmployeeIds, entryDate || new Date().toISOString().substring(0, 10)))
   },
   { immediate: true, deep: true }
 )
@@ -92,7 +116,7 @@ watch(
 watch(
   () => [props.order.commission_manual_adjustments_log, props.order.entry_date] as const,
   ([log, entryDate]) => {
-    ensurePlanRules(getActiveOverridePlanIds(log ?? []), entryDate || new Date().toISOString().substring(0, 10))
+    void trackRuleLoad(ensurePlanRules(getActiveOverridePlanIds(log ?? []), entryDate || new Date().toISOString().substring(0, 10)))
   },
   { immediate: true, deep: true }
 )
@@ -148,6 +172,7 @@ const responsiblesInfo = computed<ResponsibleInfo[]>(() => {
     }
 
     const override = getAssigneeOverride(r.employee_id)
+    const launched = (props.commissions ?? []).filter(c => c.employee_id === r.employee_id)
     const effectiveRules = effectiveRulesByEmployeeId.value.get(r.employee_id) ?? []
 
     return {
@@ -158,7 +183,9 @@ const responsiblesInfo = computed<ResponsibleInfo[]>(() => {
       commission_amount,
       item_breakdown,
       effectiveRules,
-      override
+      override,
+      launched,
+      launched_total: launched.reduce((sum, c) => sum + Number(c.amount ?? 0), 0)
     }
   })
 })
@@ -169,6 +196,18 @@ const totalCommissionAmount = computed(() =>
     0
   )
 )
+
+/** Comissões lançadas cujo funcionário não é (mais) responsável da OS — continuam visíveis e pagáveis. */
+const orphanCommissions = computed(() => {
+  const responsibleIds = new Set(props.responsibleNames.map(r => r.employee_id))
+  return (props.commissions ?? []).filter(c => !c.employee_id || !responsibleIds.has(c.employee_id))
+})
+
+const totalLaunchedAmount = computed(() =>
+  (props.commissions ?? []).reduce((sum, c) => sum + Number(c.amount ?? 0), 0)
+)
+
+const launchedAccordionItems = [{ label: 'Comissões lançadas', value: 'launched' }]
 
 function getInitials(name: string | null) {
   const parts = (name ?? '').trim().split(/\s+/).filter(Boolean)
@@ -415,13 +454,31 @@ function getActionItems(assignee: ResponsibleInfo): DropdownMenuItem[][] {
           </h3>
         </div>
 
-        <div v-if="responsiblesInfo.length" class="text-right">
-          <p class="text-[11px] uppercase tracking-wide text-muted">
-            Total estimado
-          </p>
-          <p class="text-base font-semibold leading-tight text-success">
-            {{ formatCurrency(totalCommissionAmount) }}
-          </p>
+        <div class="flex items-center gap-5 text-right">
+          <UBadge
+            v-if="releaseMode === 'full'"
+            color="primary"
+            variant="soft"
+            size="xs"
+            label="Liberada integralmente"
+          />
+          <div v-if="responsiblesInfo.length">
+            <p class="text-[11px] uppercase tracking-wide text-muted">
+              Total estimado
+            </p>
+            <USkeleton v-if="rulesLoading" class="ml-auto mt-1 h-5 w-20" />
+            <p v-else class="text-base font-semibold leading-tight text-success">
+              {{ formatCurrency(totalCommissionAmount) }}
+            </p>
+          </div>
+          <div v-if="commissions.length">
+            <p class="text-[11px] uppercase tracking-wide text-muted">
+              Total lançado
+            </p>
+            <p class="text-base font-semibold leading-tight text-highlighted">
+              {{ formatCurrency(totalLaunchedAmount) }}
+            </p>
+          </div>
         </div>
       </div>
     </template>
@@ -480,8 +537,9 @@ function getActionItems(assignee: ResponsibleInfo): DropdownMenuItem[][] {
             </h4>
 
             <div class="mt-1.5 flex flex-wrap items-center justify-center gap-1.5">
+              <USkeleton v-if="rulesLoading" class="h-5 w-32 rounded-md" />
               <ServiceOrdersCommissionRulesPopover
-                v-if="assignee.has_commission_plan"
+                v-else-if="assignee.has_commission_plan"
                 :rules="assignee.effectiveRules"
                 :category-name-by-id="categoryNameById"
               >
@@ -530,7 +588,8 @@ function getActionItems(assignee: ResponsibleInfo): DropdownMenuItem[][] {
                 class="w-full py-1"
                 :class="assignee.item_breakdown.length ? 'cursor-pointer' : 'cursor-default'"
               >
-                <p class="text-lg font-semibold text-highlighted">
+                <USkeleton v-if="rulesLoading" class="mx-auto h-6 w-24" />
+                <p v-else class="text-lg font-semibold text-highlighted">
                   {{ formatCurrency(assignee.commission_amount) }}
                 </p>
                 <p class="text-xs text-muted">
@@ -540,8 +599,44 @@ function getActionItems(assignee: ResponsibleInfo): DropdownMenuItem[][] {
             </ServiceOrdersCommissionBreakdownPopover>
           </div>
 
-          <div class="pb-4" />
+          <div class="mt-3 px-4 pb-4">
+            <UAccordion
+              v-if="assignee.launched.length"
+              :items="launchedAccordionItems"
+              :ui="{ trigger: 'text-sm', body: 'pb-1' }"
+            >
+              <template #default>
+                <span class="flex w-full items-center justify-between gap-3">
+                  <span>Comissões lançadas ({{ assignee.launched.length }})</span>
+                  <span class="font-semibold text-highlighted">{{ formatCurrency(assignee.launched_total) }}</span>
+                </span>
+              </template>
+              <template #body>
+                <ServiceOrdersDetailOSCommissionsCard
+                  :commissions="assignee.launched"
+                  :can-update="canUpdate"
+                  @paid="emit('paid')"
+                />
+              </template>
+            </UAccordion>
+            <p v-else class="border-t border-default pt-3 text-center text-xs text-muted">
+              Nenhuma comissão lançada
+            </p>
+          </div>
         </article>
+      </div>
+
+      <div v-if="orphanCommissions.length" class="space-y-2">
+        <p class="text-xs font-medium uppercase tracking-wide text-muted">
+          Comissões de funcionários que não são mais responsáveis desta OS
+        </p>
+        <ServiceOrdersDetailOSCommissionsCard
+          :commissions="orphanCommissions"
+          :employees="employees"
+          show-employee-name
+          :can-update="canUpdate"
+          @paid="emit('paid')"
+        />
       </div>
     </div>
   </UCard>

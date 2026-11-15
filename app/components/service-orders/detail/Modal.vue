@@ -521,23 +521,17 @@ defineExpose({ refreshNfseCard })
             @done="onRecalcDone"
           />
 
-          <!-- Commissions -->
-          <ServiceOrdersDetailOSCommissionsCard
-            :commissions="detail.commissions"
-            :employees="detail.employees"
-            :can-update="canUpdate"
-            :release-mode="detail.order.commission_release_mode"
-            @paid="loadDetail"
-          />
-
           <!-- Responsibles -->
           <ServiceOrdersDetailOSResponsiblesCard
             :order-id="detail.order.id"
             :order="detail.order"
             :responsible-names="detail.responsibleNames"
             :commissions="detail.commissions"
+            :employees="detail.employees"
+            :release-mode="detail.order.commission_release_mode"
             :can-update="canUpdate"
             @recalculated="loadDetail"
+            @paid="loadDetail"
           />
 
           <!-- NFS-e -->
