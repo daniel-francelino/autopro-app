@@ -36,6 +36,13 @@ const canDeleteInstallment = computed(() => workshop.can(ActionCode.FINANCIAL_DE
 // orders.history: dono/admin passam pelo bypass de workshop.can(); sem a permissão o painel não existe.
 const canViewHistory = computed(() => workshop.can(ActionCode.ORDERS_HISTORY))
 const canIssueNfse = computed(() => workshop.can(ActionCode.SERVICE_INVOICE_CREATE))
+// Só oferece "Emitir NF-e" se a empresa estiver configurada/sincronizada para emissão fiscal.
+const { data: fiscalSyncStatus } = await useAsyncData(
+  'service-orders-fiscal-sync-status',
+  () => requestFetch<{ is_synced?: boolean }>('/api/fiscal/company/sync-status', { headers: requestHeaders }).catch(() => null),
+  { default: () => null }
+)
+const isFiscalConfigured = computed(() => fiscalSyncStatus.value?.is_synced === true)
 
 // ─── Filters (URL-synced) ──────────────────────────────────────────────────────
 
@@ -564,6 +571,7 @@ function onNfseIssued() {
                 :can-cancel="canCancel"
                 :can-delete="canDelete"
                 :can-create="canCreate"
+                :can-issue-nfse="canIssueNfse && isFiscalConfigured"
                 :can-update="canUpdate"
                 :can-receive="canReceive"
                 :is-advancing="advancingIds.has(order.id)"

@@ -9,6 +9,8 @@ const props = defineProps<{
   canDelete?: boolean
   canCreate?: boolean
   canUpdate?: boolean
+  /** emitir NF-e: permissão service_invoice.create + empresa configurada para emissão fiscal */
+  canIssueNfse?: boolean
   /** receber dinheiro (parcela, entrada, extra): exige orders.pay (D4) */
   canReceive?: boolean
   isAdvancing?: boolean
@@ -112,8 +114,8 @@ const canReceiveDownPayment = computed(() =>
   && ['open', 'in_progress', 'waiting_for_part'].includes(props.order.status)
 )
 
-const canIssueNfse = computed(() =>
-  props.canCreate
+const showIssueNfse = computed(() =>
+  props.canIssueNfse
   && ['completed', 'invoiced', 'delivered'].includes(props.order.status)
 )
 
@@ -222,7 +224,7 @@ function initials(value: string | null | undefined) {
             </UTooltip>
 
             <!-- Emitir NF-e -->
-            <UTooltip v-if="canIssueNfse" text="Emitir NF-e">
+            <UTooltip v-if="showIssueNfse" text="Emitir NF-e">
               <UButton
                 icon="i-lucide-file-badge"
                 color="primary"
