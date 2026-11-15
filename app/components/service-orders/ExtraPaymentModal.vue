@@ -189,18 +189,18 @@ async function save() {
           Registra um recebimento que não precisa bater com nenhuma parcela prevista — vira automaticamente uma linha "Avulso" no plano de pagamento desta OS.
         </p>
 
-        <div v-if="isLoadingOptions" class="flex items-center gap-2 rounded-xl border border-default px-4 py-3 text-sm text-muted">
-          <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" />
-          Carregando contas e maquininhas...
-        </div>
+        <!-- Texto só para leitores de tela/testes; visualmente o carregamento é o skeleton dos campos. -->
+        <span v-if="isLoadingOptions" class="sr-only">Carregando contas e maquininhas...</span>
 
         <UFormField label="Valor recebido" required>
-          <UiCurrencyInput v-model="form.amount" class="w-full" />
+          <UiCurrencyInput v-model="form.amount" prefix="R$" class="w-full" />
         </UFormField>
 
         <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
           <UFormField label="Conta bancária" required>
+            <USkeleton v-if="isLoadingOptions" class="h-8 w-full" />
             <USelectMenu
+              v-else
               v-model="form.bankAccountId"
               :items="bankAccountOptions"
               value-key="value"
@@ -216,7 +216,9 @@ async function save() {
 
         <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
           <UFormField label="Forma de pagamento" required>
+            <USkeleton v-if="isLoadingOptions" class="h-8 w-full" />
             <USelectMenu
+              v-else
               v-model="form.paymentMethod"
               :items="PAYMENT_METHOD_OPTIONS"
               value-key="value"
@@ -226,7 +228,9 @@ async function save() {
           </UFormField>
 
           <UFormField v-if="showTerminalField" label="Maquininha">
+            <USkeleton v-if="isLoadingOptions" class="h-8 w-full" />
             <USelectMenu
+              v-else
               v-model="form.paymentTerminalId"
               :items="paymentTerminalOptions"
               value-key="value"
@@ -239,7 +243,7 @@ async function save() {
     </template>
 
     <template #footer>
-      <div class="flex justify-end gap-2">
+      <div class="flex w-full items-center justify-between gap-2">
         <UButton
           label="Cancelar"
           color="neutral"

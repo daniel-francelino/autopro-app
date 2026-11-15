@@ -80,16 +80,19 @@ function getItemCommissionLines(item: OrderItem): CommissionBreakdownLine[] {
               <th class="px-4 py-3 font-medium">
                 Descrição
               </th>
-              <th class="w-24 px-4 py-3 font-medium">
+              <th class="w-44 px-4 py-3 font-medium">
+                Categoria
+              </th>
+              <th class="w-20 px-4 py-3 text-center font-medium">
                 Qtd
               </th>
-              <th class="w-32 px-4 py-3 font-medium">
+              <th class="w-32 px-4 py-3 text-right font-medium">
                 Venda
               </th>
-              <th class="w-32 px-4 py-3 font-medium">
+              <th class="w-32 px-4 py-3 text-right font-medium">
                 Custo
               </th>
-              <th class="w-28 px-4 py-3 text-right font-medium">
+              <th class="w-32 px-4 py-3 text-right font-medium">
                 Comissão
               </th>
               <th class="w-32 px-4 py-3 text-right font-medium">
@@ -101,17 +104,9 @@ function getItemCommissionLines(item: OrderItem): CommissionBreakdownLine[] {
             <tr
               v-for="(item, index) in items"
               :key="`${index}-${item.name ?? item.description ?? 'item'}`"
-              class="align-top"
             >
-              <td class="px-4 py-4">
+              <td class="px-4 py-3.5">
                 <div class="flex items-center gap-2">
-                  <UBadge
-                    v-if="item.category_name"
-                    :label="item.category_name"
-                    color="neutral"
-                    variant="subtle"
-                    size="xs"
-                  />
                   <UTooltip
                     :text="
                       getItemSource(item) === 'catalog'
@@ -119,46 +114,41 @@ function getItemCommissionLines(item: OrderItem): CommissionBreakdownLine[] {
                         : 'Item manual'
                     "
                   >
-                    <div
-                      class="flex size-6 shrink-0 items-center justify-center rounded-lg"
-                      :class="
+                    <UIcon
+                      :name="
                         getItemSource(item) === 'catalog'
-                          ? 'bg-primary/10 text-primary'
-                          : 'bg-elevated text-muted'
+                          ? 'i-lucide-package-check'
+                          : 'i-lucide-pencil-ruler'
                       "
-                    >
-                      <UIcon
-                        :name="
-                          getItemSource(item) === 'catalog'
-                            ? 'i-lucide-package-check'
-                            : 'i-lucide-pencil-ruler'
-                        "
-                        class="size-3.5"
-                      />
-                    </div>
+                      class="size-4 shrink-0"
+                      :class="getItemSource(item) === 'catalog' ? 'text-primary' : 'text-muted'"
+                    />
                   </UTooltip>
-
-                  <div class="min-w-0 flex-1">
-                    <div
-                      class="rounded-xl border border-default bg-default px-3 py-2 text-default"
-                    >
-                      <span class="block truncate">
-                        {{ item.description || item.name || "—" }}
-                      </span>
-                    </div>
-                  </div>
+                  <span class="min-w-0 break-words font-medium text-highlighted">
+                    {{ item.description || item.name || "—" }}
+                  </span>
                 </div>
               </td>
-              <td class="px-4 py-4 text-center text-muted">
+              <td class="px-4 py-3.5">
+                <UBadge
+                  v-if="item.category_name"
+                  :label="item.category_name"
+                  color="neutral"
+                  variant="subtle"
+                  size="sm"
+                />
+                <span v-else class="text-muted">—</span>
+              </td>
+              <td class="px-4 py-3.5 text-center text-muted">
                 {{ item.quantity }}
               </td>
-              <td class="px-4 py-4 text-right text-muted">
+              <td class="px-4 py-3.5 text-right text-muted">
                 {{ formatCurrency(item.unit_price) }}
               </td>
-              <td class="px-4 py-4 text-right text-muted">
+              <td class="px-4 py-3.5 text-right text-muted">
                 {{ formatCurrency(getItemCost(item)) }}
               </td>
-              <td class="px-4 py-4 text-right font-semibold text-info">
+              <td class="px-4 py-3.5 text-right font-semibold text-info">
                 <ServiceOrdersCommissionBreakdownPopover
                   :total="getItemCommission(item)"
                   :lines="getItemCommissionLines(item)"
@@ -176,7 +166,7 @@ function getItemCommissionLines(item: OrderItem): CommissionBreakdownLine[] {
                   </span>
                 </ServiceOrdersCommissionBreakdownPopover>
               </td>
-              <td class="px-4 py-4 text-right font-semibold text-highlighted">
+              <td class="px-4 py-3.5 text-right font-semibold text-highlighted">
                 {{ formatCurrency(getItemTotal(item)) }}
               </td>
             </tr>
@@ -198,97 +188,85 @@ function getItemCommissionLines(item: OrderItem): CommissionBreakdownLine[] {
                   : 'Item manual'
               "
             >
-              <div
-                class="flex size-6 shrink-0 items-center justify-center rounded-lg"
-                :class="
+              <UIcon
+                :name="
                   getItemSource(item) === 'catalog'
-                    ? 'bg-primary/10 text-primary'
-                    : 'bg-elevated text-muted'
+                    ? 'i-lucide-package-check'
+                    : 'i-lucide-pencil-ruler'
                 "
-              >
-                <UIcon
-                  :name="
-                    getItemSource(item) === 'catalog'
-                      ? 'i-lucide-package-check'
-                      : 'i-lucide-pencil-ruler'
-                  "
-                  class="size-3.5"
-                />
-              </div>
+                class="mt-0.5 size-4 shrink-0"
+                :class="getItemSource(item) === 'catalog' ? 'text-primary' : 'text-muted'"
+              />
             </UTooltip>
 
-            <div class="min-w-0 flex-1">
+            <div class="min-w-0 flex-1 space-y-1.5">
+              <p class="break-words font-medium text-highlighted">
+                {{ item.description || item.name || "—" }}
+              </p>
               <UBadge
                 v-if="item.category_name"
                 :label="item.category_name"
                 color="neutral"
                 variant="subtle"
-                size="xs"
-                class="mb-1"
+                size="sm"
               />
-              <div
-                class="rounded-xl border border-default bg-default px-3 py-2 text-default"
-              >
-                <span class="block truncate">
-                  {{ item.description || item.name || "—" }}
-                </span>
-              </div>
             </div>
           </div>
 
-          <div class="mt-4 space-y-4">
-            <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <UFormField label="Quantidade">
-                <div
-                  class="rounded-xl border border-default bg-default px-3 py-2 text-sm text-default"
-                >
-                  {{ item.quantity }}
-                </div>
-              </UFormField>
-
-              <UFormField label="Venda">
-                <div
-                  class="rounded-xl border border-default bg-default px-3 py-2 text-sm text-default"
-                >
-                  {{ formatCurrency(item.unit_price) }}
-                </div>
-              </UFormField>
-
-              <UFormField label="Custo">
-                <div
-                  class="rounded-xl border border-default bg-default px-3 py-2 text-sm text-default"
-                >
-                  {{ formatCurrency(getItemCost(item)) }}
-                </div>
-              </UFormField>
+          <dl class="mt-4 grid grid-cols-3 gap-2 text-center text-sm">
+            <div class="rounded-xl bg-elevated/70 p-2.5">
+              <dt class="text-xs uppercase tracking-wide text-muted">
+                Qtd
+              </dt>
+              <dd class="mt-0.5 font-medium text-highlighted">
+                {{ item.quantity }}
+              </dd>
             </div>
+            <div class="rounded-xl bg-elevated/70 p-2.5">
+              <dt class="text-xs uppercase tracking-wide text-muted">
+                Venda
+              </dt>
+              <dd class="mt-0.5 font-medium text-highlighted">
+                {{ formatCurrency(item.unit_price) }}
+              </dd>
+            </div>
+            <div class="rounded-xl bg-elevated/70 p-2.5">
+              <dt class="text-xs uppercase tracking-wide text-muted">
+                Custo
+              </dt>
+              <dd class="mt-0.5 font-medium text-highlighted">
+                {{ formatCurrency(getItemCost(item)) }}
+              </dd>
+            </div>
+          </dl>
 
-            <div class="rounded-xl bg-elevated/60 px-4 py-3 text-sm">
-              <div class="flex items-center justify-between gap-3">
-                <span class="text-muted">Total do item</span>
-                <ServiceOrdersCommissionBreakdownPopover
-                  :total="getItemCommission(item)"
-                  :lines="getItemCommissionLines(item)"
-                  title="Comissão por funcionário"
-                  empty-message="Nenhum funcionário responsável"
-                  :disabled="!getItemCommissionLines(item).length"
-                >
-                  <span
-                    class="inline-flex cursor-default items-center gap-1 text-xs font-medium text-info"
-                  >
-                    Com.: {{ formatCurrency(getItemCommission(item)) }}
-                    <UIcon
-                      v-if="getItemCommissionLines(item).length"
-                      name="i-lucide-info"
-                      class="size-3 text-info/60"
-                    />
-                  </span>
-                </ServiceOrdersCommissionBreakdownPopover>
-              </div>
-              <p class="mt-1 font-semibold text-highlighted">
+          <div class="mt-3 flex items-center justify-between gap-3 rounded-xl bg-elevated/60 px-4 py-3 text-sm">
+            <div>
+              <p class="text-xs uppercase tracking-wide text-muted">
+                Total do item
+              </p>
+              <p class="mt-0.5 font-semibold text-highlighted">
                 {{ formatCurrency(getItemTotal(item)) }}
               </p>
             </div>
+            <ServiceOrdersCommissionBreakdownPopover
+              :total="getItemCommission(item)"
+              :lines="getItemCommissionLines(item)"
+              title="Comissão por funcionário"
+              empty-message="Nenhum funcionário responsável"
+              :disabled="!getItemCommissionLines(item).length"
+            >
+              <span
+                class="inline-flex cursor-default items-center gap-1 text-xs font-medium text-info"
+              >
+                Com.: {{ formatCurrency(getItemCommission(item)) }}
+                <UIcon
+                  v-if="getItemCommissionLines(item).length"
+                  name="i-lucide-info"
+                  class="size-3 text-info/60"
+                />
+              </span>
+            </ServiceOrdersCommissionBreakdownPopover>
           </div>
         </div>
       </div>

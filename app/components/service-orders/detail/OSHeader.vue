@@ -69,8 +69,12 @@ const canReceiveDownPayment = computed(() =>
   && ['open', 'in_progress', 'waiting_for_part'].includes(props.order.status)
 )
 
+// Avulso é um recebimento fora do plano: não faz sentido oferecê-lo quando a OS já está quitada.
 const canReceiveExtraPayment = computed(() =>
-  props.canUpdate && props.canReceive && props.order.status === 'completed'
+  props.canUpdate
+  && props.canReceive
+  && props.order.status === 'completed'
+  && props.order.payment_status !== 'paid'
 )
 
 const canAdvance = computed(() =>

@@ -122,7 +122,7 @@ export class InstallmentsCard {
 
   status(label: string) { return this.card(label).getByText(/^(Pago|Parcial|Pendente|Atrasado)$/).first() }
   async expectStatus(label: string, status: 'Pago' | 'Parcial' | 'Pendente' | 'Atrasado') { await expect(this.status(label)).toHaveText(status, { timeout: 20_000 }) }
-  title() { return this.detail.dialog.getByRole('heading', { name: /^InstallmentsCard \(\d+\)$/ }) }
+  title() { return this.detail.dialog.getByRole('heading', { name: 'Parcelas', exact: true }) }
 
   confirmDialog() { return this.page.getByRole('dialog', { name: 'Confirmar pagamento' }) }
   /** Pays (all or part of) an installment via the UI: "Pagar"/"Receber restante" button → "Confirmar pagamento" modal. */

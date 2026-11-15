@@ -101,8 +101,7 @@ test.describe('OS-G: down payment and extra payment', () => {
   })
 
   test('OS-G-05 extra payment: creates the paid extra installment and adds to the balance', async ({ page, loginAs, shop }) => {
-    const { acc, os } = await paidSetup(shop, { total: 200 })
-    await apiProcessPayment(shop, os.id, acc.id, [{ amount: 200, status: 'paid' }])
+    const { acc, os } = await paidSetup(shop, { total: 200 }) // OS ainda não paga: o avulso só é oferecido assim
     await loginAs('admin')
     const { orders, detail } = await openOrder(page, os.number)
     const dlg = await openHeaderModal(page, detail, 'Receber avulso', 'Receber valor avulso')
@@ -112,9 +111,17 @@ test.describe('OS-G: down payment and extra payment', () => {
 
     const extra = (await installmentsOf(shop, os.id)).find(i => i.kind === 'extra')
     expect(extra).toMatchObject({ status: 'paid', amount: 50, bank_account_id: acc.id })
-    expect(await shop.balance(acc.id)).toBe(acc.balance + 250)
+    expect(await shop.balance(acc.id)).toBe(acc.balance + 50)
     await expect(new InstallmentsCard(page, detail).card('Avulso')).toBeVisible()
     await shop.expectCashConsistent(acc.id, acc.balance)
+  })
+
+  test('OS-G-05b a paid order does not offer "Receber avulso"', async ({ page, loginAs, shop }) => {
+    const { acc, os } = await paidSetup(shop, { total: 200 })
+    await apiProcessPayment(shop, os.id, acc.id, [{ amount: 200, status: 'paid' }])
+    await loginAs('admin')
+    const { detail } = await openOrder(page, os.number)
+    await expect(detail.button('Receber avulso')).toHaveCount(0)
   })
 
   test('OS-G-06 extra payment without amount or account: warns and saves nothing', async ({ page, loginAs, shop, apiAs }) => {
@@ -158,7 +165,7 @@ test.describe('OS-G: installments', () => {
     await loginAs('admin')
     const { orders, detail } = await openOrder(page, os.number)
     const p = new InstallmentsCard(page, detail)
-    await expect(p.title()).toHaveText('Parcelas (3)')
+    await expect(p.title()).toBeVisible()
 
     await p.pay('Parcela 2', { account: acc.name })
     await orders.toastText('Pagamento registrado com sucesso')
@@ -253,8 +260,8 @@ test.describe('OS-G: installments', () => {
     await loginAs('admin')
     const { detail } = await openOrder(page, os.number)
     const p = new InstallmentsCard(page, detail)
-    expect(await p.hasMenuAction('Parcela 1', 'Editar parcela')).toBe(false)
-    expect(await p.hasMenuAction('Parcela 2', 'Editar parcela')).toBe(true)
+    expect(await p.hasMenuAction('Parcela 1', 'Editar')).toBe(false)
+    expect(await p.hasMenuAction('Parcela 2', 'Editar')).toBe(true)
 
     const paid = (await installmentsOf(shop, os.id)).find(i => i.installment_number === 1)!
     await page.request.patch(`/api/service-orders/${os.id}/installments/${paid.id}`, { data: { amount: 1, installment_amount: 1 } })

@@ -108,10 +108,10 @@ function canPayInstallment(installment: ServiceOrderInstallment) {
 function getInstallmentActions(installment: ServiceOrderInstallment): DropdownMenuItem[] {
   const items: DropdownMenuItem[] = []
   if (props.canUpdate && installment.status === 'pending') {
-    items.push({ label: 'Editar parcela', icon: 'i-lucide-pencil', onSelect: () => requestEdit(installment) })
+    items.push({ label: 'Editar', icon: 'i-lucide-pencil', onSelect: () => requestEdit(installment) })
   }
   if (props.canDeleteInstallment) {
-    items.push({ label: 'Excluir parcela', icon: 'i-lucide-trash-2', color: 'error', onSelect: () => requestDelete(installment) })
+    items.push({ label: 'Excluir', icon: 'i-lucide-trash-2', color: 'error', onSelect: () => requestDelete(installment) })
   }
   return items
 }
@@ -325,7 +325,7 @@ async function confirmUndoReceipt() {
       <div class="flex items-center gap-2">
         <UIcon name="i-lucide-credit-card" class="size-4 text-primary" />
         <h3 class="font-semibold text-highlighted">
-          Parcelas ({{ installments.length }})
+          Pagamentos
         </h3>
       </div>
     </template>
