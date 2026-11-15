@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import type { ServiceOrderRaw, ServiceOrderDetailFull } from '~/types/service-orders'
-import { formatDate } from '~/utils/service-orders'
+import {
+  formatDate,
+  PAYMENT_STATUS_COLOR,
+  PAYMENT_STATUS_LABEL,
+  PAYMENT_STATUS_ICON
+} from '~/utils/service-orders'
 
 defineProps<{
   order: ServiceOrderRaw
@@ -20,7 +25,7 @@ defineProps<{
     </template>
 
     <div class="space-y-4 text-sm">
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div class="rounded-xl bg-elevated/70 p-3">
           <p class="flex items-center gap-2 text-xs uppercase tracking-wide text-muted">
             <UIcon name="i-lucide-calendar-clock" class="size-3.5 text-primary" />
@@ -38,6 +43,27 @@ defineProps<{
           <p class="mt-1 font-medium text-highlighted">
             {{ formatDate(order.expected_date) }}
           </p>
+        </div>
+        <div v-if="order.payment_status" class="rounded-xl bg-elevated/70 p-3">
+          <p class="flex items-center gap-2 text-xs uppercase tracking-wide text-muted">
+            <UIcon name="i-lucide-wallet" class="size-3.5 text-primary" />
+            Pagamento
+          </p>
+          <div class="mt-1 flex flex-wrap items-center gap-1.5">
+            <UBadge
+              :color="PAYMENT_STATUS_COLOR[order.payment_status] ?? 'neutral'"
+              :label="PAYMENT_STATUS_LABEL[order.payment_status] ?? order.payment_status"
+              :leading-icon="PAYMENT_STATUS_ICON[order.payment_status]"
+              variant="soft"
+            />
+            <UBadge
+              v-if="order.is_installment && order.installment_count"
+              color="info"
+              :label="`${order.installment_count}x`"
+              leading-icon="i-lucide-layers"
+              variant="outline"
+            />
+          </div>
         </div>
       </div>
 

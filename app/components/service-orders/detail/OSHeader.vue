@@ -4,9 +4,6 @@ import {
   STATUS_COLOR,
   STATUS_LABEL,
   STATUS_ICON,
-  PAYMENT_STATUS_COLOR,
-  PAYMENT_STATUS_LABEL,
-  PAYMENT_STATUS_ICON,
   ADVANCE_STATUS_MAP,
   canEditServiceOrder,
   getNextStatus
@@ -88,40 +85,19 @@ const canEdit = computed(() =>
 <template>
   <div class="flex w-full justify-between gap-4 p-4 lg:px-6 lg:py-5">
     <div class="min-w-0 flex-1 space-y-4">
-      <div class="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
-        <div class="space-y-1.5">
-          <p class="font-semibold uppercase tracking-[0.22em] text-primary/80">
-            Detalhes da Ordem de Serviço
-          </p>
+      <div class="space-y-1.5">
+        <p class="font-semibold uppercase tracking-[0.22em] text-primary/80">
+          Detalhes da Ordem de Serviço
+        </p>
+        <div class="flex flex-wrap items-center gap-3">
           <h1 class="text-xl font-bold leading-tight text-highlighted lg:text-2xl">
             #{{ order.number ?? '—' }}
           </h1>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2">
           <UBadge
             :color="STATUS_COLOR[order.status] ?? 'neutral'"
             :label="STATUS_LABEL[order.status] ?? order.status"
             :leading-icon="STATUS_ICON[order.status]"
             variant="subtle"
-            class="px-3 py-1"
-          />
-
-          <UBadge
-            v-if="order.payment_status"
-            :color="PAYMENT_STATUS_COLOR[order.payment_status] ?? 'neutral'"
-            :label="PAYMENT_STATUS_LABEL[order.payment_status] ?? order.payment_status"
-            :leading-icon="PAYMENT_STATUS_ICON[order.payment_status]"
-            variant="soft"
-            class="px-3 py-1"
-          />
-
-          <UBadge
-            v-if="order.is_installment && order.installment_count"
-            color="info"
-            :label="`${order.installment_count}x`"
-            leading-icon="i-lucide-layers"
-            variant="outline"
             class="px-3 py-1"
           />
         </div>
@@ -257,15 +233,6 @@ const canEdit = computed(() =>
             @click="emit('toggle-history')"
           />
 
-          <UButton
-            icon="i-lucide-x"
-            color="neutral"
-            variant="ghost"
-            size="sm"
-            aria-label="Fechar"
-            class="hidden xl:inline-flex"
-            @click="emit('close')"
-          />
         </div>
       </div>
     </div>
@@ -276,7 +243,7 @@ const canEdit = computed(() =>
       variant="ghost"
       square
       aria-label="Fechar"
-      class="shrink-0 xl:hidden"
+      class="shrink-0 self-start"
       @click="emit('close')"
     />
   </div>
