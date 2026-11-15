@@ -115,14 +115,14 @@ export class InstallmentsCard {
   async hasMenuAction(label: string, action: string) {
     if (!(await this.menuTrigger(label).count())) return false
     await this.menuTrigger(label).click()
-    const found = (await this.page.getByRole('menuitem', { name: action }).count()) > 0
+    const found = (await this.page.getByRole('menuitem', { name: action, exact: true }).count()) > 0
     await this.page.keyboard.press('Escape')
     return found
   }
 
   status(label: string) { return this.card(label).getByText(/^(Pago|Parcial|Pendente|Atrasado)$/).first() }
   async expectStatus(label: string, status: 'Pago' | 'Parcial' | 'Pendente' | 'Atrasado') { await expect(this.status(label)).toHaveText(status, { timeout: 20_000 }) }
-  title() { return this.detail.dialog.getByRole('heading', { name: 'Parcelas', exact: true }) }
+  title() { return this.detail.dialog.getByRole('heading', { name: 'Pagamentos', exact: true }) }
 
   confirmDialog() { return this.page.getByRole('dialog', { name: 'Confirmar pagamento' }) }
   /** Pays (all or part of) an installment via the UI: "Pagar"/"Receber restante" button → "Confirmar pagamento" modal. */
@@ -137,19 +137,19 @@ export class InstallmentsCard {
   }
 
   async openDelete(label: string) {
-    const dlg = this.page.getByRole('dialog', { name: 'Excluir parcela' })
+    const dlg = this.page.getByRole('dialog', { name: 'Excluir registro' })
     await openUntilVisible(async () => {
       await this.menuTrigger(label).click()
-      await this.page.getByRole('menuitem', { name: 'Excluir parcela' }).click()
+      await this.page.getByRole('menuitem', { name: 'Excluir', exact: true }).click()
     }, dlg)
     return dlg
   }
 
   async openEdit(label: string) {
-    const dlg = this.page.getByRole('dialog', { name: 'Editar parcela' })
+    const dlg = this.page.getByRole('dialog', { name: 'Editar registro' })
     await openUntilVisible(async () => {
       await this.menuTrigger(label).click()
-      await this.page.getByRole('menuitem', { name: 'Editar parcela' }).click()
+      await this.page.getByRole('menuitem', { name: 'Editar', exact: true }).click()
     }, dlg)
     return dlg
   }

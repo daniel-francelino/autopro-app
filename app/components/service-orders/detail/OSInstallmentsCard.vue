@@ -528,7 +528,7 @@ async function confirmUndoReceipt() {
   <!-- Edit a pending line -->
   <AppConfirmModal
     :open="!!editingInstallment"
-    title="Editar parcela"
+    title="Editar registro"
     confirm-label="Salvar"
     confirm-color="primary"
     :loading="isSavingEdit"
@@ -553,8 +553,8 @@ async function confirmUndoReceipt() {
   <!-- Delete a line (any status) — reason always required -->
   <AppConfirmModal
     :open="!!deletingInstallment"
-    title="Excluir parcela"
-    confirm-label="Excluir parcela"
+    title="Excluir registro"
+    confirm-label="Excluir registro"
     confirm-color="error"
     :loading="isDeletingInstallment"
     :confirm-disabled="!deletionReasonValid"

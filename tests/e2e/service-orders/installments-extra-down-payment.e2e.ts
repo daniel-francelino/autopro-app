@@ -277,7 +277,7 @@ test.describe('OS-G: installments', () => {
     const p = new InstallmentsCard(page, detail)
     const dlg = await p.openDelete('Parcela 1')
     await dlg.getByLabel('Motivo da exclusão').fill('Pagamento lançado por engano')
-    await dlg.getByRole('button', { name: 'Excluir parcela', exact: true }).click()
+    await dlg.getByRole('button', { name: 'Excluir registro', exact: true }).click()
     await orders.toastText('Parcela excluída')
 
     expect(await shop.balance(acc.id)).toBe(acc.balance - 100) // the balance goes back to the account's initial value
@@ -294,7 +294,7 @@ test.describe('OS-G: installments', () => {
     const { detail } = await openOrder(page, os.number)
     const p = new InstallmentsCard(page, detail)
     const dlg = await p.openDelete('Parcela 1')
-    await settleAfter(page, () => dlg.getByRole('button', { name: 'Excluir parcela', exact: true }).click({ timeout: 5000 }).catch(() => {}))
+    await settleAfter(page, () => dlg.getByRole('button', { name: 'Excluir registro', exact: true }).click({ timeout: 5000 }).catch(() => {}))
     expect(await installmentsOf(shop, os.id)).toHaveLength(3)
     expect(await shop.balance(acc.id)).toBe(acc.balance)
   })
