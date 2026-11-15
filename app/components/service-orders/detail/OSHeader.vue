@@ -83,12 +83,14 @@ const canEdit = computed(() =>
 </script>
 
 <template>
-  <div class="@container flex w-full justify-between gap-4 p-4 lg:px-6 lg:py-5">
-    <div class="flex min-w-0 flex-1 flex-col gap-4 @7xl:flex-row @7xl:items-start @7xl:justify-between">
-      <div class="space-y-1.5 @7xl:shrink-0">
-        <p class="font-semibold uppercase tracking-[0.22em] text-primary/80">
-          Detalhes da Ordem de Serviço
-        </p>
+  <div class="relative flex w-full justify-between gap-4 p-4 pr-14 lg:px-6 lg:py-5 lg:pr-16">
+    <div class="flex min-w-0 flex-1 flex-col gap-1.5">
+      <p class="font-semibold uppercase tracking-[0.22em] text-primary/80">
+        Detalhes da Ordem de Serviço
+      </p>
+
+      <!-- 2ª linha: número + status à esquerda, ações à direita (se não couberem, descem alinhadas à esquerda) -->
+      <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <div class="flex flex-wrap items-center gap-3">
           <h1 class="text-xl font-bold leading-tight text-highlighted lg:text-2xl">
             #{{ order.number ?? '—' }}
@@ -101,10 +103,8 @@ const canEdit = computed(() =>
             class="px-3 py-1"
           />
         </div>
-      </div>
 
-      <div class="min-w-0">
-        <div class="flex flex-wrap items-center justify-start gap-2 @7xl:justify-end">
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
           <!-- Receber pagamento -->
           <UButton
             v-if="canPay"
@@ -240,9 +240,10 @@ const canEdit = computed(() =>
       icon="i-lucide-x"
       color="neutral"
       variant="ghost"
+      size="sm"
       square
       aria-label="Fechar"
-      class="shrink-0 self-start"
+      class="absolute right-3 top-4 lg:right-4 lg:top-5"
       @click="emit('close')"
     />
   </div>
