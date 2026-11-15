@@ -103,8 +103,23 @@ export const brl = (n: number) => n.toFixed(2).replace('.', ',')
 // ───────────────────────── installments card (detail) ─────────────────────────
 export class InstallmentsCard {
   constructor(readonly page: Page, readonly detail: OrderDetail) {}
-  /** Installment card by exact label: "Parcela 2", "Entrada", "Avulso". */
-  card(label: string) { return this.detail.dialog.locator('div.rounded-lg.border').filter({ has: this.page.getByText(label, { exact: true }) }) }
+  /** Installment card by label: "Parcela 2" (title reads "Parcela 2 de N"), "Entrada", "Avulso". */
+  card(label: string) {
+    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return this.detail.dialog.locator('article').filter({ has: this.page.getByText(new RegExp(`^${escaped}( de \\d+)?$`)) })
+  }
+
+  /** Menu "⋮" do card (editar/excluir). Só existe se houver alguma ação disponível. */
+  menuTrigger(label: string) { return this.card(label).getByRole('button', { name: 'Ações da parcela' }) }
+  /** Abre o menu do card e informa se a ação existe (fecha o menu em seguida). */
+  async hasMenuAction(label: string, action: string) {
+    if (!(await this.menuTrigger(label).count())) return false
+    await this.menuTrigger(label).click()
+    const found = (await this.page.getByRole('menuitem', { name: action }).count()) > 0
+    await this.page.keyboard.press('Escape')
+    return found
+  }
+
   status(label: string) { return this.card(label).getByText(/^(Pago|Parcial|Pendente|Atrasado)$/).first() }
   async expectStatus(label: string, status: 'Pago' | 'Parcial' | 'Pendente' | 'Atrasado') { await expect(this.status(label)).toHaveText(status, { timeout: 20_000 }) }
   title() { return this.detail.dialog.getByRole('heading', { name: /^InstallmentsCard \(\d+\)$/ }) }
@@ -113,7 +128,7 @@ export class InstallmentsCard {
   /** Pays (all or part of) an installment via the UI: "Pagar"/"Receber restante" button → "Confirmar pagamento" modal. */
   async pay(label: string, opts: { amount?: number, account: string, method?: MethodLabel }) {
     const dlg = this.confirmDialog()
-    await openUntilVisible(() => this.card(label).getByRole('button', { name: /^(Pagar|Receber restante)$/ }).click(), dlg)
+    await openUntilVisible(() => this.card(label).getByRole('button', { name: /^(Pagar parcela|Receber restante)$/ }).click(), dlg)
     await expect(dlg.getByText('Carregando')).toHaveCount(0, { timeout: 20_000 })
     if (opts.amount !== undefined) await dlg.getByLabel('Valor recebido agora').fill(brl(opts.amount))
     await choose(this.page, dlg.getByRole('button', { name: 'Show popup' }).nth(0), opts.account)
@@ -123,20 +138,26 @@ export class InstallmentsCard {
 
   async openDelete(label: string) {
     const dlg = this.page.getByRole('dialog', { name: 'Excluir parcela' })
-    await openUntilVisible(() => this.card(label).locator('button:has([class~="i-lucide:trash-2"])').click(), dlg)
+    await openUntilVisible(async () => {
+      await this.menuTrigger(label).click()
+      await this.page.getByRole('menuitem', { name: 'Excluir parcela' }).click()
+    }, dlg)
     return dlg
   }
 
   async openEdit(label: string) {
     const dlg = this.page.getByRole('dialog', { name: 'Editar parcela' })
-    await openUntilVisible(() => this.card(label).locator('button:has([class~="i-lucide:pencil"])').click(), dlg)
+    await openUntilVisible(async () => {
+      await this.menuTrigger(label).click()
+      await this.page.getByRole('menuitem', { name: 'Editar vencimento/valor' }).click()
+    }, dlg)
     return dlg
   }
 
   async openUndo(label: string) {
     const dlg = this.page.getByRole('dialog', { name: 'Cancelar recebimento' })
     const card = this.card(label)
-    await card.getByRole('button', { name: /Ver recebimentos/ }).click()
+    await card.getByRole('button', { name: /Recebimentos/ }).click()
     await openUntilVisible(() => card.locator('button:has([class~="i-lucide:undo-2"])').first().click(), dlg)
     return dlg
   }

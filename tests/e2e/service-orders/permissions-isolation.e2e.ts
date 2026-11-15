@@ -116,12 +116,12 @@ test.describe('OS-K: permissions through the UI', () => {
     await detail.close()
 
     const paid = await orders.openDetail(order.number)
-    await expect(paid.dialog.getByTitle('Excluir parcela')).toHaveCount(0) // exige financial.delete
+    await expect(paid.dialog.getByRole('button', { name: 'Ações da parcela' })).toHaveCount(0) // sem financial.delete e parcela paga: nenhuma ação no menu
 
     await staffPerms(['orders.read', 'orders.update', 'financial.delete'])
     await page.reload()
     const paid2 = await orders.openDetail(order.number)
-    await expect(paid2.dialog.getByTitle('Excluir parcela').first()).toBeVisible({ timeout: 30_000 })
+    await expect(paid2.dialog.getByRole('button', { name: 'Ações da parcela' }).first()).toBeVisible({ timeout: 30_000 }) // com financial.delete o menu aparece (Excluir parcela)
   })
 
   test('OS-K-05b receiving payment should require a financial permission/orders.pay, not only orders.update', async ({ page, loginAs, shop, staffPerms }) => {

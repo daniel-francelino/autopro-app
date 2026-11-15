@@ -202,7 +202,7 @@ test.describe('OS-G: installments', () => {
     const { detail } = await openOrder(page, os.number)
     const p = new InstallmentsCard(page, detail)
     const before = await shop.statements(acc.id)
-    await p.card('Parcela 2').getByRole('button', { name: 'Pagar' }).click()
+    await p.card('Parcela 2').getByRole('button', { name: 'Pagar parcela' }).click()
     const dlg = p.confirmDialog()
     await expect(dlg).toBeVisible()
     await dlg.getByLabel('Valor recebido agora').fill('9999,00')
@@ -253,8 +253,8 @@ test.describe('OS-G: installments', () => {
     await loginAs('admin')
     const { detail } = await openOrder(page, os.number)
     const p = new InstallmentsCard(page, detail)
-    await expect(p.card('Parcela 1').locator('button:has([class~="i-lucide:pencil"])')).toHaveCount(0)
-    await expect(p.card('Parcela 2').locator('button:has([class~="i-lucide:pencil"])')).toHaveCount(1)
+    expect(await p.hasMenuAction('Parcela 1', 'Editar vencimento/valor')).toBe(false)
+    expect(await p.hasMenuAction('Parcela 2', 'Editar vencimento/valor')).toBe(true)
 
     const paid = (await installmentsOf(shop, os.id)).find(i => i.installment_number === 1)!
     await page.request.patch(`/api/service-orders/${os.id}/installments/${paid.id}`, { data: { amount: 1, installment_amount: 1 } })

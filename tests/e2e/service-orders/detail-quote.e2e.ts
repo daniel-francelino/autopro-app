@@ -77,7 +77,7 @@ test.describe('OS-E: detail', () => {
     await expect.poll(() => detailMoney(detail, 'Comissão'), { timeout: 20_000 }).toBe(370) // Ana 140 + Bruno 230
     expect(await detailMoney(detail, 'Valor previsto para o cliente')).toBe(1400)
     expect(await detailMoney(detail, 'Custo')).toBe(540)
-    await expect(detail.dialog.getByRole('textbox', { name: 'Margem estimada' })).toHaveValue('R$ 490,00') // 1,400 − 540 − 370
+    expect(await detailMoney(detail, 'Margem estimada')).toBe(490) // 1,400 − 540 − 370
     // installments: one paid (400) and one pending (1,000)
     await expect(detail.dialog.getByText('R$ 400,00').first()).toBeVisible()
     await expect(detail.dialog.getByText('R$ 1.000,00').first()).toBeVisible()

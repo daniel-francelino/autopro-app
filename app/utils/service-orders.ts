@@ -58,7 +58,7 @@ export const PAYMENT_STATUS_LABEL: Record<string, string> = {
 export const PAYMENT_STATUS_ICON: Record<string, string> = {
   pending: 'i-lucide-clock',
   paid: 'i-lucide-circle-check',
-  partial: 'i-lucide-circle-half'
+  partial: 'i-lucide-circle-dollar-sign'
 }
 
 // ─── Advance status map ───────────────────────────────────────────────────────

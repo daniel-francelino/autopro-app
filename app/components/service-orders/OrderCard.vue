@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import type { ServiceOrder } from '~/types/service-orders'
-import { canEditServiceOrder } from '~/utils/service-orders'
+import {
+  canEditServiceOrder,
+  PAYMENT_STATUS_COLOR,
+  PAYMENT_STATUS_ICON,
+  PAYMENT_STATUS_LABEL
+} from '~/utils/service-orders'
 import type { BadgeColor } from '~/types/ui'
 
 const props = defineProps<{
@@ -65,25 +70,6 @@ const statusIconMap: Record<string, string> = {
   invoiced: 'i-lucide-file-badge',
   delivered: 'i-lucide-truck',
   cancelled: 'i-lucide-x-circle'
-}
-const paymentStatusColorMap: Record<string, BadgeColor> = {
-  pending: 'warning',
-  paid: 'success',
-  partial: 'info'
-}
-
-function paymentColor(s: string | null): BadgeColor {
-  return paymentStatusColorMap[s ?? ''] ?? 'neutral'
-}
-const paymentStatusLabelMap: Record<string, string> = {
-  pending: 'Pendente',
-  paid: 'Pago',
-  partial: 'Parcial'
-}
-const paymentStatusIconMap: Record<string, string> = {
-  pending: 'i-lucide-clock-3',
-  paid: 'i-lucide-badge-check',
-  partial: 'i-lucide-circle-dollar-sign'
 }
 
 type AdvanceInfo = { label: string, icon: string, color: 'info' | 'warning' | 'success' }
@@ -340,9 +326,9 @@ function initials(value: string | null | undefined) {
             />
             <UBadge
               v-if="order.payment_status"
-              :color="paymentColor(order.payment_status)"
-              :label="paymentStatusLabelMap[order.payment_status] ?? order.payment_status"
-              :leading-icon="paymentStatusIconMap[order.payment_status] ?? 'i-lucide-credit-card'"
+              :color="PAYMENT_STATUS_COLOR[order.payment_status] ?? 'neutral'"
+              :label="PAYMENT_STATUS_LABEL[order.payment_status] ?? order.payment_status"
+              :leading-icon="PAYMENT_STATUS_ICON[order.payment_status] ?? 'i-lucide-credit-card'"
               variant="soft"
               size="sm"
               class="px-2.5 py-1"

@@ -136,7 +136,7 @@ export async function payFirstInstallment(orders: OrdersPage, detail: { dialog: 
   const confirm = page.getByRole('dialog', { name: 'Confirmar pagamento' })
   // The installments card comes before the commissions card, so the first "Pagar" belongs to an installment.
   await clickUntil(
-    () => detail.dialog.getByRole('button', { name: /^(Pagar|Receber restante)$/ }).first().click(),
+    () => detail.dialog.getByRole('button', { name: /^(Pagar parcela|Receber restante)$/ }).first().click(),
     () => expect(confirm).toBeVisible({ timeout: 4000 })
   )
   if (opts.amount !== undefined) {
