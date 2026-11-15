@@ -67,8 +67,8 @@ describe('Baixos', () => {
   })
   it('buildCommissionConflictMessage filtra categorias por organização', () => {
     const s = read('server/utils/employee-commission-plans.ts')
-    const i = s.indexOf("from('product_categories').select('name')")
+    const i = s.indexOf('from(\'product_categories\').select(\'name\')')
     expect(i).toBeGreaterThan(0)
-    expect(s.slice(i, i + 160)).toContain(".eq('organization_id', organizationId)")
+    expect(s.slice(i, i + 160)).toContain('.eq(\'organization_id\', organizationId)')
   })
 })

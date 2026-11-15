@@ -153,7 +153,7 @@ describe('P10-04/05: edição com comissão liberada', () => {
     expect((r.body as Record<string, unknown>).commissionsStale).toBeFalsy()
   })
   it('P10-05c: registros excluídos (deleted_at) não contam como liberada', async () => {
-    fake.tables[EFR]!.forEach(r => { r.deleted_at = '2026-03-12T00:00:00Z' })
+    fake.tables[EFR]!.forEach((r) => { r.deleted_at = '2026-03-12T00:00:00Z' })
     const r = await save('o1', { notes: 'nova' })
     expect((r.body as Record<string, unknown>).commissionsStale).toBeFalsy()
     expect(notifs()).toHaveLength(0)
@@ -219,7 +219,7 @@ describe('P10-06..P10-12: notificação no sistema', () => {
     await save('o1', { notes: 'a' })
     expect(notifs()).toHaveLength(2)
     // O fake não carimba created_at: o teste fixa o instante da 1ª notificação e do recálculo posterior.
-    notifs().forEach(n => { n.created_at = '2026-03-11T10:00:00Z' })
+    notifs().forEach((n) => { n.created_at = '2026-03-11T10:00:00Z' })
     fake.tables.service_order_events!.push({
       id: 'ev1', organization_id: 'org-a', service_order_id: 'o1', event_type: 'commission.recalculated', occurred_at: '2026-03-11T12:00:00Z'
     })
