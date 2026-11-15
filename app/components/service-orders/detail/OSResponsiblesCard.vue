@@ -166,6 +166,12 @@ const totalCommissionAmount = computed(() =>
   )
 )
 
+function getInitials(name: string | null) {
+  const parts = (name ?? '').trim().split(/\s+/).filter(Boolean)
+  if (!parts.length) return '?'
+  return ((parts[0]![0] ?? '') + (parts.length > 1 ? (parts[parts.length - 1]![0] ?? '') : '')).toUpperCase()
+}
+
 function getResponsibleCommissionNote(assignee: ResponsibleInfo) {
   if (assignee.has_commission_plan) {
     return {
@@ -350,36 +356,27 @@ async function confirmRemoveOverride() {
       </div>
 
       <div
-        v-for="assignee in responsiblesInfo"
-        :key="assignee.employee_id"
-        class="rounded-xl border border-default bg-default p-4 shadow-xs"
+        v-if="responsiblesInfo.length"
+        class="grid gap-4 sm:grid-cols-2 2xl:grid-cols-3"
       >
-        <div class="flex flex-col gap-3 lg:flex-row lg:items-start">
-          <div class="min-w-0 flex-1">
-            <div
-              class="rounded-xl border border-default bg-default px-3 py-2 text-sm text-highlighted"
-            >
-              {{ assignee.name ?? "Funcionário não encontrado" }}
-            </div>
+        <article
+          v-for="assignee in responsiblesInfo"
+          :key="assignee.employee_id"
+          class="flex flex-col overflow-hidden rounded-xl border border-default bg-default shadow-xs"
+        >
+          <div class="relative h-14 bg-primary/15" />
 
-            <div
-              class="mt-2 flex flex-wrap items-center gap-2 rounded-xl bg-elevated/60 px-3 py-2 text-sm lg:flex-nowrap"
-            >
-              <ServiceOrdersCommissionBreakdownPopover
-                :total="assignee.commission_amount ?? 0"
-                :lines="assignee.item_breakdown"
-                title="Comissão por item"
-                empty-message="Nenhum item comissionado"
-                :disabled="!assignee.item_breakdown.length"
-              >
-                <UBadge
-                  color="primary"
-                  variant="soft"
-                  leading-icon="i-lucide-wallet-cards"
-                  :label="`Comissão: ${formatCurrency(assignee.commission_amount)}`"
-                  class="cursor-default"
-                />
-              </ServiceOrdersCommissionBreakdownPopover>
+          <div class="-mt-8 flex flex-col items-center px-4 text-center">
+            <UAvatar
+              :text="getInitials(assignee.name)"
+              size="3xl"
+              class="ring-4 ring-default bg-primary/10 text-primary font-semibold"
+            />
+            <h4 class="mt-2 max-w-full truncate text-sm font-semibold text-highlighted">
+              {{ assignee.name ?? "Funcionário não encontrado" }}
+            </h4>
+
+            <div class="mt-1.5 flex flex-wrap items-center justify-center gap-1.5">
               <ServiceOrdersCommissionRulesPopover
                 v-if="assignee.has_commission_plan"
                 :rules="assignee.effectiveRules"
@@ -388,6 +385,7 @@ async function confirmRemoveOverride() {
                 <UBadge
                   :color="getResponsibleCommissionNote(assignee).color"
                   variant="subtle"
+                  size="sm"
                   :leading-icon="getResponsibleCommissionNote(assignee).icon"
                   :label="getResponsibleCommissionNote(assignee).label"
                 />
@@ -396,6 +394,7 @@ async function confirmRemoveOverride() {
                 v-else
                 :color="getResponsibleCommissionNote(assignee).color"
                 variant="subtle"
+                size="sm"
                 :leading-icon="getResponsibleCommissionNote(assignee).icon"
                 :label="getResponsibleCommissionNote(assignee).label"
               />
@@ -407,57 +406,80 @@ async function confirmRemoveOverride() {
                 <UBadge
                   color="warning"
                   variant="subtle"
+                  size="sm"
                   leading-icon="i-lucide-sparkles"
-                  :label="`Comissão manual: ${assignee.override.override_commission_plan_name ?? 'configuração removida'}`"
+                  :label="`Manual: ${assignee.override.override_commission_plan_name ?? 'configuração removida'}`"
                 />
               </UTooltip>
-              <UButton
-                v-if="canUpdate && assignee.has_commission_plan && !assignee.has_paid_commission"
-                size="xs"
-                color="neutral"
-                variant="soft"
-                icon="i-lucide-refresh-cw"
-                label="Recalcular"
-                square
-                @click="requestRecalculate(assignee)"
-              />
-              <UButton
-                v-if="canRegenerate && assignee.has_commission_plan && assignee.has_paid_commission"
-                size="xs"
-                color="neutral"
-                variant="soft"
-                icon="i-lucide-rotate-ccw"
-                label="Estornar e regerar"
-                square
-                @click="requestRecalculate(assignee, 'regenerate')"
-              />
-              <UButton
-                v-if="canUpdate && assignee.has_commission_plan"
-                size="xs"
-                color="warning"
-                variant="soft"
-                icon="i-lucide-sparkles"
-                :label="assignee.override ? 'Trocar comissão' : 'Aplicar comissão diferente'"
-                :loading="overrideSubmittingEmployeeId === assignee.employee_id"
-                :disabled="!!overrideSubmittingEmployeeId"
-                square
-                @click="requestApplyOverride(assignee)"
-              />
-              <UButton
-                v-if="canUpdate && assignee.override"
-                size="xs"
-                color="error"
-                variant="soft"
-                icon="i-lucide-rotate-ccw"
-                label="Remover"
-                :loading="overrideSubmittingEmployeeId === assignee.employee_id"
-                :disabled="!!overrideSubmittingEmployeeId"
-                square
-                @click="requestRemoveOverride(assignee)"
-              />
             </div>
           </div>
-        </div>
+
+          <div class="mt-4 px-4 text-center">
+            <ServiceOrdersCommissionBreakdownPopover
+              :total="assignee.commission_amount ?? 0"
+              :lines="assignee.item_breakdown"
+              title="Comissão por item"
+              empty-message="Nenhum item comissionado"
+              :disabled="!assignee.item_breakdown.length"
+            >
+              <button
+                type="button"
+                class="w-full rounded-lg bg-elevated/60 py-2 transition"
+                :class="assignee.item_breakdown.length ? 'cursor-pointer hover:bg-elevated' : 'cursor-default'"
+              >
+                <p class="text-lg font-semibold text-highlighted">
+                  {{ formatCurrency(assignee.commission_amount) }}
+                </p>
+                <p class="text-xs text-muted">
+                  Comissão
+                </p>
+              </button>
+            </ServiceOrdersCommissionBreakdownPopover>
+          </div>
+
+          <div class="mt-auto flex flex-wrap items-center justify-center gap-2 p-4">
+            <UButton
+              v-if="canUpdate && assignee.has_commission_plan && !assignee.has_paid_commission"
+              size="xs"
+              color="neutral"
+              variant="soft"
+              icon="i-lucide-refresh-cw"
+              label="Recalcular"
+              @click="requestRecalculate(assignee)"
+            />
+            <UButton
+              v-if="canRegenerate && assignee.has_commission_plan && assignee.has_paid_commission"
+              size="xs"
+              color="neutral"
+              variant="soft"
+              icon="i-lucide-rotate-ccw"
+              label="Estornar e regerar"
+              @click="requestRecalculate(assignee, 'regenerate')"
+            />
+            <UButton
+              v-if="canUpdate && assignee.has_commission_plan"
+              size="xs"
+              color="warning"
+              variant="outline"
+              icon="i-lucide-sparkles"
+              :label="assignee.override ? 'Trocar comissão' : 'Aplicar comissão diferente'"
+              :loading="overrideSubmittingEmployeeId === assignee.employee_id"
+              :disabled="!!overrideSubmittingEmployeeId"
+              @click="requestApplyOverride(assignee)"
+            />
+            <UButton
+              v-if="canUpdate && assignee.override"
+              size="xs"
+              color="error"
+              variant="outline"
+              icon="i-lucide-rotate-ccw"
+              label="Remover"
+              :loading="overrideSubmittingEmployeeId === assignee.employee_id"
+              :disabled="!!overrideSubmittingEmployeeId"
+              @click="requestRemoveOverride(assignee)"
+            />
+          </div>
+        </article>
       </div>
 
       <div
