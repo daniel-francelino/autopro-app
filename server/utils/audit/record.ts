@@ -56,7 +56,12 @@ export function recordAudit(event: H3Event, input: {
 }): void {
   try {
     const base = buildChanges(input)
-    const changes = input.extra ? { ...(base ?? {}), extra: input.extra } : base
+    // O `extra` já anexado à requisição (ex.: commission_records) é mesclado, não sobrescrito (PR-14).
+    const previousExtra = (event?.context?.audit as { changes?: { extra?: unknown } } | undefined)?.changes?.extra
+    const mergedExtra = previousExtra && typeof previousExtra === 'object'
+      ? { ...(previousExtra as Record<string, unknown>), ...(input.extra ?? {}) }
+      : input.extra
+    const changes = mergedExtra ? { ...(base ?? {}), extra: mergedExtra } : base
     setAuditContext(event, {
       action: input.action,
       resourceType: input.resourceType,

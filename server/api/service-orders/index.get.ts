@@ -154,6 +154,7 @@ export default defineEventHandler(async (event) => {
       .select('service_order_id')
       .eq('organization_id', organizationId)
       .eq('record_type', 'commission')
+      .is('deleted_at', null)
       .in('service_order_id', orderIds)
 
     const commissionOrderIds = new Set((commissions || []).map(c => c.service_order_id))

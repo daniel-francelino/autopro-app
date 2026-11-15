@@ -1,5 +1,7 @@
 // Shared helpers for report endpoints (server/api/reports/)
 
+import { dayKeyBRT } from '../../lib/utils/brazil-time'
+
 // ─── Query parameter helpers ─────────────────────────────────────────────────
 
 /** Normalizes a query param value (string | string[] | undefined) to a string array. */
@@ -66,6 +68,18 @@ export function toNumber(value: unknown, fallback: number): number {
 
 export function roundMoney(value: number): number {
   return Number.parseFloat(Number(value || 0).toFixed(2))
+}
+
+/**
+ * Payment-method filter shared by the commissions report and export.
+ * "Sem pagamento" is sent by the front as `no_payment_method` (legacy `no_payment`
+ * also accepted) and matches orders with null/empty/`no_payment` payment_method.
+ */
+export function matchesPaymentMethodFilter(filters: string[], paymentMethod: unknown): boolean {
+  if (filters.length === 0) return true
+  const method = String(paymentMethod ?? '').trim() || 'no_payment'
+  if (filters.includes(method)) return true
+  return method === 'no_payment' && filters.includes('no_payment_method')
 }
 
 // ─── Array / string helpers ──────────────────────────────────────────────────
@@ -254,9 +268,10 @@ export function formatCurrency(value: unknown): string {
 export function formatOptionalDate(value: unknown): string {
   if (!value) return '-'
   try {
-    const date = new Date(String(value).includes('T') ? String(value) : `${String(value)}T00:00:00`)
-    if (Number.isNaN(date.getTime())) return '-'
-    return new Intl.DateTimeFormat('pt-BR').format(date)
+    const key = dayKeyBRT(String(value).includes('T') ? String(value) : String(value).slice(0, 10))
+    if (!key) return '-'
+    const [y, m, d] = key.split('-')
+    return `${d}/${m}/${y}`
   } catch {
     return '-'
   }

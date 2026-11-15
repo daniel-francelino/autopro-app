@@ -4,8 +4,16 @@ import type { CommissionDetailData } from '~/components/reports/commissions/Comm
 import type { PayConfirmTarget } from '~/components/reports/commissions/CommissionsPayConfirmModal.vue'
 import type { BulkDateStrategy } from '~/components/reports/commissions/CommissionsBulkPayModal.vue'
 import type { CommissionReportItem } from '~/composables/useCommissionsReportList'
+import CommissionsBulkResultModal from '~/components/reports/commissions/CommissionsBulkResultModal.vue'
+import { formatPaymentDate } from '~/utils/payment-date'
 import { ActionCode } from '~/constants/action-codes'
 import type { BadgeColor } from '~/types/ui'
+import { getCommissionPayErrorMessage } from '../../../../lib/utils/commission-pay-error-message'
+import {
+  summarizeCommissionBulkResult,
+  nextCommissionSelection,
+  type CommissionBulkSummary
+} from '../../../../lib/utils/commission-bulk-result'
 
 // A commission pending for longer than this is flagged so the user can
 // choose to backdate the payment to when the OS was actually completed,
@@ -43,7 +51,7 @@ const { can } = useWorkshopPermissions()
 const toast = useToast()
 const canExport = computed(() => can(ActionCode.REPORTS_COMMISSIONS))
 
-const { dateFrom, dateTo, orderStatusFilters, paymentStatusFilters, selectedEmployees, paymentMethodFilters } = useReportDateRange()
+const { dateFrom, dateTo, dateField, orderStatusFilters, paymentStatusFilters, selectedEmployees, paymentMethodFilters } = useReportDateRange()
 const paymentMethods = paymentMethodFilters
 
 // Filter state
@@ -74,6 +82,8 @@ const sortOrder = computed(() => sortOrderParam.value)
 // Selection for bulk pay
 const selectedIds = ref<string[]>([])
 const bulkPayOpen = ref(false)
+const resultOpen = ref(false)
+const bulkResultSummary = ref<CommissionBulkSummary | null>(null)
 const bankAccounts = ref<BankAccountItem[]>([])
 const bulkPayLoading = ref(false)
 const detailOpen = ref(false)
@@ -89,15 +99,22 @@ interface CommissionDeleteTarget {
   amount: number
   referenceDate: string
   orderNumber: string | null
+  status: string
 }
 
 // Delete confirm
 const deleteTarget = ref<CommissionDeleteTarget | null>(null)
 const deleteLoading = ref(false)
+const deleteReason = ref('')
 
 // Bulk delete
 const bulkDeleteOpen = ref(false)
 const bulkDeleteLoading = ref(false)
+const bulkDeleteReason = ref('')
+// Registro pago exige motivo (estorno do pagamento); só pendentes não exigem.
+const bulkDeleteHasPaid = computed(() =>
+  accumulatedItems.value.some(item => selectedIds.value.includes(item.id) && item.status === 'paid')
+)
 
 // Export
 const exporting = ref<'csv' | 'pdf' | null>(null)
@@ -132,7 +149,7 @@ const {
   charts,
   employees
 } = useCommissionsReportList({
-  dateFrom, dateTo, selectedEmployees, commissionStatus, recordType,
+  dateFrom, dateTo, dateField, selectedEmployees, commissionStatus, recordType,
   orderStatusFilters, paymentStatusFilters, paymentMethods, sortBy, sortOrder
 })
 
@@ -141,7 +158,7 @@ await loadCommissions()
 // The composable already resets the list itself for these same dependencies —
 // this only clears the row selection, which is page-level UI state it doesn't know about.
 watch(
-  [dateFrom, dateTo, selectedEmployees, commissionStatus, recordType, orderStatusFilters, paymentStatusFilters, paymentMethods, sortBy, sortOrder],
+  [dateFrom, dateTo, dateField, selectedEmployees, commissionStatus, recordType, orderStatusFilters, paymentStatusFilters, paymentMethods, sortBy, sortOrder],
   () => { selectedIds.value = [] }
 )
 
@@ -165,12 +182,18 @@ const paymentStatusLabelMap: Record<string, string> = { pending: 'Pendente', pai
 const canUpdate = computed(() => can(ActionCode.FINANCIAL_UPDATE))
 const canDelete = computed(() => can(ActionCode.FINANCIAL_DELETE))
 
+// Highlights the date column that matches the active "Filtrar por" field (dateField).
+function dateFieldHighlight(field: string) {
+  return dateField.value === field ? { class: { th: 'text-primary', td: 'font-semibold text-highlighted' } } : undefined
+}
+
 const columns = computed(() => [
   ...(canUpdate.value ? [{ id: 'select', header: '', enableSorting: false }] : []),
-  { accessorKey: 'reference_date', header: 'Referência' },
+  { accessorKey: 'reference_date', header: 'Referência', meta: dateFieldHighlight('generation') },
   { accessorKey: 'employee_name', header: 'Funcionário' },
   { accessorKey: 'order_number', header: 'OS', meta: { class: { th: 'min-w-[110px]', td: 'min-w-[110px] whitespace-nowrap' } } },
-  { accessorKey: 'order_entry_date', header: 'Entrada OS', enableSorting: false },
+  { accessorKey: 'order_entry_date', header: 'Entrada OS', enableSorting: false, meta: dateFieldHighlight('entry') },
+  { accessorKey: 'payment_date', header: 'Pagamento', enableSorting: false, meta: dateFieldHighlight('payment') },
   { id: 'order_status_col', header: 'Status OS', enableSorting: false },
   { id: 'order_payment_col', header: 'Pgto OS', enableSorting: false },
   { accessorKey: 'amount', header: 'Comissão' },
@@ -264,20 +287,46 @@ async function openDetail(row: CommissionReportItem) {
   }
 }
 
+const bulkResultLabels = computed(() => Object.fromEntries(
+  accumulatedItems.value.map(item => [item.id, item.order_number ? `${item.employee_name} · OS ${item.order_number}` : item.employee_name])
+))
+
+// Refresh pós-mutação: a operação já foi feita; falha ao recarregar só avisa, nunca vira "Erro ao ...".
+async function refreshListSafe() {
+  try {
+    await softRefresh()
+  } catch {
+    toast.add({ title: 'Não foi possível atualizar a lista', description: 'A operação foi concluída. Recarregue a página para ver o estado atual.', color: 'warning' })
+  }
+}
+
 async function handleBulkPay(accountId: string, dateStrategy: BulkDateStrategy) {
   bulkPayLoading.value = true
   const pendingIds = bulkPayItems.value.map(item => item.id)
   try {
-    await $fetch('/api/financial/pay-commissions-bulk', withOrigin('commission_bulk', {
+    const res = await $fetch<{ data?: unknown }>('/api/financial/pay-commissions-bulk', withOrigin('commission_bulk', {
       method: 'POST',
       body: { registroIds: pendingIds, contaBancariaId: accountId, dateStrategy }
     }))
-    toast.add({ title: 'Comissões pagas com sucesso!', color: 'success' })
+    const summary = summarizeCommissionBulkResult('pay', res?.data, pendingIds)
     bulkPayOpen.value = false
-    selectedIds.value = selectedIds.value.filter(v => !pendingIds.includes(v))
-    await softRefresh()
-  } catch {
-    toast.add({ title: 'Erro ao pagar comissões', color: 'error' })
+    selectedIds.value = nextCommissionSelection(selectedIds.value, summary)
+    if (summary.severity === 'success') {
+      toast.add({ title: 'Comissões pagas com sucesso!', color: 'success' })
+    } else {
+      bulkResultSummary.value = summary
+      resultOpen.value = true
+    }
+    await refreshListSafe()
+  } catch (error) {
+    // Resultado pode ser ambíguo (timeout/queda após o servidor processar): avisa e recarrega a lista.
+    const serverMessage = deleteErrorMessage(error, '')
+    toast.add({
+      title: 'Erro ao pagar comissões',
+      description: `${serverMessage ? `${serverMessage}. ` : ''}Confira a lista; alguns itens podem ter sido pagos.`,
+      color: 'error'
+    })
+    await refreshListSafe()
   } finally {
     bulkPayLoading.value = false
   }
@@ -306,8 +355,8 @@ async function payCommission(id: string) {
     toast.add({ title: 'Comissão marcada como paga!', color: 'success' })
     selectedIds.value = selectedIds.value.filter(v => v !== id)
     await softRefresh()
-  } catch {
-    toast.add({ title: 'Erro ao pagar comissão', color: 'error' })
+  } catch (error) {
+    toast.add({ title: getCommissionPayErrorMessage(error), color: 'error' })
   }
 }
 
@@ -322,8 +371,8 @@ async function confirmPayFromModal(paymentDate: string) {
     payConfirmTarget.value = null
     selectedIds.value = selectedIds.value.filter(v => v !== id)
     await softRefresh()
-  } catch {
-    toast.add({ title: 'Erro ao pagar comissão', color: 'error' })
+  } catch (error) {
+    toast.add({ title: getCommissionPayErrorMessage(error), color: 'error' })
   } finally {
     payConfirmLoading.value = false
   }
@@ -334,25 +383,33 @@ async function confirmDelete() {
   deleteLoading.value = true
   const targetId = deleteTarget.value.id
   try {
-    await $fetch(`/api/reports/commissions/${targetId}`, { method: 'DELETE' })
+    await $fetch(`/api/reports/commissions/${targetId}`, { method: 'DELETE', body: { reason: deleteReason.value.trim() } })
     toast.add({ title: 'Comissão excluída', color: 'success' })
     deleteTarget.value = null
+    deleteReason.value = ''
     selectedIds.value = selectedIds.value.filter(v => v !== targetId)
-    await softRefresh()
-  } catch {
-    toast.add({ title: 'Erro ao excluir comissão', color: 'error' })
+    await refreshListSafe()
+  } catch (error) {
+    toast.add({ title: deleteErrorMessage(error, 'Erro ao excluir comissão'), color: 'error' })
   } finally {
     deleteLoading.value = false
   }
 }
 
+function deleteErrorMessage(error: unknown, fallback: string) {
+  const e = error as { data?: { statusMessage?: string, message?: string } } | null
+  return e?.data?.statusMessage || e?.data?.message || fallback
+}
+
 function setDeleteTarget(row: CommissionReportItem) {
+  deleteReason.value = ''
   deleteTarget.value = {
     id: row.id,
     employeeName: row.employee_name,
     amount: row.amount,
     referenceDate: row.reference_date,
-    orderNumber: row.order_number ?? null
+    orderNumber: row.order_number ?? null,
+    status: row.status
   }
 }
 
@@ -360,13 +417,23 @@ async function handleBulkDelete() {
   bulkDeleteLoading.value = true
   const idsToDelete = [...selectedIds.value]
   try {
-    await Promise.all(idsToDelete.map(id => $fetch(`/api/reports/commissions/${id}`, { method: 'DELETE' })))
-    toast.add({ title: `${idsToDelete.length} comissões excluídas`, color: 'success' })
+    const res = await $fetch<{ data?: unknown }>(
+      '/api/reports/commissions/bulk-delete',
+      { method: 'POST', body: { registroIds: idsToDelete, reason: bulkDeleteReason.value.trim() } }
+    )
+    const summary = summarizeCommissionBulkResult('delete', res?.data, idsToDelete)
     bulkDeleteOpen.value = false
-    selectedIds.value = selectedIds.value.filter(v => !idsToDelete.includes(v))
-    await softRefresh()
-  } catch {
-    toast.add({ title: 'Erro ao excluir comissões', color: 'error' })
+    bulkDeleteReason.value = ''
+    selectedIds.value = nextCommissionSelection(selectedIds.value, summary)
+    if (summary.severity === 'success') {
+      toast.add({ title: summary.okCount === 1 ? '1 comissão excluída' : `${summary.okCount} comissões excluídas`, color: 'success' })
+    } else {
+      bulkResultSummary.value = summary
+      resultOpen.value = true
+    }
+    await refreshListSafe()
+  } catch (error) {
+    toast.add({ title: deleteErrorMessage(error, 'Erro ao excluir comissões'), color: 'error' })
   } finally {
     bulkDeleteLoading.value = false
   }
@@ -384,6 +451,7 @@ async function exportReport(format: 'csv' | 'pdf') {
           format,
           dateFrom: dateFrom.value,
           dateTo: dateTo.value,
+          dateField: dateField.value,
           employeeIds: selectedEmployees.value.length ? selectedEmployees.value : undefined,
           status: commissionStatus.value.length === 1 ? commissionStatus.value[0] : undefined,
           recordType: recordType.value.length === 1 ? recordType.value[0] : undefined,
@@ -426,6 +494,7 @@ async function exportReport(format: 'csv' | 'pdf') {
         <ReportsCommissionsFilters
           v-model:date-from="dateFrom"
           v-model:date-to="dateTo"
+          v-model:date-field="dateField"
           v-model:selected-employees="selectedEmployees"
           v-model:commission-status="commissionStatus"
           v-model:record-type="recordType"
@@ -535,6 +604,10 @@ async function exportReport(format: 'csv' | 'pdf') {
             {{ rowItem(row).order_entry_date ? formatDate(rowItem(row).order_entry_date || '') : '—' }}
           </template>
 
+          <template #payment_date-cell="{ row }">
+            {{ formatPaymentDate(rowItem(row).payment_date) }}
+          </template>
+
           <template #order_status_col-cell="{ row }">
             <UBadge
               v-if="rowItem(row).order_status"
@@ -623,6 +696,13 @@ async function exportReport(format: 'csv' | 'pdf') {
     @confirm="handleBulkPay"
   />
 
+  <!-- Resultado do lote (pagar/excluir) -->
+  <CommissionsBulkResultModal
+    v-model:open="resultOpen"
+    :summary="bulkResultSummary"
+    :labels="bulkResultLabels"
+  />
+
   <!-- Single pay confirm modal (old commissions) -->
   <ReportsCommissionsPayConfirmModal
     v-model:open="payConfirmOpen"
@@ -638,6 +718,7 @@ async function exportReport(format: 'csv' | 'pdf') {
     confirm-label="Excluir"
     confirm-color="error"
     :loading="deleteLoading"
+    :confirm-disabled="deleteTarget?.status === 'paid' && !deleteReason.trim()"
     @update:open="v => !v && (deleteTarget = null)"
     @confirm="confirmDelete"
   >
@@ -664,6 +745,20 @@ async function exportReport(format: 'csv' | 'pdf') {
             <span class="font-bold text-error">{{ deleteTarget ? formatCurrency(deleteTarget.amount) : '—' }}</span>
           </div>
         </div>
+        <UFormField
+          v-if="deleteTarget?.status === 'paid'"
+          label="Motivo da exclusão"
+          required
+          help="Esta comissão já foi paga: o pagamento será estornado (o valor volta ao saldo da conta)."
+        >
+          <UTextarea
+            v-model="deleteReason"
+            :rows="3"
+            :maxlength="500"
+            class="w-full"
+            placeholder="Ex.: pagamento em duplicidade"
+          />
+        </UFormField>
       </div>
     </template>
   </AppConfirmModal>
@@ -675,6 +770,7 @@ async function exportReport(format: 'csv' | 'pdf') {
     confirm-label="Excluir tudo"
     confirm-color="error"
     :loading="bulkDeleteLoading"
+    :confirm-disabled="bulkDeleteHasPaid && !bulkDeleteReason.trim()"
     @update:open="v => !v && (bulkDeleteOpen = false)"
     @confirm="handleBulkDelete"
   >
@@ -684,8 +780,22 @@ async function exportReport(format: 'csv' | 'pdf') {
           Esta ação não pode ser desfeita.
         </p>
         <p class="text-sm font-medium text-highlighted">
-          {{ selectedIds.length }} comissão{{ selectedIds.length !== 1 ? 'ões' : '' }} serão excluídas permanentemente.
+          {{ selectedIds.length }} comissão{{ selectedIds.length !== 1 ? 'ões' : '' }} serão excluídas.
         </p>
+        <UFormField
+          v-if="bulkDeleteHasPaid"
+          label="Motivo da exclusão"
+          required
+          help="A seleção tem comissões já pagas: os pagamentos serão estornados (o valor volta ao saldo da conta)."
+        >
+          <UTextarea
+            v-model="bulkDeleteReason"
+            :rows="3"
+            :maxlength="500"
+            class="w-full"
+            placeholder="Ex.: pagamento em duplicidade"
+          />
+        </UFormField>
       </div>
     </template>
   </AppConfirmModal>

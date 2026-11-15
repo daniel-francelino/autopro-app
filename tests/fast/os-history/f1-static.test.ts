@@ -131,7 +131,7 @@ describe('OSH-144: mapa único de visibilidade/categoria por event_type', () => 
 
   // D4 (commission-launch-mode): o modo passou a vir da organização; o evento deixou de ser gravado, mas o tipo
   // continua no catálogo/renderer porque há linhas históricas já gravadas. Só ele está isento; a regra vale para os demais.
-  const LEGACY_NOT_EMITTED = new Set(['commission.release_mode_changed'])
+  const LEGACY_NOT_EMITTED = new Set(['commission.release_mode_changed', 'commission.regenerated']) // PR-8: regenerated deixou de ser emitido (vira recalculated único)
 
   it('todo tipo de pagamento/comissão do catálogo (order.* é de F0/F2; installment.paid é gravado direto; LEGACY_NOT_EMITTED é só histórico) é emitido por osEvent() em algum handler/util', () => {
     const files = walk(join(ROOT, 'server')).map(rel).filter(f => f.endsWith('.ts'))

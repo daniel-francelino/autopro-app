@@ -229,7 +229,7 @@ describe('C27–C34: manual recalculation and override', () => {
   })
   it('C28: manual recalculation for someone who already has PAID commission is blocked', async () => {
     seed({}, [{ status: 'paid', amount: 1000 }], [{ amount: 100, status: 'paid' }])
-    await expect(run({ employeeId: 'e1', reason: 'teste' })).rejects.toMatchObject({ statusCode: 400 })
+    await expect(run({ employeeId: 'e1', reason: 'teste' })).rejects.toMatchObject({ statusCode: 409 }) // PR-8: 400 -> 409
   })
   it('C29: manual recalculation consolidates pending items into a single line and logs it', async () => {
     seed({}, [{ status: 'paid', amount: 1000 }], [{ amount: 30, status: 'pending' }, { amount: 20, status: 'pending' }])
@@ -301,13 +301,15 @@ describe('Known loose ends (KF-24 to KF-26) — the test describes the correct b
     expect(sum(records())).toBe(60)
   })
   // KF-25: funcionário que deixou de ser responsável pela OS mantém a comissão pendente antiga.
-  it.fails('KF-25: whoever left the responsibles list loses the still-pending commission', async () => {
+  // PR-12 (RM-01): convertido de it.fails para teste normal; vermelho até a implementação.
+  it('KF-25: whoever left the responsibles list loses the still-pending commission', async () => {
     seed({ responsible_employees: [{ employee_id: 'e2' }] }, [{ status: 'paid', amount: 1000 }], [{ amount: 100, status: 'pending', employee_id: 'e1' }])
     await run()
     expect(sum(records('e1'))).toBe(0)
   })
   // KF-26: se a regra passa a render 0 (ex.: plano desativado), o pendente antigo não é recolhido no fluxo automático.
-  it.fails('KF-26: rule that now yields 0 reverts the pending commission (automatic flow)', async () => {
+  // PR-12 (RM-02): convertido de it.fails para teste normal; vermelho até a implementação.
+  it('KF-26: rule that now yields 0 reverts the pending commission (automatic flow)', async () => {
     rules.byEmployee.delete('e1')
     seed({}, [{ status: 'paid', amount: 1000 }], [{ amount: 100, status: 'pending' }])
     await run()

@@ -24,6 +24,8 @@ export function useReportDateRange() {
   const selectedEmployees = useReportQueryParam('employees', [] as string[])
   const paymentMethodFilters = useReportQueryParam('paymentMethod', [] as string[])
   const clientIds = useReportQueryParam('clients', [] as string[])
+  // Which date the period applies to (commissions report): 'entry' | 'generation' | 'payment'.
+  const dateField = useReportQueryParam<string>('dateField', 'entry')
 
-  return { dateFrom, dateTo, orderStatusFilters, paymentStatusFilters, selectedEmployees, paymentMethodFilters, clientIds }
+  return { dateFrom, dateTo, orderStatusFilters, paymentStatusFilters, selectedEmployees, paymentMethodFilters, clientIds, dateField }
 }

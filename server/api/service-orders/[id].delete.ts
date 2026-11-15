@@ -4,6 +4,7 @@ import { revertStatementOnAccount } from '../../utils/bank-balance'
 import { requireAuthUser } from '../../utils/require-auth'
 import { resolveOrganizationId } from '../../utils/organization'
 import { requireOrgPermission } from '../../utils/require-org-permission'
+import { assertNoPaidCommission, deleteUnpaidCommissionOrBlock } from '../../utils/service-order-paid-commission-guard'
 import { recordAudit } from '../../utils/audit/record'
 import { softDeleteFinancialTransaction, FINANCIAL_TRANSACTION_DELETION_SOURCES } from '../../utils/financial-transaction-deletion'
 import { OS_SOURCE_POLICIES, historyContext, recordWithContext } from '../../utils/os-history/events'
@@ -72,6 +73,10 @@ export default defineEventHandler(async (event) => {
     .eq('service_order_id', orderId)
     .eq('record_type', 'commission')
     .eq('organization_id', organizationId)
+    .is('deleted_at', null)
+
+  // PR-5 (US-11): comissão paga ativa bloqueia (409) antes de qualquer escrita.
+  assertNoPaidCommission(commissions)
 
   // D5: ids/valores removidos, gravados na auditoria da requisição.
   const removedCommissions: Array<Record<string, unknown>> = []
@@ -86,6 +91,8 @@ export default defineEventHandler(async (event) => {
       status: commission.status ?? null,
       financial_transaction_id: commission.financial_transaction_id ?? null
     })
+    // P5-F1: delete condicional primeiro; pagamento concorrente => 409 antes de tocar no dinheiro.
+    await deleteUnpaidCommissionOrBlock(supabase, organizationId, String(commission.id))
     if (commission.financial_transaction_id) {
       await deleteStatementsAndRevert(commission.financial_transaction_id)
       const { error } = await softDeleteFinancialTransaction({
@@ -101,7 +108,6 @@ export default defineEventHandler(async (event) => {
         removedTransactions.push({ id: commission.financial_transaction_id, origin: 'commission' })
       }
     }
-    await supabase.from('employee_financial_records').delete().eq('id', commission.id)
     deletedCommissions++
   }
 

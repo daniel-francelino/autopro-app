@@ -3,6 +3,7 @@ import { requireAuthUser } from '../../../../../utils/require-auth'
 import { requireOrgPermission } from '../../../../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../../../../utils/organization'
 import { recordAudit } from '../../../../../utils/audit/record'
+import { recordCommissionRecordChanges } from '../../../../../utils/audit/commission-changes'
 import { recalculateServiceOrderPaymentStatus } from '../../../../../utils/service-order-payment-status'
 import { createIncomeTransaction } from '../../../../../utils/financial-income'
 import { releaseServiceOrderCommissions } from '../../../../../utils/service-order-commissions'
@@ -290,11 +291,20 @@ export default defineEventHandler(async (event) => {
     history
   })
 
+  const { data: updatedInstallment } = await supabase
+    .from('service_order_installments')
+    .select('*')
+    .eq('id', installmentId)
+    .eq('organization_id', organizationId)
+    .maybeSingle()
+
   recordAudit(event, {
     resourceId: orderId,
     before: installment as Record<string, unknown>,
+    after: updatedInstallment as Record<string, unknown> | null,
     extra: { installmentId, warnings: commissionResult.warnings }
   })
+  recordCommissionRecordChanges(event, commissionResult.commissionChanges)
 
   return { success: true, warnings: commissionResult.warnings }
 })

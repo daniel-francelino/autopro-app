@@ -5,7 +5,8 @@ import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { buildReportDownloadData } from '../../utils/report-export'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
-import { parseDateRange, formatCurrency, formatOptionalDate, formatStatusLabel, normalizeReportStatus, sortFactor, toNumber } from '../../utils/report-helpers'
+import { parseDateRange, formatCurrency, formatOptionalDate, formatStatusLabel, normalizeReportStatus, sortFactor, toNumber, matchesPaymentMethodFilter } from '../../utils/report-helpers'
+import { matchesCommissionDateField, normalizeCommissionDateField, commissionSortDate } from '../../utils/commission-date-filter'
 import type { EmployeeNameRecord, CommissionExportOrderRecord } from '../../types/reports'
 
 interface OrganizationRecord {
@@ -50,6 +51,8 @@ export default defineEventHandler(async (event) => {
   const body = (await readBody(event)) || {}
 
   const { dateFrom, dateTo } = parseDateRange(body?.dateFrom, body?.dateTo)
+  const dateField = normalizeCommissionDateField(body?.dateField)
+  const dateFieldLabel = { entry: 'Entrada da OS', generation: 'Geração', payment: 'Pagamento' }[dateField]
   const employeeIds = Array.isArray(body?.employeeIds)
     ? body.employeeIds.map((value: unknown) => String(value)).filter(Boolean)
     : []
@@ -74,6 +77,7 @@ export default defineEventHandler(async (event) => {
     fetchAllOrganizationRows<EmployeeFinancialRecord>(supabase, {
       table: 'employee_financial_records',
       organizationId,
+      nullColumns: ['deleted_at'],
       order: { column: 'reference_date' }
     }),
     fetchAllOrganizationRows<CommissionExportOrderRecord>(supabase, {
@@ -102,11 +106,10 @@ export default defineEventHandler(async (event) => {
   const items: ExportCommissionRecord[] = records
     .filter((record) => {
       const order = record.service_order_id ? ordersMap.get(String(record.service_order_id)) : null
-      const orderEntryDate = order?.entry_date ? new Date(`${order.entry_date}T00:00:00`) : null
 
-      if (!orderEntryDate || Number.isNaN(orderEntryDate.getTime())) return false
-      if (dateFrom && orderEntryDate < dateFrom) return false
-      if (dateTo && orderEntryDate > dateTo) return false
+      // Export keeps excluding bonus rows without a valid order (behavior change out of PR-6 scope).
+      if (String(record.record_type || '') === 'bonus' && !order?.entry_date) return false
+      if (!matchesCommissionDateField(record, order, dateField, { dateFrom, dateTo })) return false
 
       if (employeeIds.length > 0) {
         if (!employeeIds.includes(String(record.employee_id || ''))) return false
@@ -129,8 +132,7 @@ export default defineEventHandler(async (event) => {
       }
 
       if (paymentMethods.length > 0) {
-        const paymentMethod = String(order?.payment_method || 'no_payment')
-        if (!paymentMethods.includes(paymentMethod)) return false
+        if (!matchesPaymentMethodFilter(paymentMethods, order?.payment_method)) return false
       }
 
       if (searchTerm) {
@@ -165,7 +167,7 @@ export default defineEventHandler(async (event) => {
       return String(recordA.status || '').localeCompare(String(recordB.status || ''), 'pt-BR', { sensitivity: 'base' }) * factor
     }
 
-    return String(recordA.order_entry_date || recordA.reference_date || '').localeCompare(String(recordB.order_entry_date || recordB.reference_date || '')) * factor
+    return commissionSortDate(recordA, dateField).localeCompare(commissionSortDate(recordB, dateField)) * factor
   })
 
   const totalRows = items.length
@@ -198,7 +200,7 @@ export default defineEventHandler(async (event) => {
   const data = await buildReportDownloadData({
     format,
     title: 'Relatório de Comissões',
-    subtitle: `Período: ${body?.dateFrom ? formatOptionalDate(body.dateFrom) : '-'} a ${body?.dateTo ? formatOptionalDate(body.dateTo) : '-'}`,
+    subtitle: `Período (${dateFieldLabel}): ${body?.dateFrom ? formatOptionalDate(body.dateFrom) : '-'} a ${body?.dateTo ? formatOptionalDate(body.dateTo) : '-'}`,
     fileNameBase: 'relatorio_comissoes',
     columns,
     rows: dataRows,

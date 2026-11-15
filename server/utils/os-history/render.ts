@@ -220,10 +220,18 @@ const F1_RENDERERS: Record<string, (p: Record<string, unknown>, actor: string) =
     const override = p.override_action === 'apply'
       ? ` Configuração manual aplicada${str(p.override_plan_name) ? `: ${str(p.override_plan_name)}` : ''}.`
       : p.override_action === 'remove' ? ' Configuração manual removida.' : ''
+    const failed = p.partial_failure && typeof p.partial_failure === 'object' ? p.partial_failure as Record<string, unknown> : null
+    const partial = failed ? ` Falha parcial: o recálculo parou em ${noun(failed.employee_name)}; os funcionários listados já haviam sido concluídos.` : ''
+    const employees = Array.isArray(p.employees) ? p.employees as Record<string, unknown>[] : []
+    const perEmployee = (str(p.employee_name) ? [] : employees).map((e) => {
+      const before = e.before as Record<string, unknown> | null | undefined
+      const after = e.after as Record<string, unknown> | null | undefined
+      return { label: noun(e.employee_name), from: formatBRL(before?.amount), to: formatBRL(after?.amount) }
+    })
     return {
       title: 'Comissão recalculada',
-      description: `Comissão de ${noun(p.employee_name)} recalculada por ${actor}: de ${formatBRL(p.previous_amount)} para ${formatBRL(p.new_amount)}.${override}${reason ? ` Motivo: ${reason}.` : ''}`,
-      details: [{ label: 'Comissão', from: formatBRL(p.previous_amount), to: formatBRL(p.new_amount) }]
+      description: `Comissão de ${noun(p.employee_name)} recalculada por ${actor}: de ${formatBRL(p.previous_amount)} para ${formatBRL(p.new_amount)}.${override}${reason ? ` Motivo: ${reason}.` : ''}${partial}`,
+      details: [{ label: 'Comissão', from: formatBRL(p.previous_amount), to: formatBRL(p.new_amount) }, ...perEmployee]
     }
   },
   'commission.regenerated': (p, actor) => ({

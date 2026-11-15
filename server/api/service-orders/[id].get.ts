@@ -45,7 +45,7 @@ export default defineEventHandler(async (event) => {
     supabase.from('employees').select('*').eq('organization_id', organizationId).is('deleted_at', null),
     supabase.from('service_order_installments').select('*').eq('service_order_id', orderId).eq('organization_id', organizationId).is('deleted_at', null),
     supabase.from('financial_transactions').select('id, service_order_installment_id, amount, due_date, payment_method, bank_account_id').eq('service_order_id', orderId).eq('organization_id', organizationId).eq('type', 'income').eq('status', 'paid').is('deleted_at', null),
-    supabase.from('employee_financial_records').select('*').eq('service_order_id', orderId).eq('organization_id', organizationId).eq('record_type', 'commission')
+    supabase.from('employee_financial_records').select('*').eq('service_order_id', orderId).eq('organization_id', organizationId).eq('record_type', 'commission').is('deleted_at', null)
   ])
 
   type EmployeeListItem = { id: string, name: string | null }

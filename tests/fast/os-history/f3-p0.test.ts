@@ -319,7 +319,7 @@ describe('order.deleted com resumo (OSH-301, P0)', () => {
     const T = (id: string, type: string, so: string | null) => ({ id, organization_id: 'org-a', service_order_id: so, type, status: 'paid', amount: 321.99, deleted_at: null, bank_account_id: null })
     seed({
       service_order_installments: [{ id: 'i1', organization_id: 'org-a', service_order_id: 'oA', amount: 555, status: 'paid', financial_transaction_id: 'tx-i' }],
-      employee_financial_records: [{ id: 'r1', organization_id: 'org-a', service_order_id: 'oA', record_type: 'commission', amount: 44, status: 'paid', employee_id: 'e1', financial_transaction_id: 'tx-c' }],
+      employee_financial_records: [{ id: 'r1', organization_id: 'org-a', service_order_id: 'oA', record_type: 'commission', amount: 44, status: 'pending', employee_id: 'e1', financial_transaction_id: 'tx-c' }],
       financial_transactions: [T('tx-i', 'income', null), T('tx-c', 'expense', null), T('tx-d1', 'income', 'oA'), T('tx-d2', 'expense', 'oA')]
     })
     expect((await call(ODEL, { method: 'DELETE', id: 'oA' })).status).toBe(200)
@@ -354,7 +354,9 @@ describe('order.deleted com resumo (OSH-301, P0)', () => {
 
 describe('comissão manual via rota generate-commissions (F1 coberta no util; aqui o handler)', () => {
   const pending = (n: number, amount: number) => ({ id: `rm${n}`, organization_id: 'org-a', service_order_id: 'oA', employee_id: 'e1', record_type: 'commission', status: 'pending', amount, created_at: `2026-11-0${n}T10:00:00Z` })
-  const gen = (body: Row) => call(GEN, { id: 'oA', body })
+  // Cada chamada é uma requisição distinta (o fake agora respeita upsert ignoreDuplicates na chave idempotente).
+  let genRid = 0
+  const gen = (body: Row) => call(GEN, { id: 'oA', body, rid: `55555555-5555-4555-8555-55555555550${++genRid}` })
   const seedManual = () => seed({
     service_order_installments: [{ id: 'ip', organization_id: 'org-a', service_order_id: 'oA', amount: 500, status: 'paid', deleted_at: null }],
     employee_financial_records: [pending(1, 20), pending(2, 10)]
@@ -365,7 +367,7 @@ describe('comissão manual via rota generate-commissions (F1 coberta no util; aq
     expect(r.status).toBe(200)
     expect(events().map(e => e.event_type)).toEqual(['commission.recalculated'])
     expect(events()[0]).toMatchObject({ visibility: 'commission', category: 'commission', source_code: 'os_detail', service_order_id: 'oA' })
-    expect(events()[0]!.payload).toEqual({ employee_name: 'Ana', previous_amount: 30, new_amount: 50, reason: 'ajuste do gerente', override_action: null, override_plan_name: null })
+    expect(events()[0]!.payload).toMatchObject({ employee_name: 'Ana', previous_amount: 30, new_amount: 50, reason: 'ajuste do gerente', override_action: null, override_plan_name: null })
   })
   it('override apply: payload com override_action=apply e nome do plano; remove em seguida registra remove', async () => {
     seedManual()

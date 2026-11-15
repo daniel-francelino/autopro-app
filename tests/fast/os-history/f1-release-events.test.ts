@@ -157,7 +157,8 @@ describe('ramo manual (employeeId + motivo)', () => {
     expect(events().map(e => e.event_type)).toEqual(['commission.recalculated'])
     const e = events()[0]!
     expect(e).toMatchObject({ visibility: 'commission', category: 'commission', entity_type: 'employee', idempotency_key: `commission_recalculated:o1:e1:${RID}` })
-    expect(e.payload).toEqual({ employee_name: 'Ana', previous_amount: 30, new_amount: 50, reason: 'ajuste de teste', override_action: null, override_plan_name: null })
+    // PR-8: o payload foi estendido (employees/reference_date); mantém as chaves anteriores.
+    expect(e.payload).toMatchObject({ employee_name: 'Ana', previous_amount: 30, new_amount: 50, reason: 'ajuste de teste', override_action: null, override_plan_name: null })
     expect(src(e)).toEqual(['os_detail', 'declared', 'os_detail'])
     expect((fake.tables.employee_financial_records as Row[]).filter(r => r.status === 'pending')).toHaveLength(1)
   })
@@ -169,9 +170,9 @@ describe('ramo manual (employeeId + motivo)', () => {
     expect(events()).toHaveLength(0)
   })
 
-  it('já tem comissão paga: 400 e zero eventos; sem motivo: 400', async () => {
+  it('já tem comissão paga: 409 e zero eventos; sem motivo: 400', async () => {
     seed({}, [{ status: 'paid', amount: 500 }], [{ status: 'paid', amount: 20 }])
-    await expect(run({ employeeId: 'e1', reason: 'x' })).rejects.toMatchObject({ statusCode: 400 })
+    await expect(run({ employeeId: 'e1', reason: 'x' })).rejects.toMatchObject({ statusCode: 409 })
     await expect(run({ employeeId: 'e1', reason: '' })).rejects.toMatchObject({ statusCode: 400 })
     expect(events()).toHaveLength(0)
   })

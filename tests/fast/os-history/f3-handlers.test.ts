@@ -128,7 +128,7 @@ describe('appointments -> histórico da OS (F3)', () => {
 describe('DELETE service-orders com efeitos (F3, OSH-301)', () => {
   it('order.deleted leva só contagens (sem valores nem ids)', async () => {
     seed({
-      employee_financial_records: [{ id: 'r1', organization_id: 'org-a', service_order_id: 'oA', record_type: 'commission', amount: 45, status: 'paid', employee_id: 'e1', financial_transaction_id: null }],
+      employee_financial_records: [{ id: 'r1', organization_id: 'org-a', service_order_id: 'oA', record_type: 'commission', amount: 45, status: 'pending', employee_id: 'e1', financial_transaction_id: null }],
       service_order_installments: [{ id: 'i1', organization_id: 'org-a', service_order_id: 'oA', amount: 100, status: 'paid', financial_transaction_id: null }]
     })
     expect((await call(ODEL, { method: 'DELETE', id: 'oA' })).status).toBe(200)

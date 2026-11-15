@@ -3,8 +3,10 @@ import type {
   ServiceOrderCommission,
   ServiceOrderEmployee
 } from '~/types/service-orders'
-import { formatCurrency, formatDate } from '~/utils/service-orders'
+import { formatCurrency } from '~/utils/service-orders'
+import { formatPaymentDate } from '~/utils/payment-date'
 import { ActionCode } from '~/constants/action-codes'
+import { summarizeCommissionBulkResult } from '../../../../lib/utils/commission-bulk-result'
 
 const props = defineProps<{
   commissions: ServiceOrderCommission[]
@@ -50,11 +52,21 @@ async function confirmPaySingle() {
   confirmingId.value = null
 
   try {
-    await $fetch('/api/financial/pay-commissions-bulk', {
+    const res = await $fetch<{ data?: unknown }>('/api/financial/pay-commissions-bulk', withOrigin('os_detail', {
       method: 'POST',
       body: { registroIds: [id] }
-    })
-    toast.add({ title: 'Comissão paga com sucesso', color: 'success' })
+    }))
+    const summary = summarizeCommissionBulkResult('pay', res?.data, [id])
+    if (summary.severity === 'success') {
+      toast.add({ title: 'Comissão paga com sucesso', color: 'success' })
+    } else {
+      const row = summary.failedRows[0] ?? summary.ineligibleRows[0]
+      toast.add({
+        title: summary.hasCritical ? 'Possível inconsistência financeira' : 'Comissão não foi paga',
+        description: row?.text ?? 'Não foi possível confirmar o pagamento. Atualize a página e confira.',
+        color: summary.hasCritical ? 'error' : 'warning'
+      })
+    }
     emit('paid')
   } catch (error: unknown) {
     const err = error as { data?: { statusMessage?: string } }
@@ -115,7 +127,7 @@ async function confirmPaySingle() {
             {{ commission.description }}
           </p>
           <p v-if="commission.payment_date" class="text-xs text-muted">
-            Pago em: {{ formatDate(commission.payment_date) }}
+            Pago em: {{ formatPaymentDate(commission.payment_date) }}
           </p>
         </div>
 

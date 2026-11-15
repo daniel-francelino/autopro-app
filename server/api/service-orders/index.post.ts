@@ -4,6 +4,7 @@ import { requireAuthUser } from '../../utils/require-auth'
 import { resolveOrganizationId } from '../../utils/organization'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { recordAudit } from '../../utils/audit/record'
+import { createNotifications, getCommissionStaleRecipients } from '../../utils/notifications'
 import { normalizeOsNumber } from '../../utils/service-order-number'
 import { OS_SOURCE_POLICIES, historyContext, recordWithContext } from '../../utils/os-history/events'
 import { buildAppointmentCreatedWithOrderEvent } from '../../utils/os-history/appointment-events'
@@ -72,6 +73,11 @@ export default defineEventHandler(async (event) => {
     }
 
     existingOrder = data
+
+    // PR-10 (D-2): cancelar OS passa pelo fluxo próprio de cancelamento, nunca pela edição.
+    if (orderData.status === 'cancelled' && existingOrder.status !== 'cancelled') {
+      throw createError({ statusCode: 400, statusMessage: 'Para cancelar a OS use a ação de cancelamento.' })
+    }
   }
 
   const hasOwn = (key: string) => Object.prototype.hasOwnProperty.call(orderData, key)
@@ -297,9 +303,121 @@ export default defineEventHandler(async (event) => {
     }
   }
 
+  // PR-10: edição de OS com comissão liberada deixa as comissões possivelmente desatualizadas.
+  // Não bloqueia nem recalcula; apenas sinaliza e notifica (falha ao notificar nunca falha a edição).
+  // F-1: só quando a edição muda entradas do cálculo (itens, desconto, impostos, responsáveis, data de entrada).
+  let commissionsStale = false
+  if (isUpdate && commissionInputsChanged(existingOrder!, orderPayload)) {
+    try {
+      const { data: released, error: releasedError } = await supabase
+        .from('employee_financial_records')
+        .select('id')
+        .eq('organization_id', organizationId)
+        .eq('service_order_id', orderId)
+        .eq('record_type', 'commission')
+        .is('deleted_at', null)
+        .limit(1)
+      if (releasedError) throw new Error(releasedError.message)
+      commissionsStale = (released?.length ?? 0) > 0
+    } catch (err: unknown) {
+      console.error('[service-orders] failed to check released commissions', err)
+    }
+
+    if (commissionsStale) {
+      try {
+        await notifyCommissionsStale(supabase, {
+          organizationId,
+          orderId: String(orderId),
+          orderNumber: String(osNumber || ''),
+          authorUserId: authUser.id
+        })
+      } catch (err: unknown) {
+        console.error('[service-orders] failed to notify stale commissions', err)
+      }
+    }
+  }
+
   return {
     duplicateNumber: false,
     order: savedOrder,
-    warnings
+    warnings,
+    ...(isUpdate ? { commissionsStale } : {})
   }
 })
+
+// Campos de item lidos por computeServiceOrderItemsWithCommissionSnapshots (toCommissionOrderItemInput).
+const COMMISSION_ITEM_FIELDS = ['category_id', 'quantity', 'total_price', 'total_amount', 'unit_price', 'cost_price', 'cost_amount'] as const
+
+const num = (v: unknown) => {
+  const n = Number(v || 0)
+  return Number.isFinite(n) ? n : 0
+}
+
+function commissionItemsSignature(value: unknown): string {
+  const list = Array.isArray(value) ? value as Array<Record<string, unknown>> : []
+  return JSON.stringify(list.map(it => COMMISSION_ITEM_FIELDS.map(f => f === 'category_id' ? (it?.[f] ?? null) : num(it?.[f]))))
+}
+
+function commissionResponsiblesSignature(value: unknown): string {
+  const list = Array.isArray(value) ? value as Array<{ employee_id?: string | null }> : []
+  return JSON.stringify(list.map(r => String(r?.employee_id || '')).filter(Boolean).sort())
+}
+
+/** True se a edição altera algum insumo do cálculo de comissão (antes x depois). */
+function commissionInputsChanged(before: Record<string, unknown>, after: Record<string, unknown>): boolean {
+  return commissionItemsSignature(before.items) !== commissionItemsSignature(after.items)
+    || num(before.discount) !== num(after.discount)
+    || num(before.total_taxes_amount) !== num(after.total_taxes_amount)
+    || commissionResponsiblesSignature(before.responsible_employees) !== commissionResponsiblesSignature(after.responsible_employees)
+    || String(before.entry_date ?? '').slice(0, 10) !== String(after.entry_date ?? '').slice(0, 10)
+}
+
+/**
+ * Uma notificação por destinatário e OS até o próximo `commission.recalculated`.
+ * O autor da edição não é notificado.
+ */
+async function notifyCommissionsStale(
+  supabase: ReturnType<typeof getSupabaseAdminClient>,
+  ctx: { organizationId: string, orderId: string, orderNumber: string, authorUserId: string }
+) {
+  const linkPath = `/app/service-orders?id=${ctx.orderId}`
+  const recipients = (await getCommissionStaleRecipients(supabase, ctx.organizationId)).filter(id => id !== ctx.authorUserId)
+  if (recipients.length === 0) return
+
+  const { data: lastEvents, error: eventError } = await supabase
+    .from('service_order_events')
+    .select('occurred_at')
+    .eq('organization_id', ctx.organizationId)
+    .eq('service_order_id', ctx.orderId)
+    .eq('event_type', 'commission.recalculated')
+    .order('occurred_at', { ascending: false })
+    .limit(1)
+  if (eventError) throw new Error(eventError.message)
+  const lastRecalc = (lastEvents?.[0]?.occurred_at as string | undefined) ?? null
+
+  const { data: existing, error: existingError } = await supabase
+    .from('notifications')
+    .select('user_id, created_at')
+    .eq('organization_id', ctx.organizationId)
+    .eq('source', 'service_order')
+    .eq('category', 'commissions')
+    .eq('link_path', linkPath)
+    .in('user_id', recipients)
+  if (existingError) throw new Error(existingError.message)
+
+  const alreadyNotified = new Set(
+    (existing || [])
+      .filter(n => !lastRecalc || (n.created_at && new Date(n.created_at as string) >= new Date(lastRecalc)))
+      .map(n => String(n.user_id))
+  )
+  const pending = recipients.filter(id => !alreadyNotified.has(id))
+
+  await createNotifications(supabase, {
+    organizationId: ctx.organizationId,
+    userIds: pending,
+    body: `As comissões da OS #${ctx.orderNumber} podem estar desatualizadas após a edição. Revise e recalcule.`,
+    linkPath,
+    category: 'commissions',
+    source: 'service_order'
+  })
+}

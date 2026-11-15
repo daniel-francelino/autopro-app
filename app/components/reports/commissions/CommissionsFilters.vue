@@ -24,6 +24,7 @@ const props = withDefaults(defineProps<CommissionsFiltersProps>(), {
 
 const dateFrom = defineModel<string>('dateFrom')
 const dateTo = defineModel<string>('dateTo')
+const dateField = defineModel<string>('dateField', { default: 'entry' })
 const selectedEmployees = defineModel<string[]>('selectedEmployees', { default: () => [] })
 const commissionStatus = defineModel<string[]>('commissionStatus', { default: () => [] })
 const recordType = defineModel<string[]>('recordType', { default: () => [] })
@@ -42,6 +43,13 @@ const sortedEmployees = computed(() =>
     .filter(employee => employee?.label)
     .sort((employeeA, employeeB) => employeeA.label.localeCompare(employeeB.label, 'pt-BR'))
 )
+
+const dateFieldOptions = [
+  { value: 'entry', label: 'Entrada da OS' },
+  { value: 'generation', label: 'Geração' },
+  { value: 'payment', label: 'Pagamento' }
+]
+const dateFieldLabel = computed(() => dateFieldOptions.find(option => option.value === dateField.value)?.label ?? 'Entrada da OS')
 
 const commissionStatusOptions: TagFilterOption[] = [
   { value: 'paid', label: 'Pagas', color: 'success', icon: 'i-lucide-circle-check' },
@@ -74,7 +82,9 @@ const paymentMethodOptions: TagFilterOption[] = [
   { value: 'pix', label: 'Pix', color: 'success', icon: 'i-lucide-zap' },
   { value: 'credit_card', label: 'Cartão Crédito', color: 'primary', icon: 'i-lucide-credit-card' },
   { value: 'debit_card', label: 'Cartão Débito', color: 'info', icon: 'i-lucide-credit-card' },
-  { value: 'bank_transfer', label: 'Transferência', color: 'neutral', icon: 'i-lucide-landmark' },
+  { value: 'transfer', label: 'Transferência', color: 'neutral', icon: 'i-lucide-landmark' },
+  { value: 'bank_slip', label: 'Boleto', color: 'neutral', icon: 'i-lucide-file-text' },
+  { value: 'check', label: 'Cheque', color: 'neutral', icon: 'i-lucide-receipt' },
   { value: 'no_payment_method', label: 'Sem pagamento', color: 'error', icon: 'i-lucide-ban' }
 ]
 </script>
@@ -90,7 +100,7 @@ const paymentMethodOptions: TagFilterOption[] = [
       <!-- Row 1: date range -->
       <div>
         <p class="mb-1 text-xs font-medium text-muted">
-          {{ props.dateLabel }}
+          {{ props.dateLabel }} ({{ dateFieldLabel }})
         </p>
         <UiDateRangePicker
           v-model:from="dateFrom"
@@ -99,7 +109,18 @@ const paymentMethodOptions: TagFilterOption[] = [
         />
       </div>
 
-      <div />
+      <div>
+        <p class="mb-1 text-xs font-medium text-muted">
+          Filtrar por
+        </p>
+        <USelect
+          v-model="dateField"
+          aria-label="Filtrar por"
+          :items="dateFieldOptions"
+          value-key="value"
+          class="w-full"
+        />
+      </div>
 
       <!-- Row 2: employee + commission status + record type -->
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-3 col-span-2">

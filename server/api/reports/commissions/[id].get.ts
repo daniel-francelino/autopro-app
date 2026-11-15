@@ -152,6 +152,7 @@ export default defineEventHandler(async (event) => {
     .select('*')
     .eq('id', id)
     .eq('organization_id', organizationId)
+    .is('deleted_at', null)
     .maybeSingle()
 
   if (commissionError || !commission) {
@@ -184,6 +185,7 @@ export default defineEventHandler(async (event) => {
           .eq('organization_id', organizationId)
           .eq('service_order_id', order.id)
           .eq('record_type', 'commission')
+          .is('deleted_at', null)
           .order('reference_date', { ascending: false })
       ])
     : [

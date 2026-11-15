@@ -93,7 +93,7 @@ beforeEach(() => {
 describe('cancel (OSH-140, 141, 145, 125)', () => {
   const setup = (o: Row = {}) => seed({
     service_orders: [order({ status: 'open', ...o })],
-    employee_financial_records: [com(REC1), com(REC2, { status: 'paid', amount: 30, financial_transaction_id: TX2 })],
+    employee_financial_records: [com(REC1), com(REC2, { amount: 30, financial_transaction_id: TX2 })],
     financial_transactions: [{ id: TX2, organization_id: 'org-a', type: 'expense', status: 'paid', amount: 30, deleted_at: null }]
   })
 
@@ -111,7 +111,7 @@ describe('cancel (OSH-140, 141, 145, 125)', () => {
     const removed = events('commission.removed')
     expect(removed.every(e => e.visibility === 'commission' && e.category === 'commission')).toBe(true)
     expect(removed.map(e => e.idempotency_key).sort()).toEqual([`commission_removed:${REC1}`, `commission_removed:${REC2}`])
-    expect(removed.find(e => e.entity_id === REC2)!.payload).toEqual({ employee_name: 'João Mecânico', amount: 30, was_paid: true, reason: 'order_cancelled' })
+    expect(removed.find(e => e.entity_id === REC2)!.payload).toEqual({ employee_name: 'João Mecânico', amount: 30, was_paid: false, reason: 'order_cancelled' })
     expect(removed.find(e => e.entity_id === REC1)!.payload.was_paid).toBe(false)
   })
 
@@ -432,34 +432,21 @@ describe('process-payment (OSH-105, 107, 109)', () => {
 })
 
 describe('generate-commissions (OSH-121)', () => {
-  it('regeneração geral SEM mudança de total não grava commission.regenerated; falha do evento não muda a resposta', async () => {
+  // PR-8: o recálculo geral exige motivo e grava UM commission.recalculated (nunca released/regenerated soltos).
+  it('recálculo geral: motivo obrigatório (400) e, com motivo, nunca grava commission.regenerated; falha do evento não muda a resposta', async () => {
     seed({ employee_financial_records: [com(REC1)] })
-    const baseline = await call(F.generate, { body: {}, headers: { 'x-origin': 'os_detail' } })
+    expect((await call(F.generate, { body: {} })).status).toBe(400)
+    expect(events()).toHaveLength(0)
+    const baseline = await call(F.generate, { body: { reason: 'conferência' }, headers: { 'x-origin': 'os_detail' } })
     expect(baseline.status).toBe(200)
     expect(events('commission.regenerated')).toHaveLength(0)
     seed({ employee_financial_records: [com(REC1)] })
     breakEvents()
-    const res = await call(F.generate, { body: {} })
+    const res = await call(F.generate, { body: { reason: 'conferência' } })
     expect(res.status).toBe(200)
     expect(res.body).toEqual(baseline.body)
-  })
-
-  it('regeneração geral COM mudança de total grava 1 commission.regenerated (commission) com total_before/total_after', async () => {
-    seed({ employee_financial_records: [com(REC1)] })
-    const real = fake.client.from.bind(fake.client)
-    let reads = 0
-    // simula o recálculo alterando o total entre o "antes" (1a leitura) e o "depois" (última leitura)
-    ;(fake.client as any).from = (t: string) => {
-      if (t === 'employee_financial_records' && ++reads === 2) (fake.tables.employee_financial_records as Row[])[0]!.amount = 60
-      return real(t)
-    }
-    const res = await call(F.generate, { body: {}, headers: { 'x-origin': 'os_detail' } })
-    expect(res.status).toBe(200)
-    const regen = events('commission.regenerated')
-    expect(regen).toHaveLength(1)
-    expect(regen[0]).toMatchObject({ visibility: 'commission', category: 'commission', idempotency_key: `commission_regenerated:${O}:${RID}`, correlation_id: RID })
-    expect(Object.keys(regen[0]!.payload).sort()).toEqual(['total_after', 'total_before'])
-    expect(src(regen[0]!)).toEqual(['os_detail', 'declared', 'os_detail'])
+    expect(res.body.data.diff).toEqual(baseline.body.data.diff)
+    expect(events()).toHaveLength(0)
   })
 
   it('OS de outra organização: sem evento', async () => {

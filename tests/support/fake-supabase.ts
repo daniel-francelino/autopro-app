@@ -10,6 +10,17 @@ export interface FakeWrite {
   op: 'insert' | 'update' | 'delete' | 'upsert'
   values?: Row | Row[]
   filters: string[]
+  /** Linhas afetadas por update/delete (equivale ao `count` do PostgREST). */
+  affected?: number
+}
+
+export type FakeOp = 'select' | 'insert' | 'update' | 'delete' | 'upsert'
+
+export interface FailNextOptions {
+  /** Só conta/falha chamadas desta operação (padrão: qualquer). */
+  op?: FakeOp
+  /** Deixa passar as N primeiras chamadas que casam (tabela + op) antes de falhar. */
+  skip?: number
 }
 
 export interface FakeSupabase {
@@ -17,7 +28,7 @@ export interface FakeSupabase {
   tables: Record<string, Row[]>
   writes: FakeWrite[]
   /** Faz a próxima consulta da tabela devolver este erro. */
-  failNext: (table: string, message?: string) => void
+  failNext: (table: string, message?: string, opts?: FailNextOptions) => void
 }
 
 const OR_UNSUPPORTED = /[()]/
@@ -63,15 +74,17 @@ export function createFakeSupabase(seed: Record<string, Row[]> = {}): FakeSupaba
   const tables: Record<string, Row[]> = {}
   for (const [name, rows] of Object.entries(seed)) tables[name] = rows.map(r => ({ ...r }))
   const writes: FakeWrite[] = []
-  const failures = new Map<string, string>()
+  const failures: Array<{ table: string, message: string, opts?: FailNextOptions, seen: number }> = []
   let idCounter = 0
 
   function from(table: string) {
     tables[table] ||= []
     const filters: Filter[] = []
     const filterLabels: string[] = []
-    let mode: 'select' | 'insert' | 'update' | 'delete' | 'upsert' = 'select'
+    let mode: FakeOp = 'select'
+    let countOpt = false
     let payload: Row | Row[] | undefined
+    let upsertOpts: { onConflict?: string, ignoreDuplicates?: boolean } | undefined
     let head = false
     let wantCount = false
     let limitN: number | null = null
@@ -85,14 +98,24 @@ export function createFakeSupabase(seed: Record<string, Row[]> = {}): FakeSupaba
     const matching = () => tables[table]!.filter(row => filters.every(f => f(row)))
 
     function run() {
-      const failure = failures.get(table)
-      if (failure) {
-        failures.delete(table)
-        return { data: null, error: { message: failure }, count: null }
+      const idx = failures.findIndex(f => f.table === table && (!f.opts?.op || f.opts.op === mode))
+      if (idx >= 0) {
+        const f = failures[idx]!
+        if (f.seen < (f.opts?.skip ?? 0)) f.seen += 1
+        else {
+          failures.splice(idx, 1)
+          return { data: null, error: { message: f.message }, count: null }
+        }
       }
 
       if (mode === 'insert' || mode === 'upsert') {
-        const list = (Array.isArray(payload) ? payload : [payload]).map(r => ({ id: `fake-${++idCounter}`, ...r }))
+        let incoming = (Array.isArray(payload) ? payload : [payload]) as Row[]
+        // upsert com onConflict + ignoreDuplicates: descarta linhas cuja chave já existe (como o banco real).
+        if (mode === 'upsert' && upsertOpts?.onConflict && upsertOpts.ignoreDuplicates) {
+          const cols = upsertOpts.onConflict.split(',').map(c => c.trim())
+          incoming = incoming.filter(row => !tables[table]!.some(ex => cols.every(c => ex[c] === row[c])))
+        }
+        const list = incoming.map(r => ({ id: `fake-${++idCounter}`, ...r }))
         tables[table]!.push(...list)
         writes.push({ table, op: mode, values: payload, filters: filterLabels })
         return { data: list, error: null, count: null }
@@ -100,14 +123,14 @@ export function createFakeSupabase(seed: Record<string, Row[]> = {}): FakeSupaba
       if (mode === 'update') {
         const rows = matching()
         rows.forEach(r => Object.assign(r, payload))
-        writes.push({ table, op: 'update', values: payload, filters: filterLabels })
-        return { data: rows, error: null, count: null }
+        writes.push({ table, op: 'update', values: payload, filters: filterLabels, affected: rows.length })
+        return { data: rows, error: null, count: countOpt ? rows.length : null }
       }
       if (mode === 'delete') {
         const rows = matching()
         tables[table] = tables[table]!.filter(r => !rows.includes(r))
-        writes.push({ table, op: 'delete', filters: filterLabels })
-        return { data: rows, error: null, count: null }
+        writes.push({ table, op: 'delete', filters: filterLabels, affected: rows.length })
+        return { data: rows, error: null, count: countOpt ? rows.length : null }
       }
 
       let rows = matching()
@@ -129,9 +152,9 @@ export function createFakeSupabase(seed: Record<string, Row[]> = {}): FakeSupaba
         return builder
       },
       insert(values: Row | Row[]) { mode = 'insert'; payload = values; return builder },
-      upsert(values: Row | Row[]) { mode = 'upsert'; payload = values; return builder },
-      update(values: Row) { mode = 'update'; payload = values; return builder },
-      delete() { mode = 'delete'; return builder },
+      upsert(values: Row | Row[], opts?: { onConflict?: string, ignoreDuplicates?: boolean }) { mode = 'upsert'; payload = values; upsertOpts = opts; return builder },
+      update(values: Row, opts?: { count?: string }) { mode = 'update'; payload = values; countOpt = !!opts?.count; return builder },
+      delete(opts?: { count?: string }) { mode = 'delete'; countOpt = !!opts?.count; return builder },
       eq(col: string, val: unknown) { addFilter(`${col}=${val}`, r => r[col] === val); return builder },
       neq(col: string, val: unknown) { addFilter(`${col}!=${val}`, r => r[col] !== val); return builder },
       is(col: string, val: unknown) { addFilter(`${col} is ${val}`, r => (val === null ? r[col] == null : r[col] === val)); return builder },
@@ -177,6 +200,10 @@ export function createFakeSupabase(seed: Record<string, Row[]> = {}): FakeSupaba
     client: { from } as unknown as SupabaseClient,
     tables,
     writes,
-    failNext: (table, message = 'fake failure') => failures.set(table, message)
+    failNext: (table, message = 'fake failure', opts) => {
+      // Sem opts: mantém o comportamento antigo (a chamada seguinte da tabela falha; nova chamada substitui a anterior).
+      if (!opts) for (let i = failures.length - 1; i >= 0; i--) if (failures[i]!.table === table && !failures[i]!.opts) failures.splice(i, 1)
+      failures.push({ table, message, opts, seen: 0 })
+    }
   }
 }

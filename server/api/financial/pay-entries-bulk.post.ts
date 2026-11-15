@@ -4,6 +4,7 @@ import { requireAuthUser } from '../../utils/require-auth'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { recordAudit } from '../../utils/audit/record'
+import { dayKeyBRT, nowInstantIso } from '../../../lib/utils/brazil-time'
 import { OS_EVENT_KEYS, OS_SOURCE_POLICIES, buildCommissionPaidEvent, createHistoryCache, historyContext, osEvent, prefetchEntryLinks, prefetchReceivedTotals, recordWithContext, resolveEntryOsLink, snapshotMoney } from '../../utils/os-history/events'
 
 /**
@@ -60,7 +61,8 @@ export default defineEventHandler(async (event) => {
 
   const history = historyContext(event, OS_SOURCE_POLICIES.entriesBulk)
   const paidForHistory: Array<{ entry: Record<string, unknown>, recordSynced: boolean }> = []
-  const today = new Date().toISOString().split('T')[0]
+  const nowInstant = nowInstantIso()
+  const today = dayKeyBRT(nowInstant)!
 
   const results: Record<string, unknown>[] = []
   let paidCount = 0, skippedCount = 0, failedCount = 0, extratoSkippedCount = 0
@@ -111,7 +113,7 @@ export default defineEventHandler(async (event) => {
             const { data: newExtrato } = await supabase.from('bank_account_statements').insert({
               bank_account_id: contaId,
               financial_transaction_id: entryId,
-              transaction_date: lancamento?.due_date || today,
+              transaction_date: dayKeyBRT(lancamento?.due_date as string | null) || today,
               description: lancamento?.description || `Lançamento (${entryId})`,
               transaction_type: lancamento?.type || 'expense',
               amount: valor,
@@ -137,7 +139,7 @@ export default defineEventHandler(async (event) => {
         try {
           const { data: syncedRows, error: syncError } = await supabase.from('employee_financial_records').update({
             status: 'paid',
-            payment_date: today,
+            payment_date: nowInstant,
             updated_by: authUser.email
           }).eq('id', String(lancamento.employee_financial_record_id)).select('id')
           recordSynced = !syncError && Array.isArray(syncedRows) && syncedRows.length > 0

@@ -4,6 +4,7 @@ import { requireAuthUser } from '../../../utils/require-auth'
 import { requireOrgPermission } from '../../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../../utils/organization'
 import { recordAudit } from '../../../utils/audit/record'
+import { recordCommissionRecordChanges } from '../../../utils/audit/commission-changes'
 import { releaseServiceOrderCommissions } from '../../../utils/service-order-commissions'
 import { recalculateServiceOrderPaymentStatus } from '../../../utils/service-order-payment-status'
 import { createIncomeTransaction } from '../../../utils/financial-income'
@@ -45,6 +46,7 @@ async function syncOrderReleaseModeFromOrg(params: {
     .eq('organization_id', organizationId)
     .eq('service_order_id', orderId)
     .eq('record_type', 'commission')
+    .is('deleted_at', null)
 
   if (countError) {
     throw createError({ statusCode: 500, statusMessage: countError.message })
@@ -167,6 +169,7 @@ export default defineEventHandler(async (event) => {
     const { data: updatedOrder } = await supabase.from('service_orders').select('*').eq('id', orderId).single()
 
     recordAudit(event, { before: order as Record<string, unknown>, after: updatedOrder as Record<string, unknown> | null, extra: { reconciled_only: true } })
+    recordCommissionRecordChanges(event, commissionResult.commissionChanges)
 
     return {
       data: {
@@ -364,6 +367,8 @@ export default defineEventHandler(async (event) => {
     before: order as Record<string, unknown>, after: updatedOrder as Record<string, unknown> | null,
     extra: { paymentMethod, bankAccountId, installments: installmentsData, paid_installment_ids: paidInstallmentIdsThisCall, totalCommission: commissionResult.totalCommission }
   })
+
+  recordCommissionRecordChanges(event, commissionResult.commissionChanges)
 
   return {
     data: {

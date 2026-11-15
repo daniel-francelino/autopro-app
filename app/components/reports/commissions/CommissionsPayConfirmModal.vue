@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { dayKeyBRT } from '../../../../lib/utils/brazil-time'
+
 export interface PayConfirmTarget {
   id: string
   employeeName: string
@@ -23,7 +25,7 @@ const emit = defineEmits<{
 type DateChoice = 'today' | 'reference_date'
 
 const choice = ref<DateChoice>('today')
-const todayIso = new Date().toISOString().split('T')[0]!
+const todayBrt = dayKeyBRT(new Date())!
 
 function formatDate(v: string) {
   if (!v) return '—'
@@ -31,7 +33,7 @@ function formatDate(v: string) {
   return `${d}/${m}/${y}`
 }
 
-const todayLabel = formatDate(todayIso)
+const todayLabel = formatDate(todayBrt)
 
 watch(() => props.target, () => {
   choice.value = 'today'
@@ -57,7 +59,7 @@ function formatCurrency(v: number) {
 function confirm() {
   const paymentDate = choice.value === 'reference_date' && props.target?.referenceDateIso
     ? props.target.referenceDateIso
-    : todayIso
+    : '' // vazio: o servidor decide o instante de hoje
   emit('confirm', paymentDate)
 }
 </script>

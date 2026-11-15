@@ -910,6 +910,7 @@ async function submit() {
   isSaving.value = true
   try {
     interface CreateResponse {
+      commissionsStale?: boolean
       duplicateNumber?: boolean
       suggestedNumber?: string
     }
@@ -981,6 +982,13 @@ async function submit() {
         : 'OS criada com sucesso',
       color: 'success'
     })
+    if (res?.commissionsStale) {
+      toast.add({
+        title: 'Comissões possivelmente desatualizadas',
+        description: `As comissões da OS #${form.number || props.orderToEdit?.number || ''} podem estar desatualizadas após a edição. Revise e recalcule.`,
+        color: 'warning'
+      })
+    }
     emit('update:open', false)
     if (isEditMode.value) emit('updated')
     else emit('created')

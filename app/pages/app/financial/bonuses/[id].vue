@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatPaymentDate } from '~/utils/payment-date'
 import { ActionCode } from '~/constants/action-codes'
 
 definePageMeta({ layout: 'app' })
@@ -820,7 +821,7 @@ async function requestReprocess(item: ProgressItem) {
                   <p class="text-xs text-muted">
                     Vencimento: {{ formatDate(record.referenceDate) }}
                     <template v-if="record.paymentDate">
-                      · Pago em {{ formatDate(record.paymentDate) }}
+                      · Pago em {{ formatPaymentDate(record.paymentDate) }}
                     </template>
                   </p>
                 </div>

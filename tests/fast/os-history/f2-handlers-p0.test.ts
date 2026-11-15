@@ -240,23 +240,44 @@ describe('[OSH-206/201] campos financeiros: evento próprio, só financial; comi
     await edit({ total_cost_amount: null, terminal_fee_amount: 0, payment_method: 'pix', is_installment: null, installment_count: '0' })
     expect(events()).toHaveLength(0)
   })
-  it.todo('PERGUNTA AO RESPONSÁVEL: POST com status=cancelled (sem passar por cancel.post) deve ser bloqueado/redirecionado? Hoje grava status_changed e NÃO limpa pagamentos/comissões')
 })
 
 describe('[OSH-246/247/248] status via POST x cancel.post', () => {
-  it('POST status=cancelled: exatamente 1 status_changed "open -> cancelled" e nenhum order.cancelled (comportamento atual)', async () => {
+  it('PR-10 (US-10): edição com status=cancelled => 400, OS intocada, zero eventos e zero escrita em service_orders', async () => {
     seed()
-    expect((await edit({ status: 'cancelled' })).status).toBe(200)
-    expect(events().map(e => e.event_type)).toEqual(['order.status_changed'])
-    expect(events()[0]!.payload).toEqual({ from: 'open', to: 'cancelled' })
+    expect((await edit({ status: 'cancelled' })).status).toBe(400)
+    expect((await edit({ status: 'cancelled', reported_defect: 'novo' }, { rid: RID2 })).status).toBe(400) // junto de outros campos: nada é gravado
+    expect(events()).toHaveLength(0)
+    expect(stored().status).toBe('open')
+    expect(stored().reported_defect).toBe('barulho')
+    expect(fake.writes.filter(w => w.table === 'service_orders')).toHaveLength(0)
   })
 
-  it('cancel.post: exatamente 1 order.cancelled e NENHUM status_changed duplicado', async () => {
+  it('cancel.post (caminho real do cancelamento): exatamente 1 order.cancelled open -> cancelled, chave determinística, NENHUM status_changed', async () => {
     seed()
     expect((await call(CANCEL)).status).toBe(200)
-    expect(events('order.cancelled')).toHaveLength(1)
-    expect(events('order.status_changed')).toHaveLength(0)
+    expect(events().map(e => e.event_type)).toEqual(['order.cancelled']) // único evento; sem status_changed duplicado
+    expect(events()[0]!.payload).toMatchObject({ previous_status: 'open' })
+    expect(events()[0]!.idempotency_key).toMatch(/^order_cancelled:/)
+    expect(events()[0]!.correlation_id).toBe(RID)
     expect(stored().status).toBe('cancelled')
+  })
+
+  it('cancel.post repetido (mesmo e outro request id): idempotente, 200 e continua 1 order.cancelled', async () => {
+    seed()
+    const a = await call(CANCEL)
+    const b = await call(CANCEL)
+    const c = await call(CANCEL, { rid: RID2 })
+    expect([a.status, b.status, c.status]).toEqual([200, 200, 200])
+    expect(events()).toHaveLength(1)
+    expect(events('order.status_changed')).toHaveLength(0)
+  })
+
+  it('cancel.post com comissão paga (PR-5): 409, OS segue aberta e zero eventos', async () => {
+    seed({}, { employee_financial_records: [{ id: 'c1', organization_id: 'org-a', service_order_id: O, record_type: 'commission', employee_id: 'e1', amount: 10, status: 'paid', deleted_at: null }] })
+    expect((await call(CANCEL)).status).toBe(409)
+    expect(events()).toHaveLength(0)
+    expect(stored().status).toBe('open')
   })
 
   it.each([['completed', 'open'], ['cancelled', 'open'], ['delivered', 'in_progress'], ['invoiced', 'completed'], ['estimate', 'waiting_for_part']])('%s -> %s é permitido e gera 1 evento de/para', async (from, to) => {

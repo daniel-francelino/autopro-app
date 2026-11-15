@@ -5,7 +5,7 @@ import { resolveOrganizationId } from '../../../utils/organization'
 import { requireOrgPermission } from '../../../utils/require-org-permission'
 import { releaseServiceOrderCommissions } from '../../../utils/service-order-commissions'
 import { recordAudit } from '../../../utils/audit/record'
-import { OS_EVENT_KEYS, OS_SOURCE_POLICIES, historyContext, osEvent, recordWithContext, snapshotMoney } from '../../../utils/os-history/events'
+import { OS_SOURCE_POLICIES, historyContext } from '../../../utils/os-history/events'
 
 /**
  * POST /api/service-orders/:id/generate-commissions
@@ -38,6 +38,7 @@ export default defineEventHandler(async (event) => {
   const body = await readBody(event).catch(() => ({})) as {
     employeeId?: unknown
     reason?: unknown
+    referenceDate?: unknown
     override?: {
       action?: unknown
       commissionPlanId?: unknown
@@ -57,6 +58,14 @@ export default defineEventHandler(async (event) => {
 
   if (!orderId) {
     throw createError({ statusCode: 400, statusMessage: 'orderId is required' })
+  }
+
+  // PR-8: o motivo é obrigatório em qualquer recálculo (com ou sem employeeId), no máximo 500 caracteres.
+  if (!reason) {
+    throw createError({ statusCode: 400, statusMessage: 'Informe o motivo do recálculo.' })
+  }
+  if (reason.length > 500) {
+    throw createError({ statusCode: 400, statusMessage: 'O motivo deve ter no máximo 500 caracteres.' })
   }
 
   // Antes/depois por funcionário: é o recálculo que, rodado sem critério, já zerou comissões (KF-36).
@@ -82,26 +91,14 @@ export default defineEventHandler(async (event) => {
     userName: typeof authUser.user_metadata?.name === 'string' ? authUser.user_metadata.name : null,
     employeeId,
     reason,
+    recalculateAll: !employeeId,
+    referenceDate: body.referenceDate,
     overrideAction,
     overrideCommissionPlanId,
     history
   })
 
   const after = await commissionsByEmployee()
-  const sum = (m: Record<string, { amount: number }[]>) => Object.values(m).flat().reduce((t, r) => t + r.amount, 0)
-
-  // Regeneração geral (sem funcionário): um resumo, só se o total mudou; o escopo por funcionário já gera `commission.recalculated`.
-  if (!employeeId && Math.abs(sum(before) - sum(after)) >= 0.01) {
-    await recordWithContext(history, supabase, async () => {
-      return [osEvent('commission.regenerated', {
-        organizationId,
-        serviceOrderId: orderId,
-        entityType: 'service_order',
-        entityId: orderId,
-        idempotencyKey: OS_EVENT_KEYS.commissionRegenerated(orderId, history.scope!)
-      }, { total_before: snapshotMoney(sum(before)), total_after: snapshotMoney(sum(after)) })]
-    })
-  }
 
   recordAudit(event, {
     resourceType: 'service_order',
@@ -111,6 +108,7 @@ export default defineEventHandler(async (event) => {
     extra: {
       employeeId,
       reason,
+      referenceDate: typeof body.referenceDate === 'string' ? body.referenceDate : null,
       override: overrideAction ? { action: overrideAction, commissionPlanId: overrideCommissionPlanId } : null
     }
   })

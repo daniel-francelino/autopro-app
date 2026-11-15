@@ -67,7 +67,17 @@ watch(
   }
 )
 
+// PR-10: edição de OS com comissão liberada devolve commissionsStale; o aviso leva ao modal de recálculo.
+const commissionsStale = ref(false)
+const recalcOpen = ref(false)
+
+function onRecalcDone() {
+  commissionsStale.value = false
+  loadDetail()
+}
+
 function close() {
+  commissionsStale.value = false
   emit('update:open', false)
 }
 
@@ -104,10 +114,11 @@ async function advanceStatus() {
   isAdvancing.value = true
   const orderId = detail.value.order.id
   try {
-    await $fetch('/api/service-orders', {
+    const res = await $fetch<{ commissionsStale?: boolean }>('/api/service-orders', {
       method: 'POST',
       body: { orderId, orderData: { status: nextStatus } }
     })
+    if (res?.commissionsStale) commissionsStale.value = true
     toast.add({ title: 'Status atualizado', color: 'success' })
     if (nextStatus === 'completed') {
       emit('completed', orderId)
@@ -463,6 +474,22 @@ defineExpose({ refreshNfseCard })
             :can-cancel="canCancel"
             :can-delete-installment="canDeleteInstallment"
             @changed="() => { loadDetail(); emit('updated') }"
+          />
+
+          <!-- Aviso: comissões possivelmente desatualizadas após edição -->
+          <UAlert
+            v-if="commissionsStale && canUpdate"
+            color="warning"
+            variant="subtle"
+            icon="i-lucide-triangle-alert"
+            :description="`As comissões da OS #${detail.order.number} podem estar desatualizadas após a edição. Revise e recalcule.`"
+            :actions="[{ label: 'Recalcular', color: 'warning', variant: 'outline', onClick: () => { recalcOpen = true } }]"
+          />
+          <ServiceOrdersOSCommissionsRecalcModal
+            v-model:open="recalcOpen"
+            :order-id="detail.order.id"
+            :entry-date="detail.order.entry_date"
+            @done="onRecalcDone"
           />
 
           <!-- Commissions -->

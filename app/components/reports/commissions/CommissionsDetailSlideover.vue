@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatPaymentDate } from '~/utils/payment-date'
 import {
   formatOrderStatusLabel,
   formatPaymentMethodLabel,
@@ -298,7 +299,7 @@ const currentBreakdown = computed(() =>
                 Pagamento
               </p>
               <p class="font-medium text-highlighted">
-                {{ formatDate(props.data.paymentDate) }}
+                {{ formatPaymentDate(props.data.paymentDate) }}
               </p>
             </div>
             <div>
@@ -642,7 +643,7 @@ const currentBreakdown = computed(() =>
                     />
                   </div>
                   <p class="mt-1 text-xs text-muted">
-                    {{ item.itemName }} • Ref. {{ formatDate(item.referenceDate) }} • Pagamento {{ formatDate(item.paymentDate) }}
+                    {{ item.itemName }} • Ref. {{ formatDate(item.referenceDate) }} • Pagamento {{ formatPaymentDate(item.paymentDate) }}
                   </p>
                 </div>
                 <p class="font-bold text-highlighted">

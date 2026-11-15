@@ -5,6 +5,7 @@ import { requireAuthUser } from '../../../../utils/require-auth'
 import { resolveOrganizationId } from '../../../../utils/organization'
 import { requireOrgPermission } from '../../../../utils/require-org-permission'
 import { recordAudit } from '../../../../utils/audit/record'
+import { recordCommissionRecordChanges } from '../../../../utils/audit/commission-changes'
 import { recalculateServiceOrderPaymentStatus } from '../../../../utils/service-order-payment-status'
 import { releaseServiceOrderCommissions } from '../../../../utils/service-order-commissions'
 import { softDeleteFinancialTransaction, FINANCIAL_TRANSACTION_DELETION_SOURCES } from '../../../../utils/financial-transaction-deletion'
@@ -112,6 +113,7 @@ export default defineEventHandler(async (event) => {
         .eq('record_type', 'commission')
         .eq('organization_id', organizationId)
         .eq('status', 'paid')
+        .is('deleted_at', null)
         .limit(1)
 
       if (paidCommissions && paidCommissions.length > 0) {
@@ -214,6 +216,7 @@ export default defineEventHandler(async (event) => {
     before: installment as Record<string, unknown>,
     extra: { installmentId, reason, warnings: commissionResult.warnings }
   })
+  recordCommissionRecordChanges(event, commissionResult.commissionChanges)
 
   return { success: true, warnings: commissionResult.warnings }
 })

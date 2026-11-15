@@ -87,7 +87,7 @@ function seed() {
       { id: 'cm1', ...org('org-a'), employee_id: 'e1', record_type: 'commission', amount: 100, status: 'pending', service_order_id: 'o1', reference_date: '2026-03-05', description: 'Comissão OS 1' },
       { id: 'cm2', ...org('org-a'), employee_id: 'e1', record_type: 'commission', amount: 40, status: 'pending', service_order_id: 'o1', reference_date: '2026-03-06', description: 'Comissão OS 1 (b)' },
       { id: 'cm-paid', ...org('org-a'), employee_id: 'e1', record_type: 'commission', amount: 60, status: 'paid', service_order_id: 'o1', reference_date: '2026-03-07' },
-      { id: 'adv1', ...org('org-a'), employee_id: 'e1', record_type: 'adiantamento', amount: 70, status: 'pending', reference_date: '2026-03-08' },
+      { id: 'adv1', ...org('org-a'), employee_id: 'e1', record_type: 'advance', amount: 70, status: 'pending', reference_date: '2026-03-08' },
       { id: 'cm-b', ...org('org-b'), employee_id: 'e9', record_type: 'commission', amount: 500, status: 'pending', reference_date: '2026-03-05' }
     ],
     service_orders: [
@@ -263,19 +263,22 @@ describe('C37 / C38: pay a commission (reports/commissions/:id/pay)', () => {
     expect(r.status).toBe(200)
     const t = fake.tables.financial_transactions!.find(x => x.employee_financial_record_id === 'cm1')!
     expect(t).toMatchObject({ type: 'expense', status: 'paid', amount: 100, category: 'Salários', category_id: 'cat-sal', organization_id: 'org-a', due_date: '2026-03-20' })
-    expect(rec('cm1')).toMatchObject({ status: 'paid', financial_transaction_id: t.id, payment_date: '2026-03-20' })
+    expect(rec('cm1')).toMatchObject({ status: 'paid', financial_transaction_id: t.id })
+    // PR-15a (US-14): payment_date passa a ser instante (meio-dia BRT do dia escolhido); exige o MESMO dia BRT (aceita '2026-03-20' legado ou ISO).
+    const brtDay = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date(v))
+    expect(brtDay(String(rec('cm1')!.payment_date))).toBe('2026-03-20')
     expect(balance()).toBe(900)
     expect(statements()[0]).toMatchObject({ previous_balance: 1000, balance_after: 900, amount: 100, transaction_type: 'expense' })
     expectI10(1000)
   })
-  it('C38: paying twice (double click) → 400 and the balance drops only once', async () => {
+  it('C38: paying twice (double click) → 409 and the balance drops only once', async () => {
     await pay('cm1')
-    expect((await pay('cm1')).status).toBe(400)
+    expect((await pay('cm1')).status).toBe(409)
     expect(balance()).toBe(900)
     expect(fake.tables.financial_transactions!.filter(x => x.employee_financial_record_id === 'cm1')).toHaveLength(1)
   })
-  it('commission already paid → 400, from another organization → 404', async () => {
-    expect((await pay('cm-paid')).status).toBe(400)
+  it('commission already paid → 409, from another organization → 404', async () => {
+    expect((await pay('cm-paid')).status).toBe(409)
     expect((await pay('cm-b')).status).toBe(404)
     expect(rec('cm-b')!.status).toBe('pending')
     expect(balance()).toBe(1000)
@@ -302,9 +305,10 @@ describe('C37 / C38: pay a commission (reports/commissions/:id/pay)', () => {
 describe('C42: pay-commissions-bulk', () => {
   const bulk = (registroIds: unknown, extra: Record<string, unknown> = {}) => post(H.commBulk, {}, { registroIds, ...extra })
 
-  it('mixed batch: pays only the valid pending one; paid and advance are ignored; other org and nonexistent fail', async () => {
+  it('mixed batch: pays only the valid pending one; paid, other org and nonexistent fail; advance is ineligible', async () => {
     const r = await bulk(['cm1', 'cm-paid', 'adv1', 'cm-b', 'nao-existe'])
-    expect((r.body as any).data).toMatchObject({ paidCount: 1, skippedCount: 2, failedCount: 2 })
+    // Contrato PR-2: "já paga" e não encontrado = falhas; advance = não elegível (skippedCount = alias de ineligibleCount).
+    expect((r.body as any).data).toMatchObject({ paidCount: 1, failedCount: 3, ineligibleCount: 1, skippedCount: 1, criticalCount: 0 })
     expect(balance()).toBe(900)
     expect(rec('cm1')!.status).toBe('paid')
     expect(rec('adv1')!.status).toBe('pending')
@@ -323,7 +327,8 @@ describe('C42: pay-commissions-bulk', () => {
   it('repeating the batch does not pay again (idempotent)', async () => {
     await bulk(['cm1'])
     const again = await bulk(['cm1'])
-    expect((again.body as any).data).toMatchObject({ paidCount: 0, skippedCount: 1 })
+    expect((again.body as any).data).toMatchObject({ paidCount: 0, failedCount: 1, skippedCount: 0 })
+    expect((again.body as any).data.results[0]).toMatchObject({ status: 'failed', code: 'ALREADY_PAID' })
     expect(balance()).toBe(900)
   })
   it('account from another organization → 400 and nothing is paid', async () => {
@@ -341,7 +346,7 @@ describe('C42: pay-commissions-bulk', () => {
       const upd = b.update.bind(b)
       b.update = (values: any) => {
         const q = upd(values)
-        if (values?.status === 'paid') fake.tables.employee_financial_records = fake.tables.employee_financial_records!.filter(r => r.id !== 'cm1')
+        if (values?.financial_transaction_id) fake.tables.employee_financial_records = fake.tables.employee_financial_records!.filter(r => r.id !== 'cm1')
         return q
       }
       return b
@@ -361,6 +366,11 @@ describe('C42: pay-commissions-bulk', () => {
 
 describe('E18: cancel OS (cancel.post)', () => {
   const cancel = (id: string) => post(H.cancel, { id })
+  // PR-5 (US-11): o seed base tem 'cm-paid' (comissão paga ativa) na OS o1, e isso passa a bloquear o cancelamento (409).
+  // Estes testes cobrem outros cenários; por isso o registro pago sai do seed aqui. O KF-40 abaixo o recoloca.
+  beforeEach(() => {
+    fake.tables.employee_financial_records = fake.tables.employee_financial_records!.filter(r => r.id !== 'cm-paid')
+  })
 
   it('OS without payment: cancels, resets the snapshot and reverts pending commissions', async () => {
     const r = await cancel('o1')
@@ -390,20 +400,23 @@ describe('E18: cancel OS (cancel.post)', () => {
     expect((again.body as any).data.deleted).toEqual({ statements: 0, transactions: 0, commissions: 0 })
     expect((await cancel('o-b')).status).toBe(404)
   })
-  // KF-40: viola a invariante I3. Possível com liberação integral (commission_release_mode='full'): a comissão
-  // é paga antes de a OS receber qualquer valor, e o cancelamento apaga o registro pago e estorna o dinheiro.
-  it.fails('KF-40: commission already paid is not deleted or reversed when the OS is cancelled', async () => {
+  // KF-40 (PR-5, US-11): cancelar a OS com comissão paga ativa é recusado (409), como payment.delete. Possível com liberação
+  // integral (commission_release_mode='full'): a comissão é paga antes de a OS receber qualquer valor. O usuário estorna a
+  // comissão (US-01) e só então cancela.
+  it('KF-40: commission already paid blocks the OS cancellation (409); it is not deleted or reversed', async () => {
     fake.tables.financial_transactions!.push({ id: 'ftc', ...org('org-a'), type: 'expense', status: 'paid', amount: 60, employee_financial_record_id: 'cm-paid', bank_account_id: 'acc-a' })
     fake.tables.bank_account_statements!.push({ id: 'sc', organization_id: 'org-a', bank_account_id: 'acc-a', financial_transaction_id: 'ftc', amount: 60, transaction_type: 'expense', previous_balance: 1060, balance_after: 1000 })
-    Object.assign(rec('cm-paid')!, { financial_transaction_id: 'ftc' })
-    await cancel('o1')
+    fake.tables.employee_financial_records!.push({ id: 'cm-paid', ...org('org-a'), employee_id: 'e1', record_type: 'commission', amount: 60, status: 'paid', service_order_id: 'o1', reference_date: '2026-03-07', financial_transaction_id: 'ftc' })
+    const r = await cancel('o1')
+    expect(r.status).toBe(409)
     expect(rec('cm-paid')).toBeTruthy()
     expect(balance()).toBe(1000)
   })
 })
 
 describe('E19 / C43: manual generate-commissions', () => {
-  const generate = (body: unknown = {}) => post(H.generate, { id: 'o1' }, body)
+  // PR-8: o recálculo exige motivo (com ou sem employeeId).
+  const generate = (body: unknown = {}) => post(H.generate, { id: 'o1' }, { reason: 'teste', ...(body as object) })
   const pendingTotal = () => Number(fake.tables.employee_financial_records!.filter(r => r.service_order_id === 'o1' && r.record_type === 'commission' && r.status === 'pending' && ['cm1', 'cm2', 'cm-paid'].indexOf(String(r.id)) < 0).reduce((s, r) => s + Number(r.amount), 0).toFixed(2))
 
   beforeEach(() => {
@@ -562,7 +575,7 @@ describe('Audit (Layer 2): before/after on commission routes and cancellation', 
   })
   it('paying a commission that fails (already paid) leaves no before/after', async () => {
     const { res, audit } = await audited(H.commPay, { id: 'cm-paid' })
-    expect(res.status).toBe(400)
+    expect(res.status).toBe(409)
     expect(audit.changes).toBeUndefined()
   })
   it('deleting commission: stores the deleted record (amount, employee, OS)', async () => {
@@ -575,15 +588,17 @@ describe('Audit (Layer 2): before/after on commission routes and cancellation', 
     fake.tables.employee_financial_records = fake.tables.employee_financial_records!.filter(r => r.service_order_id !== 'o1')
     fake.tables.employee_financial_records!.push({ id: 'old', ...org('org-a'), employee_id: 'e1', record_type: 'commission', amount: 5, status: 'pending', service_order_id: 'o1' })
     fake.tables.service_order_installments!.push({ id: 'i1', ...org('org-a'), service_order_id: 'o1', kind: 'installment', installment_number: 1, amount: 1000, status: 'paid' })
-    const { res, audit } = await audited(H.generate, { id: 'o1' }, {})
+    const { res, audit } = await audited(H.generate, { id: 'o1' }, { reason: 'teste' })
     expect(res.status).toBe(200)
     expect(audit.resourceType).toBe('service_order')
     expect(audit.resourceId).toBe('o1')
     expect(audit.changes.diff.e1.from).toEqual([{ amount: 5, status: 'pending' }])
-    // o recálculo complementa (R$ 5 já existentes + R$ 95), e o total do funcionário fecha o direito de R$ 100
-    expect(audit.changes.diff.e1.to).toEqual([{ amount: 5, status: 'pending' }, { amount: 95, status: 'pending' }])
+    // PR-8: o recálculo manual substitui os pendentes por um único registro com o direito de R$ 100
+    expect(audit.changes.diff.e1.to).toEqual([{ amount: 100, status: 'pending' }])
   })
   it('cancelling OS: stores status before/after and what was reverted', async () => {
+    // PR-5: comissão paga ativa bloqueia o cancelamento (409); este teste audita o cancelamento com comissões pendentes.
+    fake.tables.employee_financial_records = fake.tables.employee_financial_records!.filter(r => r.id !== 'cm-paid')
     const { res, audit } = await audited(H.cancel, { id: 'o1' })
     expect(res.status).toBe(200)
     expect(audit.changes.diff.status).toEqual({ from: 'completed', to: 'cancelled' })
@@ -592,11 +607,33 @@ describe('Audit (Layer 2): before/after on commission routes and cancellation', 
 })
 
 describe('KF-44: delete already paid commission (reports/commissions/:id DELETE)', () => {
-  // A rota apaga o registro sem olhar o status: a despesa "Salários" e o saldo continuam, e a comissão some do relatório.
-  it.fails('KF-44: already paid commission cannot be deleted (I3)', async () => {
+  // PR-4 (US-01, P4-19): KF-44 fecha por ESTORNO, não por 409. Comissão paga exige motivo (400 sem ele) e a exclusão
+  // com motivo faz soft delete do registro, exclui a despesa e devolve o saldo (linha de estorno no extrato).
+  // Seed: o 'cm-paid' base é órfão; aqui ganha despesa e extrato (saldo atual 1000 = 1060 pré-pagamento - 60).
+  const linkPaid = () => {
+    fake.tables.financial_transactions!.push({ id: 'ftc-44', ...org('org-a'), type: 'expense', status: 'paid', amount: 60, bank_account_id: 'acc-a', employee_financial_record_id: 'cm-paid', description: 'Comissão' })
+    fake.tables.bank_account_statements!.push({ id: 'sc-44', ...org('org-a'), bank_account_id: 'acc-a', financial_transaction_id: 'ftc-44', transaction_type: 'expense', amount: 60, previous_balance: 1060, balance_after: 1000 })
+    rec('cm-paid')!.financial_transaction_id = 'ftc-44'
+  }
+  it('KF-44 (a): already paid commission without reason → 400 and everything intact', async () => {
+    linkPaid()
     const res = await post('server/api/reports/commissions/[id].delete.ts', { id: 'cm-paid' }, {}, 'DELETE')
-    expect(res.status).toBe(409)
-    expect(rec('cm-paid')).toBeTruthy()
+    expect(res.status).toBe(400)
+    expect(rec('cm-paid')!.deleted_at ?? null).toBeNull()
+    expect(tx('ftc-44').deleted_at ?? null).toBeNull()
+    expect(balance()).toBe(1000)
+    expect(statements()).toHaveLength(1)
+  })
+  it('KF-44 (b): already paid commission with reason → soft delete, expense excluded, balance restored (I10)', async () => {
+    linkPaid()
+    const res = await post('server/api/reports/commissions/[id].delete.ts', { id: 'cm-paid' }, { reason: 'Pagamento em duplicidade' }, 'DELETE')
+    expect(res.status).toBe(200)
+    expect(rec('cm-paid')).toMatchObject({ status: 'paid', deletion_reason: 'Pagamento em duplicidade' })
+    expect(rec('cm-paid')!.deleted_at).toBeTruthy()
+    expect(tx('ftc-44').deleted_at).toBeTruthy()
+    expect(balance()).toBe(1060)
+    expect(statements()).toHaveLength(2) // a linha original permanece + a de estorno
+    expectI10(1060)
   })
   it('pending commission can be deleted; from another organization → 404', async () => {
     expect((await post('server/api/reports/commissions/[id].delete.ts', { id: 'cm1' }, {}, 'DELETE')).status).toBe(200)

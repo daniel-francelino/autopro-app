@@ -5,6 +5,7 @@ import { requireAuthUser } from '../../../utils/require-auth'
 import { resolveOrganizationId } from '../../../utils/organization'
 import { requireOrgPermission } from '../../../utils/require-org-permission'
 import { recordAudit } from '../../../utils/audit/record'
+import { recordCommissionRecordChanges } from '../../../utils/audit/commission-changes'
 import { recalculateServiceOrderPaymentStatus } from '../../../utils/service-order-payment-status'
 import { softDeleteFinancialTransaction, FINANCIAL_TRANSACTION_DELETION_SOURCES } from '../../../utils/financial-transaction-deletion'
 import { OS_EVENT_KEYS, OS_SOURCE_POLICIES, type CommissionRecordLike, orderReceivedTotal, commissionRemovedPayload, historyContext, loadEmployeeNames, osEvent, recordWithContext, snapshotMoney } from '../../../utils/os-history/events'
@@ -52,6 +53,7 @@ export default defineEventHandler(async (event) => {
     .eq('record_type', 'commission')
     .eq('organization_id', organizationId)
     .eq('status', 'paid')
+    .is('deleted_at', null)
 
   if (paidCommissions && paidCommissions.length > 0) {
     const totalPaid = paidCommissions.reduce((sum, row) => sum + Number(row.amount || 0), 0)
@@ -96,6 +98,7 @@ export default defineEventHandler(async (event) => {
     .eq('service_order_id', orderId)
     .eq('record_type', 'commission')
     .eq('organization_id', organizationId)
+    .is('deleted_at', null)
 
   for (const commission of commissions || []) {
     if (commission.financial_transaction_id) {
@@ -213,6 +216,14 @@ export default defineEventHandler(async (event) => {
     .single()
 
   recordAudit(event, { before: order as Record<string, unknown>, after: updatedOrder as Record<string, unknown> | null, extra: { deleted: { statements: deletedStatements, transactions: deletedTransactions, commissions: deletedCommissions, installments: deletedInstallments } } })
+
+  recordCommissionRecordChanges(event, confirmedCommissions.map(c => ({
+    id: String(c.id),
+    employee_id: String(c.employee_id),
+    service_order_id: orderId,
+    op: 'delete' as const,
+    before: { status: String(c.status ?? 'pending'), amount: c.amount as number | string | null }
+  })))
 
   return {
     data: {

@@ -77,6 +77,7 @@ export async function reverseServiceOrderReceipt({
     .eq('record_type', 'commission')
     .eq('organization_id', organizationId)
     .eq('status', 'paid')
+    .is('deleted_at', null)
     .limit(1)
 
   if (paidCommissions && paidCommissions.length > 0) {
@@ -181,5 +182,5 @@ export async function reverseServiceOrderReceipt({
     history
   })
 
-  return { orderId, warnings: commissionResult.warnings }
+  return { orderId, warnings: commissionResult.warnings, commissionChanges: commissionResult.commissionChanges }
 }

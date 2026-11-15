@@ -56,7 +56,7 @@ const CASES: Case[] = [
   { name: 'service-orders/:id/financial-transactions/:tid DELETE (desfazer recebimento)', file: api('service-orders/[id]/financial-transactions/[transactionId].delete.ts'), method: 'DELETE', params: { id: 'o1', transactionId: 't1' }, code: 'orders.cancel', sibling: 'orders.update' },
   { name: 'service-orders/:id/installments/:iid PATCH', file: api('service-orders/[id]/installments/[installmentId].patch.ts'), method: 'PATCH', params: { id: 'o1', installmentId: 'i1' }, body: { amount: 60 }, code: 'orders.update', sibling: 'orders.create' },
   { name: 'service-orders/:id/installments/:iid DELETE', file: api('service-orders/[id]/installments/[installmentId].delete.ts'), method: 'DELETE', params: { id: 'o1', installmentId: 'i1' }, body: { reason: 'erro' }, code: 'financial.delete', sibling: 'orders.delete' },
-  { name: 'service-orders/:id/generate-commissions POST', file: api('service-orders/[id]/generate-commissions.post.ts'), method: 'POST', params: { id: 'o1' }, body: {}, code: 'orders.update', sibling: 'orders.create' }
+  { name: 'service-orders/:id/generate-commissions POST', file: api('service-orders/[id]/generate-commissions.post.ts'), method: 'POST', params: { id: 'o1' }, body: { reason: 'teste' }, code: 'orders.update', sibling: 'orders.create' }
 ]
 
 function login(persona: Persona) {

@@ -4,7 +4,8 @@ import { requireAuthUser } from '../../utils/require-auth'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
-import { parseDateRange, toNumber, qArr, paginate, sortFactor, normalizeReportStatus } from '../../utils/report-helpers'
+import { parseDateRange, toNumber, qArr, paginate, sortFactor, normalizeReportStatus, roundMoney, matchesPaymentMethodFilter } from '../../utils/report-helpers'
+import { matchesCommissionDateField, normalizeCommissionDateField, commissionSortDate } from '../../utils/commission-date-filter'
 import type { EmployeeNameRecord, CommissionReportOrderRecord } from '../../types/reports'
 
 interface EmployeeFinancialRecord {
@@ -12,6 +13,7 @@ interface EmployeeFinancialRecord {
   employee_id?: string | null
   service_order_id?: string | null
   reference_date?: string | null
+  payment_date?: string | null
   amount?: number | string | null
   status?: string | null
   record_type?: string | null
@@ -52,6 +54,7 @@ export default defineEventHandler(async (event) => {
   const query = getQuery(event)
 
   const { dateFrom, dateTo } = parseDateRange(query.dateFrom as string, query.dateTo as string)
+  const dateField = normalizeCommissionDateField(query.dateField)
   const employeeIds = qArr(query.employeeIds as string | string[] | undefined)
   const employeeId = query.employeeId && query.employeeId !== 'all' ? String(query.employeeId) : null
   const status = query.status && query.status !== 'all' ? normalizeReportStatus(query.status) : null
@@ -69,6 +72,7 @@ export default defineEventHandler(async (event) => {
     fetchAllOrganizationRows<EmployeeFinancialRecord>(supabase, {
       table: 'employee_financial_records',
       organizationId,
+      nullColumns: ['deleted_at'],
       order: { column: 'reference_date' }
     }),
     fetchAllOrganizationRows<CommissionReportOrderRecord>(supabase, {
@@ -90,20 +94,8 @@ export default defineEventHandler(async (event) => {
   const filteredRecords = records.filter((record) => {
     const order = record?.service_order_id ? ordersMap.get(String(record.service_order_id)) : null
 
-    // Bonus records (see docs/finance/bonuses-feature-design.md) aren't tied
-    // to a service order — filter those by their own reference_date instead
-    // of requiring an order with a valid entry_date.
-    if (String(record?.record_type || '') === 'bonus') {
-      const referenceDate = record?.reference_date ? new Date(`${record.reference_date}T00:00:00`) : null
-      if (!referenceDate || Number.isNaN(referenceDate.getTime())) return false
-      if (dateFrom && referenceDate < dateFrom) return false
-      if (dateTo && referenceDate > dateTo) return false
-    } else {
-      const orderEntryDate = order?.entry_date ? new Date(`${order.entry_date}T00:00:00`) : null
-      if (!orderEntryDate || Number.isNaN(orderEntryDate.getTime())) return false
-      if (dateFrom && orderEntryDate < dateFrom) return false
-      if (dateTo && orderEntryDate > dateTo) return false
-    }
+    // Single date-field filter (entry/generation/payment); bonus rows use reference_date for 'entry'.
+    if (!matchesCommissionDateField(record, order, dateField, { dateFrom, dateTo })) return false
 
     if (employeeIds.length > 0) {
       if (!employeeIds.includes(String(record?.employee_id || ''))) return false
@@ -125,8 +117,7 @@ export default defineEventHandler(async (event) => {
     }
 
     if (paymentMethods.length > 0) {
-      const method = String(order?.payment_method || 'no_payment')
-      if (!paymentMethods.includes(method)) return false
+      if (!matchesPaymentMethodFilter(paymentMethods, order?.payment_method)) return false
     }
 
     if (recordType && record?.record_type !== recordType) return false
@@ -149,13 +140,13 @@ export default defineEventHandler(async (event) => {
   // — always sum commission-only here, independent of which record types
   // the active filter lets into the list/table.
   const commissionOnlyRecords = normalizedRecords.filter(record => String(record?.record_type || '') === 'commission')
-  const totalCommissions = commissionOnlyRecords.reduce((sum, record) => sum + toNumber(record?.amount, 0), 0)
-  const paidCommissions = commissionOnlyRecords
+  const totalCommissions = roundMoney(commissionOnlyRecords.reduce((sum, record) => sum + toNumber(record?.amount, 0), 0))
+  const paidCommissions = roundMoney(commissionOnlyRecords
     .filter(record => record.status === 'paid')
-    .reduce((sum, record) => sum + toNumber(record?.amount, 0), 0)
-  const pendingCommissions = commissionOnlyRecords
+    .reduce((sum, record) => sum + toNumber(record?.amount, 0), 0))
+  const pendingCommissions = roundMoney(commissionOnlyRecords
     .filter(record => record.status === 'pending')
-    .reduce((sum, record) => sum + toNumber(record?.amount, 0), 0)
+    .reduce((sum, record) => sum + toNumber(record?.amount, 0), 0))
 
   const summary: CommissionSummary = {
     total: totalCommissions,
@@ -169,7 +160,8 @@ export default defineEventHandler(async (event) => {
   }
 
   const byEmployeeMap: Record<string, { name: string, total: number, paid: number, pending: number }> = {}
-  for (const record of normalizedRecords) {
+  // Same definition as the KPI: commission-only (bonus excluded), pending only when pending.
+  for (const record of commissionOnlyRecords) {
     const employeeName = String(employeesMap.get(String(record?.employee_id || ''))?.name || 'Unknown')
     if (!byEmployeeMap[employeeName]) {
       byEmployeeMap[employeeName] = { name: employeeName, total: 0, paid: 0, pending: 0 }
@@ -177,10 +169,15 @@ export default defineEventHandler(async (event) => {
     const amount = toNumber(record?.amount, 0)
     byEmployeeMap[employeeName].total += amount
     if (record.status === 'paid') byEmployeeMap[employeeName].paid += amount
-    else byEmployeeMap[employeeName].pending += amount
+    else if (record.status === 'pending') byEmployeeMap[employeeName].pending += amount
   }
 
-  const employeeChartData = Object.values(byEmployeeMap).sort((employeeA, employeeB) => employeeB.total - employeeA.total)
+  const employeeChartData = Object.values(byEmployeeMap).map(entry => ({
+    name: entry.name,
+    total: roundMoney(entry.total),
+    paid: roundMoney(entry.paid),
+    pending: roundMoney(entry.pending)
+  })).sort((employeeA, employeeB) => employeeB.total - employeeA.total)
   summary.employeeCount = employeeChartData.length
 
   const statusDistribution = [
@@ -221,9 +218,7 @@ export default defineEventHandler(async (event) => {
       return String(recordA?.status || '').localeCompare(String(recordB?.status || ''), 'pt-BR', { sensitivity: 'base' }) * factor
     }
 
-    const dateA = String(recordA?.order_entry_date || recordA?.reference_date || '')
-    const dateB = String(recordB?.order_entry_date || recordB?.reference_date || '')
-    return dateA.localeCompare(dateB) * factor
+    return commissionSortDate(recordA, dateField).localeCompare(commissionSortDate(recordB, dateField)) * factor
   })
 
   const { data: items, pagination } = paginate(enrichedRecords, page, pageSize)

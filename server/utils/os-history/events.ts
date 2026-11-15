@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { H3Event } from 'h3'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { SourcePolicy } from '../../../lib/utils/os-history-sources'
+import { dayKeyBRT } from '../../../lib/utils/brazil-time'
 import { recordOsEvents, type OsEventCategory, type OsEventInput, type OsEventVisibility } from './record'
 
 /**
@@ -182,7 +183,10 @@ export function snapshotMethod(value: unknown): string | null {
 }
 
 export function snapshotDate(value: unknown): string | null {
-  const m = typeof value === 'string' ? /^(\d{4}-\d{2}-\d{2})/.exec(value) : null
+  // ISO com hora vira o dia BRT do instante (não o prefixo UTC). Meia-noite UTC exata é uma data serializada (coluna date): prefixo.
+  const isDateAsMidnightUtc = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T00:00:00(\.0+)?(Z|\+00:00)$/.test(value)
+  const v = typeof value === 'string' && value.includes('T') && !isDateAsMidnightUtc ? dayKeyBRT(value) : value
+  const m = typeof v === 'string' ? /^(\d{4}-\d{2}-\d{2})/.exec(v) : null
   if (!m) return null
   const d = new Date(`${m[1]}T00:00:00Z`)
   return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== m[1] ? null : m[1]!

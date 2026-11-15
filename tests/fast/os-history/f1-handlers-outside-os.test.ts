@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeEvent, installNitroGlobals, installServerUtilsGlobals, callHandler } from '../../support/handler-harness'
 import { createFakeSupabase, type FakeSupabase } from '../../support/fake-supabase'
+import { concurrently } from '../../support/concurrency'
 import { guardSeed, USERS, type Persona } from '../../support/phase3-guard-fixture'
 
 let fake: FakeSupabase
@@ -116,10 +117,17 @@ describe('reports/commissions/:id/pay (OSH-122)', () => {
 
   it('negócio recusa (já paga / conta inválida): erro e zero eventos', async () => {
     seed({ employee_financial_records: [rec(REC1, { status: 'paid' })] })
-    expect((await pay()).status).toBe(400)
+    expect((await pay()).status).toBe(409)
     seed({ employee_financial_records: [rec(REC1)] })
     expect((await call(F.commissionPay, { params: { id: REC1 }, body: { bankAccountId: 'inexistente' } })).status).toBe(400)
     expect(events()).toHaveLength(0)
+  })
+
+  it('PAY-09: dois pagamentos simultâneos do mesmo registro gravam 1 só commission.paid; a perdedora (409) não grava evento', async () => {
+    const res = await concurrently(() => pay(), () => pay())
+    expect(res.map(r => r.status).sort()).toEqual([200, 409])
+    expect(events('commission.paid')).toHaveLength(1)
+    expect(new Set(events('commission.paid').map(e => e.idempotency_key)).size).toBe(1)
   })
 
   it('OSH-152: falha do passo final do negócio faz rollback e NÃO deixa evento órfão', async () => {
@@ -143,17 +151,32 @@ describe('reports/commissions/:id/pay (OSH-122)', () => {
 })
 
 describe('reports/commissions/:id (DELETE) (OSH-125)', () => {
-  const del = (headers?: Record<string, string>) => call(F.commissionDelete, { method: 'DELETE', params: { id: REC1 }, headers })
+  const del = (headers?: Record<string, string>, body?: unknown) => call(F.commissionDelete, { method: 'DELETE', params: { id: REC1 }, headers, body })
+  const REASON = 'Pagamento em duplicidade'
 
-  it('commission.removed com snapshot (era paga), chave por registro, sem id cru no payload', async () => {
+  // PR-4 (US-01, P4-18): registro PAGO exige motivo e NÃO some mais (soft delete); o payload do evento traz o motivo.
+  // Seed = registro pago SEM despesa vinculada (órfã): sem movimentação de dinheiro. Decisão D-8 (proposta):
+  // reason 'paid_reversal' + deletion_reason com o texto do usuário.
+  it('(a) paga com motivo: linha permanece com deleted_at; commission.removed com snapshot (was_paid), motivo, chave por registro, sem id cru', async () => {
     seed({ employee_financial_records: [rec(REC1, { status: 'paid', amount: 80 })] })
-    expect((await del()).status).toBe(200)
-    expect(fake.tables.employee_financial_records).toHaveLength(0)
+    expect((await del(undefined, { reason: REASON })).status).toBe(200)
+    expect(fake.tables.employee_financial_records).toHaveLength(1)
+    expect(fake.tables.employee_financial_records![0]).toMatchObject({ id: REC1, status: 'paid', deletion_reason: REASON })
+    expect(fake.tables.employee_financial_records![0]!.deleted_at).toBeTruthy()
     const e = events('commission.removed')[0]!
     expect(events()).toHaveLength(1)
     expect(e).toMatchObject({ category: 'commission', visibility: 'commission', service_order_id: 'o1', entity_id: REC1, idempotency_key: `commission_removed:${REC1}` })
-    expect(e.payload).toEqual({ employee_name: 'João Mecânico', amount: 80, was_paid: true, reason: 'manual_delete' })
+    expect(e.payload).toMatchObject({ employee_name: 'João Mecânico', amount: 80, was_paid: true, reason: 'paid_reversal', deletion_reason: REASON })
+    expect(JSON.stringify(e)).not.toContain('emp1')
     expect(src(e)).toEqual(['commission_report', 'inferred', null])
+  })
+
+  it('(b) paga sem motivo: 400, nada gravado e zero eventos', async () => {
+    seed({ employee_financial_records: [rec(REC1, { status: 'paid', amount: 80 })] })
+    expect((await del()).status).toBe(400)
+    expect((await del(undefined, { reason: '  ' })).status).toBe(400)
+    expect(fake.tables.employee_financial_records![0]!.deleted_at ?? null).toBeNull()
+    expect(events()).toHaveLength(0)
   })
 
   it('origem declarada os_detail aceita; outra (financial_bulk) vira mismatch', async () => {
@@ -170,6 +193,12 @@ describe('reports/commissions/:id (DELETE) (OSH-125)', () => {
     expect((await del()).status).toBe(200)
     seed()
     expect((await del()).status).toBe(404)
+    expect(events()).toHaveLength(0)
+  })
+
+  it('(c) comissão PAGA sem OS, com motivo: 200 e zero eventos', async () => {
+    seed({ employee_financial_records: [rec(REC1, { service_order_id: null, status: 'paid' })] })
+    expect((await del(undefined, { reason: REASON })).status).toBe(200)
     expect(events()).toHaveLength(0)
   })
 })
@@ -216,13 +245,14 @@ describe('pay-commissions-bulk (OSH-123, 124, 151, 162)', () => {
     expect(events().map(e => e.service_order_id).sort()).toEqual(['o1', 'o3'])
   })
 
-  it('itens ignorados (já pago, adiantamento, não comissão de OS, outra org) não geram evento (OSH-162)', async () => {
+  it('itens não pagos (já pago, advance não elegível, outra org) e não comissão de OS não geram evento (OSH-162)', async () => {
     seed({ employee_financial_records: [
-      rec(REC1, { status: 'paid' }), rec(REC2, { record_type: 'adiantamento' }),
+      rec(REC1, { status: 'paid' }), rec(REC2, { record_type: 'advance' }),
       rec(REC3, { organization_id: 'org-b', service_order_id: 'o-b' }), rec('00000000-0000-4000-8000-0000000000a4', { service_order_id: null })
     ] })
     const res = await bulk(undefined, [REC1, REC2, REC3, '00000000-0000-4000-8000-0000000000a4'])
-    expect((res.body as any).data).toMatchObject({ paidCount: 1, skippedCount: 2, failedCount: 1 })
+    // Contrato PR-2: já pago e outra org = falhas; advance = não elegível (skippedCount = alias de ineligibleCount).
+    expect((res.body as any).data).toMatchObject({ paidCount: 1, failedCount: 2, ineligibleCount: 1, skippedCount: 1, criticalCount: 0 })
     expect(events()).toHaveLength(0)
   })
 

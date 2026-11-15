@@ -5,10 +5,11 @@ import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { recordAudit } from '../../utils/audit/record'
 import {
+  CommissionVersionDuplicateError,
   insertCommissionRuleVersion,
+  parseCommissionEffectiveFrom,
   parseCommissionRulesInput
 } from '../../utils/employee-commission-plans'
-import { currentCommissionMonthStart } from '../../../lib/utils/employee-commission-engine'
 
 /**
  * POST /api/commissions
@@ -29,8 +30,10 @@ export default defineEventHandler(async (event) => {
   }
 
   let parsedRules
+  let effectiveFrom: string
   try {
     parsedRules = parseCommissionRulesInput(body?.rules)
+    effectiveFrom = parseCommissionEffectiveFrom(body?.effectiveFrom)
   } catch (parseError) {
     throw createError({ statusCode: 400, statusMessage: (parseError as Error).message })
   }
@@ -73,10 +76,8 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 500, statusMessage: `Failed to create commission plan: ${planError?.message}` })
   }
 
-  const effectiveFrom = typeof body?.effectiveFrom === 'string' && body.effectiveFrom.trim()
-    ? body.effectiveFrom.trim()
-    : currentCommissionMonthStart()
-
+  // A brand-new plan has no assignees yet, so there is no period conflict to
+  // check here; conflicts are validated when employees are assigned.
   try {
     const { version, rules } = await insertCommissionRuleVersion(
       supabase,
@@ -88,7 +89,18 @@ export default defineEventHandler(async (event) => {
     return { item: { ...plan, currentVersion: version, currentRules: rules } }
   } catch (error) {
     // Best-effort cleanup — a plan with no valid version is useless.
-    await supabase.from('employee_commission_plans').delete().eq('id', plan.id)
-    throw createError({ statusCode: 500, statusMessage: (error as Error).message })
+    const { error: cleanupError } = await supabase
+      .from('employee_commission_plans').delete().eq('id', plan.id).eq('organization_id', organizationId)
+    // Plano órfão faria a próxima tentativa receber 409 de nome duplicado: avisa na resposta.
+    const orphanWarning = cleanupError
+      ? ' Atenção: não foi possível remover a configuração incompleta; ela pode precisar ser excluída manualmente antes de tentar de novo com o mesmo nome.'
+      : ''
+    if (cleanupError) {
+      console.error('[commissions.post] failed to clean up orphan plan', plan.id, cleanupError.message)
+    }
+    if (error instanceof CommissionVersionDuplicateError) {
+      throw createError({ statusCode: 409, statusMessage: `${error.message}${orphanWarning}` })
+    }
+    throw createError({ statusCode: 500, statusMessage: `${(error as Error).message}${orphanWarning}` })
   }
 })

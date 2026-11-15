@@ -241,8 +241,8 @@ describe('R21–R28: commissions in the report', () => {
     const stored = fake.tables.employee_financial_records!.filter(r => r.record_type === 'commission' && r.status === 'pending').reduce((s, r) => s + Number(r.amount), 0)
     expect(summary.pending).toBe(stored)
   })
-  // KF-33: o gráfico por funcionário trata "cancelada" como pendente, mas o resumo não.
-  it.fails('KF-33: pending in the per-employee chart = pending in the summary (cancelled is not pending)', async () => {
+  // KF-33 (CORRIGIDO pela PR-7/US-12): antes o gráfico por funcionário tratava "cancelada" como pendente; agora bate com o KPI.
+  it('KF-33 [fixed by PR-7/US-12]: pending in the per-employee chart = pending in the summary (cancelled is not pending)', async () => {
     const { charts, summary } = await get('commissions', { recordType: 'commission' })
     const chartPending = charts.byEmployee.reduce((s: number, e: any) => s + e.pending, 0)
     expect(chartPending).toBe(summary.pending)
