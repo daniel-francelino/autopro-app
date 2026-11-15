@@ -414,7 +414,6 @@ function getActionItems(assignee: ResponsibleInfo): DropdownMenuItem[][] {
     manage.push({
       label: assignee.override ? 'Trocar comissão' : 'Aplicar comissão diferente',
       icon: 'i-lucide-sparkles',
-      color: 'warning',
       disabled: busy,
       onSelect: () => requestApplyOverride(assignee)
     })

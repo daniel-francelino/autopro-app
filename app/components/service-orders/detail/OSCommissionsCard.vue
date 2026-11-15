@@ -91,7 +91,7 @@ async function confirmPaySingle() {
     <div
       v-for="commission in commissions"
       :key="commission.id"
-      class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border px-3 py-2.5"
+      class="flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5"
       :class="
         !isPending(commission)
           ? 'border-success/30 bg-success/5'
@@ -99,7 +99,7 @@ async function confirmPaySingle() {
       "
     >
       <!-- Info -->
-      <div class="min-w-0 flex-1 basis-40">
+      <div class="min-w-0 flex-1">
         <p
           v-if="showEmployeeName"
           class="truncate text-sm font-semibold text-highlighted"

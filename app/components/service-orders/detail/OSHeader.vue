@@ -83,9 +83,9 @@ const canEdit = computed(() =>
 </script>
 
 <template>
-  <div class="flex w-full justify-between gap-4 p-4 lg:px-6 lg:py-5">
-    <div class="min-w-0 flex-1 space-y-4">
-      <div class="space-y-1.5">
+  <div class="@container flex w-full justify-between gap-4 p-4 lg:px-6 lg:py-5">
+    <div class="flex min-w-0 flex-1 flex-col gap-4 @7xl:flex-row @7xl:items-start @7xl:justify-between">
+      <div class="space-y-1.5 @7xl:shrink-0">
         <p class="font-semibold uppercase tracking-[0.22em] text-primary/80">
           Detalhes da Ordem de Serviço
         </p>
@@ -103,8 +103,8 @@ const canEdit = computed(() =>
         </div>
       </div>
 
-      <div class="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-        <div class="flex shrink-0 flex-wrap items-center justify-end gap-2">
+      <div class="min-w-0">
+        <div class="flex flex-wrap items-center justify-start gap-2 @7xl:justify-end">
           <!-- Receber pagamento -->
           <UButton
             v-if="canPay"

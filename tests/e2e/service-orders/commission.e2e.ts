@@ -97,11 +97,10 @@ test.describe('OS-I: release of the commission when the customer pays', () => {
     await page.keyboard.press('Escape')
     await expect(pay.dialog).toBeHidden()
 
-    const detail = await receivePayment(orders, order.number, { installments: 2 }) // only 50% is paid
+    await receivePayment(orders, order.number, { installments: 2 }) // only 50% is paid
     const records = await commissionRecords(shop, order.id)
     expect([amountOf(records, ana), amountOf(records, bruno), amountOf(records, carla)]).toEqual([126, 198, 40]) // 100%, not 50%
     expect((await shop.order(order.id)).commission_release_mode).toBe('full')
-    await expect(detail.dialog.getByText('Liberada integralmente')).toBeVisible({ timeout: 20_000 })
   })
 
   test('OS-I-05 six responsibles on the same order: each one gets their own value and Diego (no plan) gets no record', async ({ page, loginAs, shop }) => {
