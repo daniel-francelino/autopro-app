@@ -468,19 +468,13 @@ defineExpose({ refreshNfseCard })
 
         <!-- Content -->
         <div v-else-if="detail" class="space-y-6 p-4 lg:p-6">
-          <!-- Row 1: client/vehicle + info -->
-          <div class="grid grid-cols-1 gap-4 xl:grid-cols-[360px_minmax(0,1fr)]">
-            <ServiceOrdersDetailOSClientVehicleCard
-              :client="detail.client"
-              :vehicle="detail.vehicle"
-            />
-            <div class="min-w-0">
-              <ServiceOrdersDetailOSInfoCard
-                :order="detail.order"
-                :master-product="detail.masterProduct"
-              />
-            </div>
-          </div>
+          <!-- Cliente, veículo e dados da OS num único card -->
+          <ServiceOrdersDetailOSInfoCard
+            :order="detail.order"
+            :client="detail.client"
+            :vehicle="detail.vehicle"
+            :master-product="detail.masterProduct"
+          />
 
           <!-- Items -->
           <ServiceOrdersDetailOSItemsCard
@@ -528,7 +522,6 @@ defineExpose({ refreshNfseCard })
             :responsible-names="detail.responsibleNames"
             :commissions="detail.commissions"
             :employees="detail.employees"
-            :release-mode="detail.order.commission_release_mode"
             :can-update="canUpdate"
             @recalculated="loadDetail"
             @paid="loadDetail"

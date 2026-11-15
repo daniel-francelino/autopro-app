@@ -34,7 +34,6 @@ const props = defineProps<{
   commissions: ServiceOrderDetailFull['commissions']
   /** Nome dos funcionários — só para exibir comissões de quem não é mais responsável da OS. */
   employees?: ServiceOrderEmployee[]
-  releaseMode?: string | null
   canUpdate?: boolean
 }>()
 
@@ -455,13 +454,6 @@ function getActionItems(assignee: ResponsibleInfo): DropdownMenuItem[][] {
         </div>
 
         <div class="flex items-center gap-5 text-right">
-          <UBadge
-            v-if="releaseMode === 'full'"
-            color="primary"
-            variant="soft"
-            size="xs"
-            label="Liberada integralmente"
-          />
           <div v-if="responsiblesInfo.length">
             <p class="text-[11px] uppercase tracking-wide text-muted">
               Total estimado
@@ -499,7 +491,7 @@ function getActionItems(assignee: ResponsibleInfo): DropdownMenuItem[][] {
 
       <div
         v-if="responsiblesInfo.length"
-        class="grid gap-4 sm:grid-cols-2 2xl:grid-cols-3"
+        class="grid items-start gap-4 sm:grid-cols-2 2xl:grid-cols-3"
       >
         <article
           v-for="assignee in responsiblesInfo"
@@ -599,30 +591,30 @@ function getActionItems(assignee: ResponsibleInfo): DropdownMenuItem[][] {
             </ServiceOrdersCommissionBreakdownPopover>
           </div>
 
-          <div class="mt-3 px-4 pb-4">
-            <UAccordion
-              v-if="assignee.launched.length"
-              :items="launchedAccordionItems"
-              :ui="{ trigger: 'text-sm', body: 'pb-1' }"
-            >
-              <template #default>
-                <span class="flex w-full items-center justify-between gap-3">
-                  <span>Comissões lançadas ({{ assignee.launched.length }})</span>
-                  <span class="font-semibold text-highlighted">{{ formatCurrency(assignee.launched_total) }}</span>
-                </span>
-              </template>
-              <template #body>
-                <ServiceOrdersDetailOSCommissionsCard
-                  :commissions="assignee.launched"
-                  :can-update="canUpdate"
-                  @paid="emit('paid')"
-                />
-              </template>
-            </UAccordion>
-            <p v-else class="border-t border-default pt-3 text-center text-xs text-muted">
-              Nenhuma comissão lançada
-            </p>
+          <!-- Sem comissão lançada: não exibe nada (só o respiro inferior do card). -->
+          <div v-if="assignee.launched.length" class="mt-3 px-4 pb-4">
+            <div class="border-t border-default">
+              <UAccordion
+                :items="launchedAccordionItems"
+                :ui="{ trigger: 'text-sm', body: 'pb-1' }"
+              >
+                <template #default>
+                  <span class="flex w-full items-center justify-between gap-3">
+                    <span>Comissões lançadas:</span>
+                    <span class="font-semibold text-highlighted">{{ formatCurrency(assignee.launched_total) }}</span>
+                  </span>
+                </template>
+                <template #body>
+                  <ServiceOrdersDetailOSCommissionsCard
+                    :commissions="assignee.launched"
+                    :can-update="canUpdate"
+                    @paid="emit('paid')"
+                  />
+                </template>
+              </UAccordion>
+            </div>
           </div>
+          <div v-else class="pb-4" />
         </article>
       </div>
 

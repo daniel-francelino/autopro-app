@@ -91,25 +91,26 @@ async function confirmPaySingle() {
     <div
       v-for="commission in commissions"
       :key="commission.id"
-      class="flex items-center gap-3 rounded-lg border p-3"
+      class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border px-3 py-2.5"
       :class="
         !isPending(commission)
           ? 'border-success/30 bg-success/5'
-          : 'border-default bg-elevated'
+          : 'border-default bg-elevated/60'
       "
     >
-      <!-- Status indicator -->
-      <div
-        class="size-2 shrink-0 rounded-full"
-        :class="!isPending(commission) ? 'bg-success' : 'bg-warning'"
-      />
-
       <!-- Info -->
-      <div class="min-w-0 flex-1">
-        <p v-if="showEmployeeName" class="truncate text-sm font-medium text-highlighted">
+      <div class="min-w-0 flex-1 basis-40">
+        <p
+          v-if="showEmployeeName"
+          class="truncate text-sm font-semibold text-highlighted"
+        >
           {{ getEmployeeName(commission.employee_id) }}
         </p>
-        <p v-if="commission.description" class="truncate text-xs text-muted">
+        <p
+          v-if="commission.description"
+          class="truncate text-sm"
+          :class="showEmployeeName ? 'text-xs text-muted' : 'font-semibold text-highlighted'"
+        >
           {{ commission.description }}
         </p>
         <p v-if="commission.payment_date" class="text-xs text-muted">
@@ -117,32 +118,29 @@ async function confirmPaySingle() {
         </p>
       </div>
 
-      <!-- Amount + status -->
-      <div class="flex shrink-0 flex-col items-end gap-1">
-        <span class="text-sm font-semibold text-highlighted">
-          {{ formatCurrency(commission.amount) }}
-        </span>
+      <!-- Status + valor + ação -->
+      <div class="flex shrink-0 items-center gap-3">
         <UBadge
           :color="!isPending(commission) ? 'success' : 'warning'"
           :label="!isPending(commission) ? 'Pago' : 'Pendente'"
           variant="soft"
-          size="xs"
+          size="sm"
+        />
+        <span class="text-sm font-semibold tabular-nums text-highlighted">
+          {{ formatCurrency(commission.amount) }}
+        </span>
+        <UButton
+          v-if="canPay && isPending(commission)"
+          size="sm"
+          color="success"
+          icon="i-lucide-check"
+          label="Pagar"
+          class="rounded-full"
+          :loading="payingId === commission.id"
+          :disabled="!!payingId"
+          @click="requestPay(commission.id)"
         />
       </div>
-
-      <!-- Pay button -->
-      <UButton
-        v-if="canPay && isPending(commission)"
-        size="xs"
-        color="success"
-        variant="soft"
-        icon="i-lucide-check"
-        label="Pagar"
-        :loading="payingId === commission.id"
-        :disabled="!!payingId"
-        square
-        @click="requestPay(commission.id)"
-      />
     </div>
 
     <!-- Confirm single pay -->
