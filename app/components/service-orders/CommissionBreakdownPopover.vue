@@ -67,7 +67,7 @@ const open = ref(false)
                   {{ line.label }}
                 </p>
                 <p v-if="line.sublabel" class="mt-0.5 text-xs text-muted">
-                  {{ line.sublabel }}<template v-if="line.calc?.ruleName"> · {{ line.calc.ruleName }}</template>
+                  {{ [line.sublabel, line.calc?.ruleName].filter(Boolean).join(' · ') }}
                 </p>
               </div>
               <span class="shrink-0 text-sm font-semibold text-info">
