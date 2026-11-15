@@ -2,6 +2,7 @@
 import { createReusableTemplate } from '@vueuse/core'
 import type { ServiceOrder, ServiceOrderDetailFull, ServiceOrderRaw } from '~/types/service-orders'
 import { computeServiceOrderCommissionBreakdown } from '~/utils/service-orders'
+import { PLAN_LICENSES, type PlanKey } from '~/composables/usePlans'
 import { getActiveOverridePlanIds } from '../../../../lib/utils/employee-commission-engine'
 
 const props = defineProps<{
@@ -362,6 +363,32 @@ const estimatedCommissionAmount = computed(() => {
 type NfseInfoCardRef = { refresh: () => void }
 const nfseInfoCardRef = ref<NfseInfoCardRef | null>(null)
 
+// O card de NFS-e só existe quando a empresa tem a nota fiscal configurada: plano com emissão
+// de NFS-e + empresa sincronizada com o provedor fiscal (mesmo critério de Configurações > Empresa).
+const workshopPlan = useWorkshopPermissions()
+const planAllowsNfse = computed(() => {
+  const planK = workshopPlan.planKey.value as PlanKey | null
+  return !!(planK && PLAN_LICENSES[planK]?.nfseEmission)
+})
+const fiscalConfigured = ref(false)
+
+async function loadFiscalConfigured() {
+  if (!planAllowsNfse.value) {
+    fiscalConfigured.value = false
+    return
+  }
+  try {
+    const res = await $fetch<{ is_synced?: boolean }>('/api/fiscal/company/sync-status')
+    fiscalConfigured.value = res.is_synced === true
+  } catch {
+    fiscalConfigured.value = false
+  }
+}
+
+watch(() => props.open, (isOpen) => {
+  if (isOpen) loadFiscalConfigured()
+}, { immediate: true })
+
 function requestIssueNfse() {
   if (!detail.value) return
   emit('issue-nfse', detail.value.order.id)
@@ -515,6 +542,7 @@ defineExpose({ refreshNfseCard })
 
           <!-- NFS-e -->
           <ServiceOrdersNfseInfoCard
+            v-if="fiscalConfigured"
             ref="nfseInfoCardRef"
             :order-id="detail.order.id"
             :order-status="detail.order.status"

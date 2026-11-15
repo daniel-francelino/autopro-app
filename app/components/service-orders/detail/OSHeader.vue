@@ -252,7 +252,6 @@ const canEdit = computed(() =>
             color="neutral"
             :variant="historyOpen ? 'soft' : 'outline'"
             size="sm"
-            class="max-xl:min-h-11"
             aria-controls="os-history-panel"
             :aria-expanded="historyOpen ? 'true' : 'false'"
             @click="emit('toggle-history')"

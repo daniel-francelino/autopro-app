@@ -64,6 +64,8 @@ type ResponsibleInfo = {
   name: string | null
   /** This employee has at least one active plan in the new model (docs/finance/commissions-configuration-architecture.md). */
   has_commission_plan: boolean
+  /** Há comissão já paga deste funcionário nesta OS: só "Estornar e regerar" se aplica (Recalcular não mexe em pago). */
+  has_paid_commission: boolean
   commission_amount: number
   item_breakdown: CommissionBreakdownLine[]
   /** Rules actually driving this employee's commission on this OS — their override plan's rules when one is active, otherwise their own (docs/finance/commissions-manual-override.md). Feeds the "Regras" popover. */
@@ -148,6 +150,7 @@ const responsiblesInfo = computed<ResponsibleInfo[]>(() => {
       employee_id: r.employee_id,
       name: r.name,
       has_commission_plan: (rulesByEmployeeId.value.get(r.employee_id)?.length ?? 0) > 0,
+      has_paid_commission: (props.commissions ?? []).some(c => c.employee_id === r.employee_id && c.status === 'paid'),
       commission_amount,
       item_breakdown,
       effectiveRules,
@@ -409,7 +412,7 @@ async function confirmRemoveOverride() {
                 />
               </UTooltip>
               <UButton
-                v-if="canUpdate && assignee.has_commission_plan"
+                v-if="canUpdate && assignee.has_commission_plan && !assignee.has_paid_commission"
                 size="xs"
                 color="neutral"
                 variant="soft"
@@ -419,7 +422,7 @@ async function confirmRemoveOverride() {
                 @click="requestRecalculate(assignee)"
               />
               <UButton
-                v-if="canRegenerate && assignee.has_commission_plan"
+                v-if="canRegenerate && assignee.has_commission_plan && assignee.has_paid_commission"
                 size="xs"
                 color="neutral"
                 variant="soft"
