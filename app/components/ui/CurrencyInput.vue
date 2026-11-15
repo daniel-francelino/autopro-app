@@ -1,6 +1,11 @@
 <script setup lang="ts">
 const modelValue = defineModel<number | string>()
 
+defineProps<{
+  /** Texto fixo à esquerda do valor (ex.: "R$"). Opcional. */
+  prefix?: string
+}>()
+
 function formatNumber(value: number): string {
   return new Intl.NumberFormat('pt-BR', {
     minimumFractionDigits: 2,
@@ -38,5 +43,9 @@ function onUpdateModelValue(val: string) {
     class="w-full"
     placeholder="0,00"
     @update:model-value="onUpdateModelValue"
-  />
+  >
+    <template v-if="prefix" #leading>
+      <span class="text-sm text-muted">{{ prefix }}</span>
+    </template>
+  </UInput>
 </template>

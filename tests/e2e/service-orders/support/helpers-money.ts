@@ -149,7 +149,7 @@ export class InstallmentsCard {
     const dlg = this.page.getByRole('dialog', { name: 'Editar parcela' })
     await openUntilVisible(async () => {
       await this.menuTrigger(label).click()
-      await this.page.getByRole('menuitem', { name: 'Editar vencimento/valor' }).click()
+      await this.page.getByRole('menuitem', { name: 'Editar parcela' }).click()
     }, dlg)
     return dlg
   }

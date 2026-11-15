@@ -203,7 +203,9 @@ async function confirmPaySingle() {
             conta bancária selecionada abaixo.
           </p>
           <UFormField label="Conta bancária">
+            <USkeleton v-if="accountsLoading" class="h-8 w-full" />
             <USelect
+              v-else
               v-model="selectedAccountId"
               :items="accountOptions"
               value-key="value"

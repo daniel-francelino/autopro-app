@@ -253,8 +253,8 @@ test.describe('OS-G: installments', () => {
     await loginAs('admin')
     const { detail } = await openOrder(page, os.number)
     const p = new InstallmentsCard(page, detail)
-    expect(await p.hasMenuAction('Parcela 1', 'Editar vencimento/valor')).toBe(false)
-    expect(await p.hasMenuAction('Parcela 2', 'Editar vencimento/valor')).toBe(true)
+    expect(await p.hasMenuAction('Parcela 1', 'Editar parcela')).toBe(false)
+    expect(await p.hasMenuAction('Parcela 2', 'Editar parcela')).toBe(true)
 
     const paid = (await installmentsOf(shop, os.id)).find(i => i.installment_number === 1)!
     await page.request.patch(`/api/service-orders/${os.id}/installments/${paid.id}`, { data: { amount: 1, installment_amount: 1 } })

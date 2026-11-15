@@ -480,17 +480,17 @@ async function confirmUndoReceipt() {
         </p>
 
         <UFormField label="Valor recebido agora">
-          <UiCurrencyInput v-model="payAmount" class="w-full" />
+          <UiCurrencyInput v-model="payAmount" prefix="R$" class="w-full" />
         </UFormField>
 
-        <div v-if="isLoadingPayOptions" class="flex items-center gap-2 text-xs text-muted">
-          <UIcon name="i-lucide-loader-circle" class="size-3.5 animate-spin" />
-          Carregando contas e maquininhas...
-        </div>
+        <!-- Texto só para leitores de tela/testes; visualmente o carregamento é o skeleton dos campos. -->
+        <span v-if="isLoadingPayOptions" class="sr-only">Carregando contas e maquininhas...</span>
 
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <UFormField label="Conta bancária">
+            <USkeleton v-if="isLoadingPayOptions" class="h-8 w-full" />
             <USelectMenu
+              v-else
               v-model="payBankAccountId"
               :items="bankAccountOptions"
               value-key="value"
@@ -511,7 +511,9 @@ async function confirmUndoReceipt() {
         </div>
 
         <UFormField v-if="showTerminalField" label="Maquininha">
+          <USkeleton v-if="isLoadingPayOptions" class="h-8 w-full" />
           <USelectMenu
+            v-else
             v-model="payPaymentTerminalId"
             :items="paymentTerminalOptions"
             value-key="value"
@@ -542,7 +544,7 @@ async function confirmUndoReceipt() {
           <UiDatePicker v-model="editDueDate" class="w-full" />
         </UFormField>
         <UFormField label="Valor esperado">
-          <UiCurrencyInput v-model="editAmount" class="w-full" />
+          <UiCurrencyInput v-model="editAmount" prefix="R$" class="w-full" />
         </UFormField>
       </div>
     </template>

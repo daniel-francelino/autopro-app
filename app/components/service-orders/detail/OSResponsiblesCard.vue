@@ -394,7 +394,7 @@ async function exportCommissionPdf(assignee: ResponsibleInfo) {
     anchor.click()
     URL.revokeObjectURL(url)
   } catch {
-    toast.add({ title: 'Erro ao exportar PDF da comissão', color: 'error' })
+    toast.add({ title: 'Erro ao exportar o cálculo da comissão', color: 'error' })
   } finally {
     exportingEmployeeId.value = null
   }
@@ -430,7 +430,7 @@ function getActionItems(assignee: ResponsibleInfo): DropdownMenuItem[][] {
 
   const items: DropdownMenuItem[][] = [[
     {
-      label: 'Exportar PDF',
+      label: 'Exportar cálculo',
       icon: 'i-lucide-file-down',
       disabled: exportingEmployeeId.value === assignee.employee_id,
       onSelect: () => { void exportCommissionPdf(assignee) }
