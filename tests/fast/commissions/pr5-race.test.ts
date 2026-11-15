@@ -18,7 +18,7 @@ await installServerUtilsGlobals()
 
 const CANCEL = 'server/api/service-orders/[id]/cancel.post.ts'
 const DELETE_OS = 'server/api/service-orders/[id].delete.ts'
-const MSG = 'Esta OS possui comissão paga. Estorne a comissão antes de cancelar ou excluir a OS.'
+const MSG = 'Esta OS possui comissão paga. Estorne a comissão antes de cancelar ou excluir a OS (o estorno exige informar o motivo).'
 type Row = Record<string, any>
 const org = { organization_id: 'org-a', deleted_at: null }
 

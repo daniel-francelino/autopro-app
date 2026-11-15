@@ -5,6 +5,7 @@ import { requireOrgPermission } from '../../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../../utils/organization'
 import { recordAudit } from '../../../utils/audit/record'
 import { createIncomeTransaction } from '../../../utils/financial-income'
+import { recalculateServiceOrderPaymentStatus } from '../../../utils/service-order-payment-status'
 import { getNextInstallmentNumber } from '../../../utils/service-order-installments'
 import { OS_SOURCE_POLICIES, OS_EVENT_KEYS, historyContext, loadBankAccountName, osEvent, recordWithContext, snapshotDate, snapshotMethod, snapshotMoney } from '../../../utils/os-history/events'
 
@@ -14,10 +15,10 @@ const ORDER_STATUSES_THAT_CAN_RECEIVE_A_DOWN_PAYMENT = ['open', 'in_progress', '
  * POST /api/service-orders/:id/down-payment
  * Registers a down payment (sinal) received before the order is completed
  * — i.e. before its total is final. Money is recorded immediately (bank
- * balance, ledger), but payment_status is deliberately left untouched: it
- * isn't meaningful to call an order "partial" or "paid" against a total
- * that can still change. The down payment is reconciled against the final
- * total by process-payment.post.ts once the order reaches `completed`.
+ * balance, ledger) and payment_status is reclassified right away from what
+ * was really received (COM-4, D2: the down payment counts as received), via
+ * recalculateServiceOrderPaymentStatus. It is recomputed again whenever the
+ * total changes or further payments are registered.
  */
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
@@ -110,6 +111,8 @@ export default defineEventHandler(async (event) => {
     .from('service_order_installments')
     .update({ financial_transaction_id: transaction.id })
     .eq('id', installmentRow.id)
+
+  await recalculateServiceOrderPaymentStatus({ supabase, organizationId, orderId, userEmail: authUser.email, history })
 
   const { data: updatedOrder } = await supabase
     .from('service_orders')

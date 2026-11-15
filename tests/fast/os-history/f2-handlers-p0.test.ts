@@ -227,13 +227,14 @@ describe('[OSH-225] entradas inválidas de itens: a operação conclui como hoje
 describe('[OSH-206/201] campos financeiros: evento próprio, só financial; comissão nunca entra', () => {
   it('custo, taxa e payment_* mudando => 1 order.payment_terms_changed (financial), sem evento general; commission_amount ignorado', async () => {
     seed({ total_cost_amount: 10, terminal_fee_amount: 1, payment_method: 'pix', is_installment: false, installment_count: 0, payment_status: 'pending' })
-    await edit({ total_cost_amount: 999, terminal_fee_amount: 55, payment_method: 'cash', is_installment: true, installment_count: 3, payment_status: 'paid', commission_amount: 888 })
+    await edit({ total_cost_amount: 999, terminal_fee_amount: 55, payment_method: 'cash', is_installment: true, installment_count: 3, payment_status: 'paid', commission_amount: 888 }) // COM-4: total_cost_amount e payment_status do cliente são ignorados
     expect(events().map(e => e.event_type)).toEqual(['order.payment_terms_changed'])
     const e = events()[0]!
     expect(e).toMatchObject({ visibility: 'financial', category: 'payment', idempotency_key: expect.stringMatching(/^order_payment_terms_changed:/) })
-    expect((e.payload.changes as Row[]).map(c => c.field)).toEqual(['total_cost_amount', 'terminal_fee_amount', 'payment_method', 'payment_status', 'is_installment', 'installment_count'])
+    expect((e.payload.changes as Row[]).map(c => c.field)).toEqual(['terminal_fee_amount', 'payment_method', 'is_installment', 'installment_count'])
     expect(JSON.stringify(e)).not.toMatch(/commission|888/)
-    expect(stored().total_cost_amount).toBe(999)
+    expect(stored().total_cost_amount).toBe(10)
+    expect(stored().payment_status).toBe('pending')
   })
   it('mudança sem efeito (0 x null, mesma forma de pagamento) não gera evento', async () => {
     seed({ total_cost_amount: 0, terminal_fee_amount: null, payment_method: 'pix', is_installment: false, installment_count: 0 })
@@ -517,7 +518,7 @@ describe('[M1] gate financeiro ponta a ponta: order.payment_terms_changed', () =
 
   it('gravado pelo POST de edição; orders.read NÃO vê (nem vestígio no JSON); orders.pay VÊ', async () => {
     seed({ total_cost_amount: 10, terminal_fee_amount: 1, payment_method: 'pix', is_installment: false, installment_count: 0 })
-    await edit({ reported_defect: 'novo defeito', total_cost_amount: 987.65, terminal_fee_amount: 55.5, payment_method: 'cash', is_installment: true, installment_count: 3 })
+    await edit({ reported_defect: 'novo defeito', terminal_fee_amount: 987.65, payment_method: 'cash', is_installment: true, installment_count: 3 })
     const fin = events('order.payment_terms_changed')
     expect(fin).toHaveLength(1)
     expect(fin[0]).toMatchObject({ visibility: 'financial', category: 'payment' })

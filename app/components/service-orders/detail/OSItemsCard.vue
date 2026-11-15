@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ServiceOrderDetailFull } from '~/types/service-orders'
-import { formatCurrency } from '~/utils/service-orders'
+import { formatCurrency, getItemTotal } from '~/utils/service-orders'
 import type { CommissionBreakdownLine } from '../CommissionBreakdownPopover.vue'
 
 type OrderItem = NonNullable<ServiceOrderDetailFull['order']['items']>[number]
@@ -14,12 +14,6 @@ const items = computed(() => props.order.items ?? [])
 
 function getItemSource(item: OrderItem) {
   return item.product_id ? 'catalog' : 'manual'
-}
-
-function getItemTotal(item: OrderItem) {
-  return (
-    item.total_price ?? item.total_amount ?? item.unit_price * item.quantity
-  )
 }
 
 function getItemCost(item: OrderItem) {

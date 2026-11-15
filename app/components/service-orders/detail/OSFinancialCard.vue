@@ -1,18 +1,13 @@
 <script setup lang="ts">
 import type { ServiceOrderRaw } from '~/types/service-orders'
-import { formatCurrency } from '~/utils/service-orders'
+import { formatCurrency, getItemsSubtotal } from '~/utils/service-orders'
 
 const props = defineProps<{
   order: ServiceOrderRaw
   calculatedCommissionAmount?: number | null
 }>()
 
-const subtotal = computed(() =>
-  (props.order.items ?? []).reduce(
-    (total, item) => total + (item.total_price ?? item.total_amount ?? item.unit_price * item.quantity),
-    0
-  )
-)
+const subtotal = computed(() => getItemsSubtotal(props.order.items))
 
 const totalCost = computed(() => Number(props.order.total_cost_amount ?? 0))
 const totalTaxesAmount = computed(() => Number(props.order.total_taxes_amount ?? 0))

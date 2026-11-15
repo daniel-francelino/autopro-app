@@ -9,6 +9,7 @@ import { revertStatementOnAccount } from '../../utils/bank-balance'
 import { resolveDefaultCategoryId } from '../../utils/financial-category-defaults'
 import { softDeleteFinancialTransaction, FINANCIAL_TRANSACTION_DELETION_SOURCES } from '../../utils/financial-transaction-deletion'
 import { dayKeyBRT, noonBRTIso, nowInstantIso } from '../../../lib/utils/brazil-time'
+import { resolveCommissionPayAccount } from '../../utils/commission-pay-account'
 import { OS_SOURCE_POLICIES, buildCommissionPaidEvent, createHistoryCache, historyContext, loadEmployeeNames, prefetchReceivedTotals, recordWithContext } from '../../utils/os-history/events'
 
 /**
@@ -85,20 +86,8 @@ export default defineEventHandler(async (event) => {
   const dataPagamento = chosenDay || today
   const dateStrategy = body.dateStrategy === 'reference_date' ? 'reference_date' : 'today'
 
-  let contaBancaria: { id?: string } | null = null
-
-  // Conta validada ANTES de qualquer reserva.
-  if (requestedContaId) {
-    const { data: conta } = await supabase.from('bank_accounts').select('*').eq('id', requestedContaId).eq('organization_id', organizationId).single()
-    if (!conta) throw createError({ statusCode: 400, statusMessage: 'Conta bancária inválida ou acesso negado' })
-    contaBancaria = conta
-  } else {
-    const { data: contasAtivas } = await supabase.from('bank_accounts').select('*').eq('organization_id', organizationId).eq('is_active', true).limit(1)
-    if (!contasAtivas || contasAtivas.length === 0) {
-      throw createError({ statusCode: 400, statusMessage: 'Nenhuma conta bancária ativa encontrada. Configure uma conta bancária antes de pagar comissões.' })
-    }
-    contaBancaria = contasAtivas[0]
-  }
+  // Conta validada ANTES de qualquer reserva (organização, não excluída, ativa; preferencial ou 1ª por nome).
+  const contaBancaria = await resolveCommissionPayAccount(supabase, organizationId, requestedContaId)
 
   const history = historyContext(event, OS_SOURCE_POLICIES.commissionBulk)
   const paidForHistory: Array<{ registro: Record<string, unknown>, transactionId: string, paymentDate: string }> = []
@@ -166,7 +155,7 @@ export default defineEventHandler(async (event) => {
     let updatedConta = false
 
     try {
-      const { data: contaAtual } = await supabase.from('bank_accounts').select('*').eq('id', contaId).eq('organization_id', organizationId).single()
+      const { data: contaAtual } = await supabase.from('bank_accounts').select('*').eq('id', contaId).eq('organization_id', organizationId).is('deleted_at', null).single()
       if (!contaAtual) throw new Error('Conta bancária não encontrada ou acesso negado')
 
       const saldoAnterior = normalizeNumber(contaAtual.current_balance)

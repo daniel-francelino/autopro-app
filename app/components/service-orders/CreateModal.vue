@@ -12,6 +12,7 @@ import {
   type ServiceOrderItemCommissionEntry,
   computeServiceOrderCommissionBreakdown
 } from '../../utils/service-orders'
+import { computeDraftServiceOrderTotals } from '../../utils/service-order-draft-totals'
 import {
   getActiveOverridePlanIds,
   resolveEffectiveCommissionRules
@@ -359,63 +360,29 @@ const selectedMasterProduct = computed(
 
 // ─── Normalized items + totals ────────────────────────────────────────────────
 
+// Single computed on top of the shared engine (lib/utils/service-order-totals.ts):
+// same arithmetic the server applies on save (COM-4 B3).
+const totals = computed(() =>
+  computeDraftServiceOrderTotals({
+    items: form.items,
+    discount: form.discount,
+    applyTaxes: form.apply_taxes,
+    selectedTaxIds: form.selected_tax_ids,
+    taxesCatalog: taxesCatalog.value
+  })
+)
+
 const normalizedItems = computed(() =>
-  form.items
-    .map((item) => {
-      const quantity = Math.max(toNumber(item.quantity), 0)
-      const unitPrice = Math.max(toNumber(item.unit_price), 0)
-      const costPrice = Math.max(toNumber(item.cost_price), 0)
-      const description = item.description.trim() || item.name.trim()
-      const name = item.name.trim() || description
-      return {
-        id: item.id,
-        name,
-        description,
-        quantity,
-        unit_price: unitPrice,
-        total_price: quantity * unitPrice,
-        cost_price: costPrice,
-        product_id: item.product_id || null,
-        category_id: item.category_id || null,
-        category_name: item.category_name || null
-      }
-    })
-    .filter(item => item.description && item.quantity > 0)
+  totals.value.items.map(item => ({ ...item, id: String(item.id ?? '') }))
 )
-
-const subtotal = computed(() =>
-  normalizedItems.value.reduce((total, item) => total + item.total_price, 0)
-)
-
-const totalCost = computed(() =>
-  normalizedItems.value.reduce(
-    (total, item) => total + item.cost_price * item.quantity,
-    0
-  )
-)
-
-const discountValue = computed(() => Math.max(toNumber(form.discount), 0))
-
-const totalAmount = computed(() =>
-  Math.max(subtotal.value - discountValue.value, 0)
-)
-
-const selectedTaxes = computed(() => {
-  if (!form.apply_taxes) return []
-  return taxesCatalog.value
-    .filter(tax => form.selected_tax_ids.includes(tax.id))
-    .map(tax => ({
-      tax_id: tax.id,
-      name: tax.name,
-      type: tax.type,
-      rate: toNumber(tax.rate),
-      calculated_amount: (totalAmount.value * toNumber(tax.rate)) / 100
-    }))
-})
-
-const totalTaxesAmount = computed(() =>
-  selectedTaxes.value.reduce((total, tax) => total + tax.calculated_amount, 0)
-)
+const subtotal = computed(() => totals.value.subtotal)
+const totalCost = computed(() => totals.value.total_cost_amount)
+const discountValue = computed(() => totals.value.discount)
+const totalAmount = computed(() => totals.value.total_amount)
+const selectedTaxes = computed(() => totals.value.selected_taxes)
+// SettingsCard só exibe tax_id + valor calculado.
+const settingsSelectedTaxes = computed(() => selectedTaxes.value.map(t => ({ tax_id: String(t.tax_id ?? ''), calculated_amount: t.calculated_amount })))
+const totalTaxesAmount = computed(() => totals.value.total_taxes_amount)
 
 // ─── Commission calculation ───────────────────────────────────────────────────
 // Step 8 cutover (docs/finance/commissions-step8-engine-cutover.md §7.1):
@@ -1150,7 +1117,7 @@ async function submit() {
               v-model:appointment-priority="form.appointment_priority"
               v-model:appointment-notes="form.appointment_notes"
               :taxes-catalog="taxesCatalog"
-              :selected-taxes="selectedTaxes"
+              :selected-taxes="settingsSelectedTaxes"
               :total-taxes-amount="totalTaxesAmount"
               :is-edit-mode="isEditMode"
             />

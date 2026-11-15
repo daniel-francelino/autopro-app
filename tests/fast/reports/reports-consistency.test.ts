@@ -215,9 +215,9 @@ describe('R21–R28: commissions in the report', () => {
     expect(summary.paid).toBe(100)
     expect(summary.pending).toBe(30)
   })
-  it('R22: total commissions = paid + pending + cancelled (nothing disappears from the total)', async () => {
+  it('R22: total commissions = paid + pending (COM-12 / D8: cancelled excluded)', async () => {
     const { summary } = await get('commissions')
-    expect(summary.total).toBe(summary.paid + summary.pending + 25)
+    expect(summary.total).toBe(summary.paid + summary.pending)
   })
   it('R23: commission per employee sums the same as the summary', async () => {
     const { charts, summary } = await get('commissions', { recordType: 'commission' })

@@ -603,12 +603,22 @@ async function confirmRemove() {
     deletionReason.value = ''
     await resetAndRefresh()
   } catch (error: unknown) {
-    const err = error as { data?: { statusMessage?: string }, statusMessage?: string }
-    toast.add({ title: 'Erro', description: err?.data?.statusMessage || err?.statusMessage || 'Falha ao remover', color: 'error' })
+    const err = error as { data?: { statusMessage?: string, data?: { code?: string } }, statusMessage?: string }
+    // COM-44: despesa de comissão paga não se exclui aqui; explica e leva ao estorno da comissão.
+    if (err?.data?.data?.code === 'COMMISSION_PAID_EXPENSE') {
+      showDeleteModal.value = false
+      entryPendingDeletion.value = null
+      deletionReason.value = ''
+      showCommissionExpenseModal.value = true
+    } else {
+      toast.add({ title: 'Erro', description: err?.data?.statusMessage || err?.statusMessage || 'Falha ao remover', color: 'error' })
+    }
   } finally {
     isDeleting.value = false
   }
 }
+
+const showCommissionExpenseModal = ref(false)
 
 // ── Bulk delete ───────────────────────────────────────────────────────────────
 
@@ -633,8 +643,19 @@ async function confirmBulkDelete() {
     showBulkDeleteModal.value = false
     bulkDeletionReason.value = ''
     await resetAndRefresh()
-  } catch {
-    toast.add({ title: 'Erro ao excluir lançamentos', color: 'error' })
+  } catch (error: unknown) {
+    const err = error as { data?: { data?: { code?: string } } }
+    // COM-44: em lote, o 409 de lançamento de comissão/pagamento também explica e leva ao estorno.
+    if (err?.data?.data?.code === 'COMMISSION_PAID_EXPENSE') {
+      showBulkDeleteModal.value = false
+      bulkDeletionReason.value = ''
+      showCommissionExpenseModal.value = true
+      rowSelection.value = {}
+      // Outros itens do lote podem ter sido excluídos antes do bloqueio.
+      await resetAndRefresh()
+    } else {
+      toast.add({ title: 'Erro ao excluir lançamentos', color: 'error' })
+    }
   } finally {
     isBulkDeleting.value = false
   }
@@ -1284,6 +1305,24 @@ const columns = [
           />
         </UFormField>
       </div>
+    </template>
+  </AppConfirmModal>
+
+  <AppConfirmModal
+    v-model:open="showCommissionExpenseModal"
+    title="Lançamento de comissão/pagamento"
+    confirm-label="Ir para Comissões"
+    confirm-color="primary"
+    @confirm="() => { showCommissionExpenseModal = false; router.push('/app/reports/commissions') }"
+    @update:open="(value: boolean) => { showCommissionExpenseModal = value }"
+  >
+    <template #description>
+      <p class="text-sm text-muted">
+        Este lançamento é o pagamento de uma comissão ou de outro lançamento de funcionário (adiantamento, salário,
+        desconto) e não pode ser excluído por aqui, pois o registro continuaria marcado como pago. Para desfazê-lo,
+        estorne o pagamento em Relatórios &gt; Comissões. O estorno exige informar o
+        motivo e devolve o valor ao saldo da conta.
+      </p>
     </template>
   </AppConfirmModal>
 

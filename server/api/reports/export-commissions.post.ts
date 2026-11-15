@@ -7,6 +7,7 @@ import { buildReportDownloadData } from '../../utils/report-export'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
 import { parseDateRange, formatCurrency, formatOptionalDate, formatStatusLabel, normalizeReportStatus, sortFactor, toNumber, matchesPaymentMethodFilter } from '../../utils/report-helpers'
 import { matchesCommissionDateField, normalizeCommissionDateField, commissionSortDate } from '../../utils/commission-date-filter'
+import { BUSINESS_TIME_ZONE } from '../../../lib/utils/brazil-time'
 import type { EmployeeNameRecord, CommissionExportOrderRecord } from '../../types/reports'
 
 interface OrganizationRecord {
@@ -34,6 +35,7 @@ interface ExportCommissionRecord extends EmployeeFinancialRecord {
 
 function formatDateTime(value: Date) {
   return new Intl.DateTimeFormat('pt-BR', {
+    timeZone: BUSINESS_TIME_ZONE,
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
@@ -171,7 +173,10 @@ export default defineEventHandler(async (event) => {
   })
 
   const totalRows = items.length
-  const totalCommission = items.reduce((sum, record) => sum + toNumber(record.amount, 0), 0)
+  // COM-12 / D8: total = pago + pendente (canceladas fora), igual à tela.
+  const totalCommission = items
+    .filter(record => record.status === 'paid' || record.status === 'pending')
+    .reduce((sum, record) => sum + toNumber(record.amount, 0), 0)
   const generatedAt = formatDateTime(new Date())
   const columns = [
     { header: 'FUNC.', widthRatio: 0.17 },

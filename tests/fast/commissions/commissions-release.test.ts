@@ -2,7 +2,7 @@
 // Cenários C-xx documentados em docs/testing/financial-core-test-analysis.md.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createFakeSupabase, type FakeSupabase } from '../../support/fake-supabase'
-import { releaseServiceOrderCommissions } from '../../../server/utils/service-order-commissions'
+import { releaseServiceOrderCommissions, previewCommissionRecalculation } from '../../../server/utils/service-order-commissions'
 
 const ORG = 'org-a'
 const rules = vi.hoisted(() => ({ byEmployee: new Map<string, unknown[]>(), byPlan: new Map<string, unknown[]>() }))
@@ -280,12 +280,91 @@ describe('C35–C36: real incidents (docs/finance/auditoria-arredondamento-comis
     const exact = 99.99 * 0.1
     expect(Math.abs(sum(records()) - exact)).toBeLessThanOrEqual(0.03 + 1e-9)
   })
-  // KF-36: incidente de 10/09/2026 — recálculo manual de quem ficou sem regra aplicável ZEROU R$ 7.130,99 de
-  // comissões pendentes em 21 OS, sem confirmação. O comportamento correto é recusar (ou exigir confirmação).
-  it.fails('KF-36: manual recalculation for an employee without applicable rule does NOT silently delete the pending commission', async () => {
+  // KF-36 / COM-14 (decisão): incidente de 10/09/2026 — o recálculo manual de quem ficou sem regra aplicável zerou
+  // R$ 7.130,99 de pendentes sem aviso. Decisão: regra zero APAGA os pendentes, mas só depois do preview que avisa
+  // (zeroCommission + recordsToRemove) e da confirmação na tela; o recálculo exige motivo e fica no log da OS.
+  it('KF-36: preview warns zero commission and lists the pending records that will be removed', async () => {
     rules.byEmployee.delete('e1')
     seed({}, [{ status: 'paid', amount: 1000 }], [{ amount: 100, status: 'pending' }])
-    await run({ employeeId: 'e1', reason: 'conferência' }).catch(() => undefined)
+    const preview = await previewCommissionRecalculation({ supabase: fake.client, organizationId: ORG, orderId: 'o1', employeeId: 'e1' })
+    const entry = preview.employees.find(e => e.employeeId === 'e1')!
+    expect(entry).toMatchObject({ zeroCommission: true, zeroReason: 'no_plan_on_date', recalculable: true, newRecord: null })
+    expect(entry.recordsToRemove).toMatchObject([{ id: 'r0', amount: 100, status: 'pending' }])
+    expect(sum(records())).toBe(100) // preview não escreve
+  })
+  it('KF-36: manual recalculation without applicable rule needs a reason (no silent deletion)', async () => {
+    rules.byEmployee.delete('e1')
+    seed({}, [{ status: 'paid', amount: 1000 }], [{ amount: 100, status: 'pending' }])
+    await expect(run({ employeeId: 'e1' })).rejects.toMatchObject({ statusCode: 400 })
+    expect(sum(records())).toBe(100)
+  })
+  it('KF-36: confirmed manual recalculation without applicable rule removes the pending and logs the reason', async () => {
+    rules.byEmployee.delete('e1')
+    seed({}, [{ status: 'paid', amount: 1000 }], [{ amount: 100, status: 'pending' }])
+    await run({ employeeId: 'e1', reason: 'conferência', userName: 'Admin' })
+    expect(sum(records())).toBe(0)
+    const log = fake.tables.service_orders![0]!.commission_manual_adjustments_log as Array<Record<string, unknown>>
+    expect(log).toHaveLength(1)
+    expect(log[0]).toMatchObject({ employee_id: 'e1', previous_amount: 100, new_amount: 0, reason: 'conferência' })
+  })
+  it('KF-36: with a PAID record the manual recalculation is blocked (409) and nothing is removed', async () => {
+    rules.byEmployee.delete('e1')
+    seed({}, [{ status: 'paid', amount: 1000 }], [{ amount: 40, status: 'paid' }, { amount: 60, status: 'pending' }])
+    await expect(run({ employeeId: 'e1', reason: 'x' })).rejects.toMatchObject({ statusCode: 409 })
+    expect(sum(records())).toBe(100)
+  })
+})
+
+describe('COM-8 / COM-14: automatic branch after reversal (characterization)', () => {
+  // COM-8 (decisão: intencional): estornado (soft delete) não conta como existente; novo recebimento gera NOVO pendente.
+  it('COM-8: receipt after a reversed (soft-deleted) commission generates a NEW pending record', async () => {
+    seed({}, [{ status: 'paid', amount: 1000 }], [{ amount: 100, status: 'paid', deleted_at: '2026-03-20T10:00:00Z' }])
+    await run()
+    const active = records().filter(r => !r.deleted_at)
+    expect(active).toHaveLength(1)
+    expect(active[0]).toMatchObject({ status: 'pending', amount: 100 })
+    expect(records()).toHaveLength(2) // o estornado segue no histórico
+  })
+  it('COM-8: reversed record is not duplicated nor revived on a second run (idempotent)', async () => {
+    seed({}, [{ status: 'paid', amount: 1000 }], [{ amount: 100, status: 'paid', deleted_at: '2026-03-20T10:00:00Z' }])
+    await run()
+    await run()
+    expect(records().filter(r => !r.deleted_at)).toHaveLength(1)
+    expect(sum(records().filter(r => !r.deleted_at))).toBe(100)
+  })
+  it('COM-8: an ACTIVE paid record plus a reversed one counts only the active (no double release)', async () => {
+    seed({}, [{ status: 'paid', amount: 1000 }], [
+      { amount: 100, status: 'paid' },
+      { amount: 100, status: 'paid', deleted_at: '2026-03-20T10:00:00Z' }
+    ])
+    await run()
+    expect(records().filter(r => !r.deleted_at)).toHaveLength(1)
+  })
+})
+
+describe('COM-9: pending created before the plan existed (rule validity by OS date)', () => {
+  // Sem regra vigente na data da OS (plano posterior), o fluxo automático recolhe o pendente; o pago nunca é tocado.
+  it('COM-9: pending of a responsible with no rule in force on the OS date is collected by the automatic flow', async () => {
+    rules.byEmployee.delete('e1')
+    seed({}, [{ status: 'paid', amount: 1000 }], [{ amount: 100, status: 'pending' }])
+    await run()
+    expect(sum(records())).toBe(0)
+  })
+  it('COM-9: paid stays intact; only the pending of the employee without rule is collected; others untouched', async () => {
+    rules.byEmployee.delete('e1')
+    seed({ responsible_employees: [{ employee_id: 'e1' }, { employee_id: 'e2' }] }, [{ status: 'paid', amount: 1000 }], [
+      { amount: 40, status: 'paid' },
+      { amount: 60, status: 'pending' },
+      { amount: 50, status: 'pending', employee_id: 'e2' }
+    ])
+    await run()
+    expect(records('e1').map(r => r.status)).toEqual(['paid'])
+    expect(sum(records('e1'))).toBe(40)
+    expect(sum(records('e2'))).toBe(50)
+  })
+  it('COM-9: employee WITH a rule in force on the OS date keeps receiving the commission', async () => {
+    seed({ entry_date: '2026-03-10' }, [{ status: 'paid', amount: 1000 }])
+    await run()
     expect(sum(records())).toBe(100)
   })
 })

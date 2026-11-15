@@ -16,6 +16,7 @@ export interface PeriodProfitData {
   incomeData?: ProfitTransactionRecord[]
   partsCost?: number
   commissionCost?: number
+  taxesCost?: number
 }
 
 export interface PublicPeriodProfitData {
@@ -26,6 +27,7 @@ export interface PublicPeriodProfitData {
   orderCount: number
   partsCost?: number
   commissionCost?: number
+  taxesCost?: number
 }
 
 export interface ProfitVariations {
@@ -113,7 +115,12 @@ export function buildCashFlowTransactionsEvolutionData(periodData: PeriodProfitD
 
 // ─── Modo "Pelas OS" — margem por serviço (receita da OS menos custo de peças e comissão da própria OS) ───
 //
-// Custo = total_cost_amount (peças/produtos usados) + commission_amount (comissão total já
+// Lucro por OS = total_amount - total_cost_amount - total_taxes_amount - commission_amount, a mesma
+// fórmula do modal/card da OS (OSFinancialCard.vue). Vale também para períodos já fechados (D5):
+// valores históricos deste relatório mudam em relação ao cálculo anterior, que ignorava impostos.
+// Este modo é competência (total da OS), não caixa: não confundir com o modo Fluxo de Caixa.
+//
+// Custo = total_cost_amount (peças/produtos usados) + total_taxes_amount (impostos da OS) + commission_amount (comissão total já
 // entitulada aos funcionários responsáveis pela OS, somada e mantida em sincronia por
 // server/utils/service-order-commissions.ts / service-order-item-commissions.ts). Somar os dois
 // é seguro aqui porque este modo nunca lê financial_transactions — ao contrário do modo
@@ -145,9 +152,10 @@ export function calculateByOrderPeriodData(
   const revenue = periodOrders.reduce((acc: number, o: ProfitOrderRecord) => acc + toNumber(o?.total_amount, 0), 0)
   const partsCost = periodOrders.reduce((acc: number, o: ProfitOrderRecord) => acc + toNumber(o?.total_cost_amount, 0), 0)
   const commissionCost = periodOrders.reduce((acc: number, o: ProfitOrderRecord) => acc + toNumber(o?.commission_amount, 0), 0)
-  const costs = partsCost + commissionCost
+  const taxesCost = periodOrders.reduce((acc: number, o: ProfitOrderRecord) => acc + toNumber(o?.total_taxes_amount, 0), 0)
+  const costs = partsCost + taxesCost + commissionCost
   const profit = revenue - costs
-  return { revenue, costs, profit, profitMargin: revenue > 0 ? (profit / revenue) * 100 : 0, orderCount: periodOrders.length, orders: periodOrders, partsCost, commissionCost }
+  return { revenue, costs, profit, profitMargin: revenue > 0 ? (profit / revenue) * 100 : 0, orderCount: periodOrders.length, orders: periodOrders, partsCost, commissionCost, taxesCost }
 }
 
 export function buildByOrderEvolutionData(periodData: PeriodProfitData | null, start: Date, end: Date): EvolutionPoint[] {
@@ -161,7 +169,7 @@ export function buildByOrderEvolutionData(periodData: PeriodProfitData | null, s
     const key = String(o?.entry_date || '')
     if (dailyData[key]) {
       dailyData[key].revenue += toNumber(o?.total_amount, 0)
-      dailyData[key].costs += toNumber(o?.total_cost_amount, 0) + toNumber(o?.commission_amount, 0)
+      dailyData[key].costs += toNumber(o?.total_cost_amount, 0) + toNumber(o?.total_taxes_amount, 0) + toNumber(o?.commission_amount, 0)
     }
   }
   return Object.entries(dailyData).map(([date, v]) => ({ name: formatDayLabel(date), ...v, profit: v.revenue - v.costs }))
@@ -170,7 +178,7 @@ export function buildByOrderEvolutionData(periodData: PeriodProfitData | null, s
 export function buildTopProfitableOrders(orders: ProfitOrderRecord[]): TopProfitableOrder[] {
   return orders.map((o: ProfitOrderRecord) => {
     const revenue = toNumber(o?.total_amount, 0)
-    const cost = toNumber(o?.total_cost_amount, 0) + toNumber(o?.commission_amount, 0)
+    const cost = toNumber(o?.total_cost_amount, 0) + toNumber(o?.total_taxes_amount, 0) + toNumber(o?.commission_amount, 0)
     const profit = revenue - cost
     return { number: o?.number, revenue, cost, profit, margin: revenue > 0 ? (profit / revenue) * 100 : 0 }
   }).sort((a, b) => b.profit - a.profit).slice(0, 10)
@@ -220,6 +228,7 @@ export function toPublicPeriodData(data: PeriodProfitData | null): PublicPeriodP
     profitMargin: data.profitMargin,
     orderCount: data.orderCount,
     partsCost: data.partsCost,
-    commissionCost: data.commissionCost
+    commissionCost: data.commissionCost,
+    taxesCost: data.taxesCost
   }
 }

@@ -34,7 +34,7 @@ type Case = {
 
 const TABLES = {
   bank_accounts: [{ id: 'ba1', organization_id: 'org-a', account_name: 'Conta', account_type: 'checking', current_balance: 1000, initial_balance: 0, is_active: true, deleted_at: null }],
-  employee_financial_records: [{ id: 'ef1', organization_id: 'org-a', employee_id: 'e1', amount: 100, status: 'pending', description: 'Comissão', deleted_at: null }],
+  employee_financial_records: [{ id: 'ef1', organization_id: 'org-a', employee_id: 'e1', record_type: 'commission', amount: 100, status: 'pending', description: 'Comissão', deleted_at: null }],
   financial_categories: [{ id: 'cat1', organization_id: 'org-a', name: 'Salários', type: 'expense', deleted_at: null }],
   financial_transactions: [],
   bank_account_statements: []

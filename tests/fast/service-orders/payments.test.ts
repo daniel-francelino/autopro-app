@@ -12,10 +12,12 @@ vi.mock('../../../server/utils/service-order-commissions', () => ({
 const ORG = 'org-a'
 
 describe('recalculateServiceOrderPaymentStatus', () => {
-  const run = async (installments: Array<Record<string, unknown>>) => {
+  // COM-4 (D2): "recebido" = soma das transações pagas e não excluídas das parcelas da OS (sinal conta), contra o total bruto.
+  const run = async (installments: Array<Record<string, unknown>>, transactions: Array<Record<string, unknown>> = [], total = 100) => {
     const fake = createFakeSupabase({
       service_order_installments: installments.map((i, n) => ({ id: `i${n}`, service_order_id: 'o1', organization_id: ORG, deleted_at: null, ...i })),
-      service_orders: [{ id: 'o1', organization_id: ORG, payment_status: 'x' }]
+      financial_transactions: transactions.map((t, n) => ({ id: `t${n}`, organization_id: ORG, status: 'paid', type: 'income', deleted_at: null, service_order_installment_id: 'i0', ...t })),
+      service_orders: [{ id: 'o1', organization_id: ORG, payment_status: 'x', total_amount: total }]
     })
     const status = await recalculateServiceOrderPaymentStatus({ supabase: fake.client, organizationId: ORG, orderId: 'o1', userEmail: 'a@b.c' })
     return { status, stored: fake.tables.service_orders![0]!.payment_status }
@@ -24,26 +26,36 @@ describe('recalculateServiceOrderPaymentStatus', () => {
   it('0 installments → pending', async () => {
     expect((await run([])).status).toBe('pending')
   })
-  it('all paid → paid (and stores on the OS)', async () => {
-    const r = await run([{ status: 'paid' }, { status: 'paid' }])
+  it('received equals total → paid (and stores on the OS)', async () => {
+    const r = await run([{}, {}], [{ amount: 60 }, { amount: 40, service_order_installment_id: 'i1' }])
     expect(r).toEqual({ status: 'paid', stored: 'paid' })
   })
-  it('one partial → partial', async () => {
-    expect((await run([{ status: 'partial' }])).status).toBe('partial')
+  it('received less than total → partial', async () => {
+    expect((await run([{}], [{ amount: 30 }])).status).toBe('partial')
   })
-  it('one paid and another pending → partial', async () => {
-    expect((await run([{ status: 'paid' }, { status: 'pending' }])).status).toBe('partial')
+  it('1 cent short is tolerated; 2 cents short is partial', async () => {
+    expect((await run([{}], [{ amount: 99.99 }])).status).toBe('paid')
+    expect((await run([{}], [{ amount: 99.98 }])).status).toBe('partial')
   })
-  it('only pending → pending', async () => {
-    expect((await run([{ status: 'pending' }, { status: 'pending' }])).status).toBe('pending')
+  it('installment marked paid but with no paid transaction does not count', async () => {
+    expect((await run([{ status: 'paid' }], [])).status).toBe('pending')
   })
-  it('soft-deleted installment is ignored', async () => {
-    const r = await run([{ status: 'paid' }, { status: 'pending', deleted_at: '2026-01-01' }])
-    expect(r.status).toBe('paid')
+  it('deleted/reversed or unpaid transactions do not count', async () => {
+    expect((await run([{}], [{ amount: 100, deleted_at: '2026-01-01' }, { amount: 100, status: 'pending' }])).status).toBe('pending')
   })
-  it('installment from another organization is ignored', async () => {
-    const r = await run([{ status: 'paid' }, { status: 'pending', organization_id: 'org-b' }])
-    expect(r.status).toBe('paid')
+  it('soft-deleted installment and its transactions are ignored', async () => {
+    const r = await run([{}, { deleted_at: '2026-01-01' }], [{ amount: 100 }, { amount: 50, service_order_installment_id: 'i1' }], 150)
+    expect(r.status).toBe('partial')
+  })
+  it('transaction from another organization is ignored', async () => {
+    expect((await run([{}], [{ amount: 100, organization_id: 'org-b' }])).status).toBe('pending')
+  })
+  it('B2: only type=income counts as received (an expense linked to the installment is ignored)', async () => {
+    expect((await run([{}], [{ amount: 100, type: 'expense' }])).status).toBe('pending')
+    expect((await run([{}], [{ amount: 40 }, { amount: 100, type: 'expense' }])).status).toBe('partial')
+  })
+  it('total 0 with no receipt → pending', async () => {
+    expect((await run([{}], [], 0)).status).toBe('pending')
   })
 })
 
@@ -93,7 +105,7 @@ describe('reverseServiceOrderReceipt', () => {
       service_order_installments: [
         { id: 'i1', organization_id: ORG, service_order_id: 'o1', amount: 100, status: 'paid', financial_transaction_id: 't1', payment_date: '2026-01-01', deleted_at: null }
       ],
-      service_orders: [{ id: 'o1', organization_id: ORG, payment_status: 'paid' }],
+      service_orders: [{ id: 'o1', organization_id: ORG, payment_status: 'paid', total_amount: 100 }],
       employee_financial_records: []
     })
   })

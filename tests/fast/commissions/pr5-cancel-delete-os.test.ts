@@ -7,7 +7,7 @@
 //
 // DECISÕES ADOTADAS (PROPOSTAS; confirmar):
 //  - D-12: só record_type='commission' bloqueia; bônus/adiantamento pagos vinculados à OS NÃO bloqueiam (P5-06).
-//  - D-13: texto do 409 (proposto): 'Esta OS possui comissão paga. Estorne a comissão antes de cancelar ou excluir a OS.'
+//  - D-13: texto do 409 (proposto): 'Esta OS possui comissão paga. Estorne a comissão antes de cancelar ou excluir a OS (o estorno exige informar o motivo).'
 //    O teste exige só as frases-chave ("comissão paga" e "Estorne a comissão") e que cancelar e excluir usem a MESMA mensagem.
 //    Quantidade e total pago na mensagem (sugeridos em P5-01) NÃO são exigidos.
 //  - Registro pago com deleted_at (estornado) NÃO bloqueia e NÃO é apagado nem editado; a despesa estornada não é tocada.
@@ -29,7 +29,7 @@ await installServerUtilsGlobals()
 const CANCEL = 'server/api/service-orders/[id]/cancel.post.ts'
 const DELETE_OS = 'server/api/service-orders/[id].delete.ts'
 const DEL_COMM = 'server/api/reports/commissions/[id].delete.ts'
-const MSG = 'Esta OS possui comissão paga. Estorne a comissão antes de cancelar ou excluir a OS.'
+const MSG = 'Esta OS possui comissão paga. Estorne a comissão antes de cancelar ou excluir a OS (o estorno exige informar o motivo).'
 const cookies = { 'sb-access-token': 'tok' }
 const org = (organization_id: string) => ({ organization_id, deleted_at: null })
 type Row = Record<string, any>

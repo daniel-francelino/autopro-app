@@ -10,7 +10,11 @@ import { softDeleteFinancialTransaction, FINANCIAL_TRANSACTION_DELETION_SOURCES 
 import { dayKeyBRT, noonBRTIso, nowInstantIso } from '../../../../../lib/utils/brazil-time'
 import { OS_SOURCE_POLICIES, buildCommissionPaidEvent, historyContext, recordWithContext } from '../../../../utils/os-history/events'
 
+import { resolveCommissionPayAccount } from '../../../../utils/commission-pay-account'
+
 const ALREADY_PAID_MESSAGE = 'Esta comissão já está paga.'
+// A4 (COM-10): o relatório só paga comissão e bônus; advance/salary/discount seguem pelo Financeiro.
+const PAYABLE_RECORD_TYPES = new Set(['commission', 'bonus'])
 
 function normalizeNumber(value: unknown) {
   const parsed = Number(value)
@@ -56,34 +60,15 @@ export default defineEventHandler(async (event) => {
 
   if (!existing) throw createError({ statusCode: 404, statusMessage: 'Comissão não encontrada' })
   if (existing.status === 'paid') throw createError({ statusCode: 409, statusMessage: ALREADY_PAID_MESSAGE })
+  if (!PAYABLE_RECORD_TYPES.has(String(existing.record_type || ''))) {
+    throw createError({ statusCode: 400, statusMessage: 'Este tipo de lançamento (adiantamento, salário ou desconto) não pode ser pago pelo relatório de comissões. Use o Financeiro.' })
+  }
 
   const body = (await readBody(event).catch(() => null)) || {}
   const requestedAccountId = body?.bankAccountId ? String(body.bankAccountId) : null
   const { instant: paymentInstant, day: paymentDate } = resolvePaymentMoment(body?.paymentDate)
 
-  let bankAccount: { id: string, current_balance: number | string | null }
-
-  if (requestedAccountId) {
-    const { data: account } = await supabase
-      .from('bank_accounts')
-      .select('*')
-      .eq('id', requestedAccountId)
-      .eq('organization_id', organizationId)
-      .maybeSingle()
-    if (!account) throw createError({ statusCode: 400, statusMessage: 'Conta bancária inválida ou acesso negado' })
-    bankAccount = account
-  } else {
-    const { data: activeAccounts } = await supabase
-      .from('bank_accounts')
-      .select('*')
-      .eq('organization_id', organizationId)
-      .eq('is_active', true)
-      .limit(1)
-    if (!activeAccounts || activeAccounts.length === 0) {
-      throw createError({ statusCode: 400, statusMessage: 'Nenhuma conta bancária ativa encontrada. Configure uma conta bancária antes de pagar comissões.' })
-    }
-    bankAccount = activeAccounts[0]
-  }
+  const bankAccount = await resolveCommissionPayAccount(supabase, organizationId, requestedAccountId)
 
   const amount = normalizeNumber(existing.amount)
   const previousBalance = normalizeNumber(bankAccount.current_balance)

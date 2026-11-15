@@ -113,10 +113,38 @@ describe('P7-04/05: gráfico = KPI (D-1/D-2/D-3 propostas)', () => {
       rec('r4', { record_type: 'bonus', service_order_id: null, amount: 40, status: 'pending', reference_date: '2026-03-31' })
     ])
     const { charts, summary } = await get({ recordType: 'all' })
-    expect(summary).toMatchObject({ total: 155, paid: 100, pending: 30 })
+    // COM-12 / D8: total = pago + pendente; a cancelada (25) fica fora
+    expect(summary).toMatchObject({ total: 130, paid: 100, pending: 30 })
     expect(sum(charts.byEmployee, 'total')).toBe(summary.total)
     expect(sum(charts.byEmployee, 'paid')).toBe(summary.paid)
     expect(sum(charts.byEmployee, 'pending')).toBe(summary.pending)
+  })
+
+  it('A3 (COM-12/D8): cancelada fora do total do KPI e do gráfico; filtro status=cancelled mostra total 0', async () => {
+    seed([order('A', '1', 'pix')], [
+      rec('p', { amount: 100, status: 'paid' }),
+      rec('n', { amount: 30, status: 'pending' }),
+      rec('c', { amount: 25, status: 'cancelled' })
+    ])
+    const d = await get()
+    expect(d.summary).toMatchObject({ total: 130, paid: 100, pending: 30, totalCommissions: 130 })
+    expect(d.summary.total).toBe(d.summary.paid + d.summary.pending)
+    expect(d.charts.byEmployee[0]).toMatchObject({ total: 130, paid: 100, pending: 30 })
+    const c = await get({ status: 'cancelled' })
+    expect(c.summary).toMatchObject({ total: 0, paid: 0, pending: 0 })
+  })
+
+  it('A3 (D8): export soma só pago + pendente, igual à tela', async () => {
+    seed([order('A', '1', 'pix')], [
+      rec('p', { amount: 100, status: 'paid' }),
+      rec('n', { amount: 30, status: 'pending' }),
+      rec('c', { amount: 25, status: 'cancelled' })
+    ])
+    const r = await callHandler('server/api/reports/export-commissions.post.ts', fakeEvent({ method: 'POST', cookies, body: { ...range, format: 'csv' } }))
+    expect(r.status).toBe(200)
+    const csv = Buffer.from((r.body as { data: { base64: string } }).data.base64, 'base64').toString('utf8')
+    expect(csv).toMatch(/Total da Comiss.o.*130,00/)
+    expect(csv).not.toMatch(/Total da Comiss.o.*155,00/)
   })
 
   it('P7-05: valores monetários com no máximo 2 casas, mesmo helper no KPI e no gráfico (0.1+0.2 = 0.3; 10.004+10.004 = 20.01 por soma final)', async () => {

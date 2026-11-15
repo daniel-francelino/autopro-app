@@ -112,10 +112,26 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
 
-describe('P10-01/02/22: status e total_amount no servidor (D-1 bloqueada)', () => {
-  it.todo('P10-01: total_amount enviado pelo cliente é ignorado; servidor recalcula (BLOQUEADO D-1: sem fórmula única no código; hoje só inline em CreateModal.vue)')
-  it.todo('P10-02: status forjado no body não vence; servidor decide (BLOQUEADO D-1: status é escolhido no formulário, sem regra de derivação)')
-  it.todo('P10-22: estático, status/total_amount fora de keepExisting/pickValue (depende de D-1)')
+describe('P10-01/02/22: status e total_amount no servidor (COM-4)', () => {
+  it('P10-01: total_amount/total_taxes_amount/total_cost_amount forjados são ignorados; grava o recalculado dos itens', async () => {
+    const r = await save('o1', { items: [item(2000)], total_amount: 1, total_taxes_amount: 999, total_cost_amount: 888, discount: 100 })
+    expect(r.status).toBe(200)
+    expect(order()).toMatchObject({ total_amount: 1900, total_taxes_amount: 0, total_cost_amount: 0, discount: 100 })
+  })
+  it('P10-02 (redefinido): status fora da lista é recusado (400) e nada muda; recuo de etapa é permitido', async () => {
+    expect((await save('o1', { status: 'forjado' })).status).toBe(400)
+    expect(order().status).toBe('completed')
+    expect((await save('o1', { status: 'in_progress' })).status).toBe(200)
+    expect(order().status).toBe('in_progress')
+  })
+  it('P10-22: estático, o handler não lê status/total_*/discount/payment_status pelo keepExisting sem passar pelo motor', () => {
+    const src = read(SAVE)
+    for (const key of ['total_amount', 'total_taxes_amount', 'total_cost_amount', 'discount', 'payment_status', 'selected_taxes', 'apply_taxes']) {
+      expect(src).not.toMatch(new RegExp(`keepExisting\\('${key}'`))
+      expect(src).not.toMatch(new RegExp(`pickValue\\('${key}'`))
+    }
+    expect(src).toMatch(/computeServiceOrderTotals/)
+  })
 })
 
 describe('P10-03: status cancelled na edição', () => {
@@ -180,8 +196,8 @@ describe('P10-06..P10-12: notificação no sistema', () => {
       })
       expect(n.read_at ?? null).toBeNull()
       expect(n.channels).toEqual(['in_app'])
-      expect(String(n.body)).toContain('OS100')
-      expect(String(n.body)).toContain('podem estar desatualizadas')
+      // D-12 / COM-13: texto aprovado, literal
+      expect(String(n.body)).toBe('A OS #OS100 foi editada e as comissões já geradas podem estar desatualizadas. Abra a OS, revise os valores e recalcule as comissões.')
     }
   })
   it('P10-07b: nenhum e-mail enviado (sem chamada de rede)', async () => {

@@ -310,6 +310,14 @@ describe.each(PROCESS_TIME_ZONES)('PR-15a leitura: filtro por dia e exportação
       expect(csv).not.toContain('16/11/2026')
     })
 
+    it('P15A-43 (A1): "Gerado em" do export sai em BRT (00:30Z de 16/11 = 15/11 21:30) em qualquer TZ do processo', async () => {
+      vi.setSystemTime(new Date('2026-11-16T00:30:00Z'))
+      seedFilter([frec('r1', '2026-11-16T00:30:00+00:00')])
+      const csv = await exportCsv('2026-11-15', '2026-11-15')
+      expect(csv).toMatch(/Gerado em: 15\/11\/2026,? 21:30/)
+      vi.setSystemTime(new Date('2026-11-20T15:00:00Z'))
+    })
+
     it('P15A-41: formatOptionalDate (report-helpers) formata em BRT independentemente do TZ do processo; legado intacto', async () => {
       const { formatOptionalDate } = await import('../../../server/utils/report-helpers')
       expect(formatOptionalDate('2026-11-16T00:30:00+00:00')).toBe('15/11/2026')
@@ -340,13 +348,17 @@ describe('R11 snapshotDate (os-history/events.ts)', () => {
 describe.each(PROCESS_TIME_ZONES)('PR-15a front: formatPaymentDate [TZ do processo = fuso do navegador = %s]', (tz) => {
   useProcessTimeZone(tz)
   const load = async () => (await import('../../../app/utils/payment-date')) as unknown as { formatPaymentDate: (v: string | null | undefined) => string }
-  const sp = tz !== 'UTC'
 
   it('P15A-60: YYYY-MM-DD legado -> dd/mm/aaaa sem deslocar, em qualquer fuso', async () => {
     expect((await load()).formatPaymentDate('2026-11-15')).toBe('15/11/2026')
   })
-  it('P15A-61: instante ISO -> só o dia no fuso do navegador (21:30 BRT: 15/11 em Brasília, 16/11 em UTC)', async () => {
-    expect((await load()).formatPaymentDate('2026-11-16T00:30:00+00:00')).toBe(sp ? '15/11/2026' : '16/11/2026')
+  it('P15A-61 (A1): instante ISO -> só o dia em Brasília, independente do fuso do navegador (21:30 BRT = 15/11 em qualquer TZ)', async () => {
+    expect((await load()).formatPaymentDate('2026-11-16T00:30:00+00:00')).toBe('15/11/2026')
+    expect((await load()).formatPaymentDate('2026-11-16T02:59:59.999Z')).toBe('15/11/2026')
+    expect((await load()).formatPaymentDate('2026-11-16T03:00:00Z')).toBe('16/11/2026')
+  })
+  it('P15A-61b (A1): inválido -> "—"', async () => {
+    expect((await load()).formatPaymentDate('lixo')).toBe('—')
   })
   it('P15A-62: meio-dia BRT (valor migrado, DA-1) mostra o dia certo e nunca a hora', async () => {
     const out = (await load()).formatPaymentDate('2026-03-20T15:00:00+00:00')

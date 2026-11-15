@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { formatCurrency } from '~/utils/service-orders'
+import { buildRegenerateBody, paidCommissionIdsToReverse } from '~/utils/commission-regenerate'
+import type { ServiceOrderCommission } from '~/types/service-orders'
 
 type RecalcEmployee = {
   employeeId: string
@@ -8,6 +10,7 @@ type RecalcEmployee = {
   newAmount: number
   paidAmount: number
   recalculable: boolean
+  hasPaid?: boolean
   notRecalculableReason: 'paid' | null
   recordsToRemove: Array<{ id: string, amount: number, status: string }>
   zeroCommission: boolean
@@ -29,7 +32,7 @@ const props = defineProps<{
   entryDate?: string | null
   /** Quando informado, recalcula só este funcionário (ação por linha). */
   employeeId?: string | null
-  /** 'regenerate' mostra o campo de data de regeração (referenceDate). */
+  /** 'regenerate' = "estornar e regerar": campo de data (referenceDate); comissão paga é estornada (com o motivo) antes de regerar. */
   mode?: 'recalculate' | 'regenerate'
 }>()
 
@@ -72,12 +75,19 @@ const referenceDateValid = computed(() => {
   return true
 })
 const hasRecalculable = computed(() => !!diff.value?.employees.some(e => e.recalculable))
+const hasPaid = computed(() => !!diff.value?.employees.some(e => e.hasPaid || !e.recalculable))
+// No modo regenerate o pago deixa de bloquear: é estornado antes.
+const canProceed = computed(() => hasRecalculable.value || (isRegenerate.value && hasPaid.value))
 const singlePaidBlocked = computed(() =>
-  !!props.employeeId && !!diff.value && !diff.value.employees.some(e => e.recalculable)
+  !isRegenerate.value && !!props.employeeId && !!diff.value && !diff.value.employees.some(e => e.recalculable)
 )
 const confirmDisabled = computed(() =>
-  loadingPreview.value || !diff.value || !hasRecalculable.value || !reasonValid.value || !referenceDateValid.value
+  loadingPreview.value || !diff.value || !canProceed.value || !reasonValid.value || !referenceDateValid.value
 )
+const confirmLabel = computed(() => {
+  if (!isRegenerate.value) return 'Recalcular'
+  return hasPaid.value ? 'Estornar e regerar' : 'Regerar'
+})
 
 const PAID_TOOLTIP = 'Não será recalculado porque já está pago. Para alterar, estorne o pagamento primeiro.'
 
@@ -129,12 +139,37 @@ async function confirm() {
   submitting.value = true
   errorMessage.value = null
   try {
-    const body: { reason: string, employeeId?: string, referenceDate?: string } = { reason: reason.value.trim() }
+    let reversedCount = 0
+    let body: { reason: string, employeeId?: string, referenceDate?: string } = { reason: reason.value.trim() }
     if (props.employeeId) body.employeeId = props.employeeId
-    if (isRegenerate.value) body.referenceDate = referenceDate.value
-    await $fetch(`/api/service-orders/${props.orderId}/generate-commissions`, { method: 'POST', body })
+    if (isRegenerate.value) {
+      body = buildRegenerateBody({ reason: reason.value, referenceDate: referenceDate.value, employeeId: props.employeeId })
+      // Estorna antes (com o motivo) cada comissão paga do escopo; falha interrompe sem regerar.
+      const order = await $fetch<{ data: { commissions?: ServiceOrderCommission[] } }>(`/api/service-orders/${props.orderId}`)
+      const paidIds = paidCommissionIdsToReverse(order.data?.commissions, props.employeeId)
+      for (const id of paidIds) {
+        try {
+          await $fetch(`/api/reports/commissions/${id}`, { method: 'DELETE', body: { reason: body.reason } })
+        } catch (error: unknown) {
+          errorMessage.value = `${messageFor(error, 'Falha ao estornar o pagamento da comissão.')} Nada foi regerado.`
+            + (paidIds.indexOf(id) > 0 ? ` ${paidIds.indexOf(id)} estorno(s) já concluído(s); confira a OS.` : '')
+          return
+        }
+        reversedCount++
+      }
+    }
+    try {
+      await $fetch(`/api/service-orders/${props.orderId}/generate-commissions`, { method: 'POST', body })
+    } catch (error: unknown) {
+      if (reversedCount > 0) {
+        errorMessage.value = `${reversedCount} estorno(s) já foram feitos, mas a comissão não foi regerada. ${messageFor(error, 'Falha ao regerar a comissão.')} Confira a OS e use "Regerar" novamente.`
+        emit('done')
+        return
+      }
+      throw error
+    }
     toast.add({
-      title: isRegenerate.value ? 'Comissão regerada com sucesso' : 'Comissão recalculada com sucesso',
+      title: isRegenerate.value ? 'Comissão estornada e regerada com sucesso' : 'Comissão recalculada com sucesso',
       color: 'success'
     })
     emit('update:open', false)
@@ -150,7 +185,7 @@ async function confirm() {
 <template>
   <UModal
     :open="open"
-    :title="isRegenerate ? 'Regerar comissão' : 'Recalcular comissão'"
+    :title="isRegenerate ? 'Estornar e regerar comissão' : 'Recalcular comissão'"
     :ui="{ overlay: 'z-30', content: 'z-40' }"
     @update:open="(value: boolean) => !value && close()"
   >
@@ -158,7 +193,12 @@ async function confirm() {
       <div class="space-y-4">
         <p class="text-sm text-muted">
           Confira a diferença entre o valor atual e o novo valor antes de confirmar.
-          Registros já pagos não são recalculados.
+          <template v-if="isRegenerate">
+            Comissões já pagas serão estornadas (com o motivo informado) antes de gerar a nova comissão pendente.
+          </template>
+          <template v-else>
+            Registros já pagos não são recalculados.
+          </template>
         </p>
 
         <div v-if="loadingPreview" class="flex items-center gap-2 text-sm text-muted">
@@ -179,11 +219,11 @@ async function confirm() {
             v-for="emp in diff.employees"
             :key="emp.employeeId"
             class="rounded-xl border border-default p-3 text-sm"
-            :class="emp.recalculable ? 'bg-default' : 'bg-elevated/60 opacity-70'"
+            :class="emp.recalculable || isRegenerate ? 'bg-default' : 'bg-elevated/60 opacity-70'"
           >
             <div class="flex items-center justify-between gap-2">
               <span class="font-medium text-highlighted">{{ emp.employeeName ?? 'Funcionário' }}</span>
-              <UTooltip v-if="!emp.recalculable" :text="PAID_TOOLTIP" :ui="{ content: 'h-auto max-w-64 py-1.5', text: 'whitespace-normal' }">
+              <UTooltip v-if="!emp.recalculable && !isRegenerate" :text="PAID_TOOLTIP" :ui="{ content: 'h-auto max-w-64 py-1.5', text: 'whitespace-normal' }">
                 <UBadge
                   color="neutral"
                   variant="subtle"
@@ -195,11 +235,14 @@ async function confirm() {
             <div class="mt-1 flex flex-wrap items-center gap-2">
               <span class="text-muted">Atual: {{ formatCurrency(emp.currentAmount) }}</span>
               <UIcon name="i-lucide-arrow-right" class="size-4 text-dimmed" />
-              <span v-if="emp.recalculable" class="font-medium text-highlighted">Novo: {{ formatCurrency(emp.newAmount) }}</span>
+              <span v-if="emp.recalculable || isRegenerate" class="font-medium text-highlighted">Novo: {{ formatCurrency(emp.newAmount) }}</span>
               <span v-else class="text-muted">
                 Não será recalculado porque já está pago ({{ formatCurrency(emp.paidAmount) }} pago)
               </span>
             </div>
+            <p v-if="!emp.recalculable && isRegenerate" class="mt-1 text-xs text-warning">
+              Pago ({{ formatCurrency(emp.paidAmount) }}): será estornado antes de regerar.
+            </p>
             <p v-if="emp.recalculable" class="mt-1 text-xs text-muted">
               <template v-if="emp.recordsToRemove.length">
                 Registros a remover: {{ emp.recordsToRemove.length }}
@@ -263,7 +306,7 @@ async function confirm() {
             :ui="{ content: 'h-auto max-w-64 py-1.5', text: 'whitespace-normal' }"
           >
             <UButton
-              :label="isRegenerate ? 'Regerar' : 'Recalcular'"
+              :label="confirmLabel"
               color="primary"
               :loading="submitting"
               :disabled="confirmDisabled"

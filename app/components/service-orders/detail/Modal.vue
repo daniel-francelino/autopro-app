@@ -283,6 +283,8 @@ async function duplicate() {
           entry_date: new Date().toISOString().split('T')[0],
           items: orig.items ?? [],
           apply_taxes: orig.apply_taxes ?? false,
+          // Snapshot das taxas: sem ele o servidor recalcula imposto 0 (COM-4 B4)
+          selected_taxes: orig.selected_taxes ?? [],
           total_amount: orig.total_amount ?? 0,
           discount: orig.discount ?? 0,
           notes: orig.notes ?? null

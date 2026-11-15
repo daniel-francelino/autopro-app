@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ActionCode } from '~/constants/action-codes'
 import type { ServiceOrderDetailFull, ServiceOrderCommissionManualAdjustmentLogEntry } from '~/types/service-orders'
 import {
   computeServiceOrderCommissionBreakdown,
@@ -27,6 +28,10 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{ recalculated: [] }>()
+
+// "Estornar e regerar" estorna pagamento (DELETE /api/reports/commissions/:id exige financial.delete) além de editar a OS.
+const workshop = useWorkshopPermissions()
+const canRegenerate = computed(() => !!props.canUpdate && workshop.can(ActionCode.FINANCIAL_DELETE))
 
 const toast = useToast()
 
@@ -178,9 +183,11 @@ function getResponsibleCommissionNote(assignee: ResponsibleInfo) {
 
 const recalcModalOpen = ref(false)
 const recalcEmployeeId = ref<string | null>(null)
+const recalcMode = ref<'recalculate' | 'regenerate'>('recalculate')
 
-function requestRecalculate(assignee: ResponsibleInfo) {
+function requestRecalculate(assignee: ResponsibleInfo, mode: 'recalculate' | 'regenerate' = 'recalculate') {
   recalcEmployeeId.value = assignee.employee_id
+  recalcMode.value = mode
   recalcModalOpen.value = true
 }
 
@@ -412,6 +419,16 @@ async function confirmRemoveOverride() {
                 @click="requestRecalculate(assignee)"
               />
               <UButton
+                v-if="canRegenerate && assignee.has_commission_plan"
+                size="xs"
+                color="neutral"
+                variant="soft"
+                icon="i-lucide-rotate-ccw"
+                label="Estornar e regerar"
+                square
+                @click="requestRecalculate(assignee, 'regenerate')"
+              />
+              <UButton
                 v-if="canUpdate && assignee.has_commission_plan"
                 size="xs"
                 color="warning"
@@ -460,6 +477,7 @@ async function confirmRemoveOverride() {
     :order-id="orderId"
     :entry-date="order.entry_date"
     :employee-id="recalcEmployeeId"
+    :mode="recalcMode"
     @done="emit('recalculated')"
   />
 

@@ -242,6 +242,19 @@ describe('profit-report-helpers', () => {
     expect(top.find(t => t.number === 'OS1')).toMatchObject({ cost: 400, profit: 600, margin: 60 })
     expect(buildTopProfitableOrders(Array.from({ length: 15 }, (_, n) => ({ number: n, total_amount: n })))).toHaveLength(10)
   })
+  it('by OS (B7/D5): profit subtracts taxes, same as the OS modal (before/after sample)', () => {
+    const os = { number: 'OS9', entry_date: '2026-03-10', status: 'completed', payment_status: 'paid', total_amount: 1000, total_cost_amount: 300, total_taxes_amount: 60, commission_amount: 100 }
+    // before B7: 1000 - 300 - 100 = 600 (margin 60%); after: 1000 - 300 - 60 - 100 = 540 (margin 54%)
+    const r = calculateByOrderPeriodData([os], start, end)
+    expect(r).toMatchObject({ revenue: 1000, partsCost: 300, taxesCost: 60, commissionCost: 100, costs: 460, profit: 540, orderCount: 1 })
+    expect(r.profitMargin).toBe(54)
+    expect(buildTopProfitableOrders([os])[0]).toMatchObject({ cost: 460, profit: 540, margin: 54 })
+    expect(buildByOrderEvolutionData(r, start, end).find(p => p.name === '10/03')).toMatchObject({ revenue: 1000, costs: 460, profit: 540 })
+  })
+  it('by OS (B7): missing or null taxes count as 0 (legacy rows)', () => {
+    const r = calculateByOrderPeriodData([{ ...orders[0]!, total_taxes_amount: null }], start, end)
+    expect(r).toMatchObject({ taxesCost: 0, costs: 400, profit: 600 })
+  })
   it('margin of OS without revenue is 0 (no NaN)', () => {
     expect(buildTopProfitableOrders([{ number: 'x', total_amount: 0, total_cost_amount: 10 }])[0]!.margin).toBe(0)
   })
@@ -260,7 +273,7 @@ describe('profit-report-helpers', () => {
   it('toPublicPeriodData does not leak internal fields', () => {
     const data = calculateByOrderPeriodData(orders, start, end)
     const pub = toPublicPeriodData(data)!
-    expect(Object.keys(pub).sort()).toEqual(['commissionCost', 'costs', 'orderCount', 'partsCost', 'profit', 'profitMargin', 'revenue'])
+    expect(Object.keys(pub).sort()).toEqual(['commissionCost', 'costs', 'orderCount', 'partsCost', 'profit', 'profitMargin', 'revenue', 'taxesCost'])
     expect(pub).not.toHaveProperty('orders')
     expect(pub).not.toHaveProperty('incomeData')
     expect(toPublicPeriodData(null)).toBeNull()

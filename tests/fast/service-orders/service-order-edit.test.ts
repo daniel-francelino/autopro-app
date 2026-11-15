@@ -126,9 +126,11 @@ describe('E9–E12: editing OS that already has payment', () => {
     expect(order().commission_amount).toBe(90)
   })
 
-  // KF-37: o servidor aceita payment_status vindo do cliente — contraria a regra "payment_status é derivado das parcelas".
-  it.fails('KF-37: payment_status sent in the body is ignored (always comes from installments)', async () => {
+  // KF-37 (resolvido, COM-4 B5): payment_status do corpo é ignorado; o valor vem do recebido real.
+  it('KF-37: payment_status sent in the body is ignored (always comes from installments)', async () => {
     await save('o1', { payment_status: 'paid' })
+    expect(order().payment_status).toBe('pending')
+    await save('o1', { payment_status: 'paid', items: [item(1000)] })
     expect(order().payment_status).toBe('pending')
   })
   // KF-38: editar valor/itens depois de receber não reconcilia as comissões já liberadas (ficam velhas até o próximo pagamento).
@@ -139,11 +141,85 @@ describe('E9–E12: editing OS that already has payment', () => {
     expect(commission()).toBe(40)
   })
   // KF-39: aumentar o total de uma OS já quitada mantém payment_status = paid, e ela some dos devedores.
-  it.fails('KF-39: increasing the total of a settled OS reverts the status to partial', async () => {
+  it('KF-39: increasing the total of a settled OS reverts the status to partial', async () => {
     fake.tables.service_order_installments!.push({ id: 'i1', organization_id: 'org-a', service_order_id: 'o1', amount: 1000, status: 'paid', deleted_at: null })
+    fake.tables.financial_transactions!.push({ id: 't1', organization_id: 'org-a', service_order_installment_id: 'i1', amount: 1000, type: 'income', status: 'paid', deleted_at: null })
     order().payment_status = 'paid'
     await save('o1', { items: [item(1500)], total_amount: 1500 })
     expect(order().payment_status).toBe('partial')
+  })
+})
+
+describe('COM-4 B4/B5/B6: totais, payment_status e status no servidor', () => {
+  const taxes = [{ tax_id: 't1', name: 'ISS', type: 'percentage', rate: 5, calculated_amount: 9999 }]
+  const receive = (installmentAmount: number, paid: number, id = 'i1') => {
+    fake.tables.service_order_installments!.push({ id, organization_id: 'org-a', service_order_id: 'o1', kind: 'installment', amount: installmentAmount, status: 'pending', deleted_at: null })
+    fake.tables.financial_transactions!.push({ id: `t-${id}`, organization_id: 'org-a', service_order_installment_id: id, amount: paid, type: 'income', status: 'paid', deleted_at: null })
+  }
+
+  it('B4: recalcula total, imposto e custo; ignora os valores do cliente', async () => {
+    await save('o1', {
+      items: [{ id: 'a', description: 'Peça', quantity: 2, unit_price: 100, cost_price: 30 }],
+      discount: 20, apply_taxes: true, selected_taxes: taxes,
+      total_amount: 1, total_taxes_amount: 1, total_cost_amount: 1
+    })
+    expect(order()).toMatchObject({ total_amount: 180, total_taxes_amount: 9, total_cost_amount: 60, discount: 20, apply_taxes: true })
+    expect(order().selected_taxes).toEqual([{ tax_id: 't1', name: 'ISS', type: 'percentage', rate: 5, calculated_amount: 9 }])
+  })
+  it('B4: chamada só de status não toca em total_*, itens nem desconto, mesmo com valores forjados', async () => {
+    order().total_taxes_amount = 7
+    order().total_cost_amount = 3
+    await save('o1', { status: 'in_progress', total_amount: 5, total_taxes_amount: 5, total_cost_amount: 5, payment_status: 'paid' })
+    expect(order()).toMatchObject({ status: 'in_progress', total_amount: 1000, total_taxes_amount: 7, total_cost_amount: 3, discount: 0, payment_status: 'pending' })
+  })
+  it('B4: a comissão consome o desconto recalculado (desconto forjado em total_amount não vale)', async () => {
+    await save('o1', { items: [item(1000)], discount: 100, total_amount: 5000 })
+    expect(order().commission_amount).toBe(90)
+  })
+  it('B4: criação recalcula impostos e custo (também para OS duplicada)', async () => {
+    await save(null, {
+      number: '777', status: 'open', payment_status: 'paid', total_amount: 0,
+      items: [{ description: 'Serviço', quantity: 1, unit_price: 200, cost_price: 50 }],
+      apply_taxes: true, selected_taxes: taxes
+    })
+    expect(fake.tables.service_orders!.find(o => o.number === 'OS777')).toMatchObject({ total_amount: 200, total_taxes_amount: 10, total_cost_amount: 50, payment_status: 'pending' })
+  })
+  it('B5: edição de total com recebimento reclassifica (paid -> partial -> paid -> pending sem recebido)', async () => {
+    receive(1000, 1000)
+    order().payment_status = 'paid'
+    await save('o1', { items: [item(1500)] })
+    expect(order().payment_status).toBe('partial')
+    await save('o1', { items: [item(1000)] })
+    expect(order().payment_status).toBe('paid')
+    await save('o1', { discount: 0.004, items: [item(1000.01)] }) // 1 centavo de diferença: tolerado
+    expect(order().payment_status).toBe('paid')
+  })
+  it('B5: sinal (parcela down_payment com transação paga) conta como recebido', async () => {
+    receive(300, 300)
+    await save('o1', { discount: 1 })
+    expect(order().payment_status).toBe('partial')
+  })
+  it('B5: transação excluída/estornada ou de outra org não conta; não mexe no plano de parcelas', async () => {
+    receive(1000, 1000)
+    fake.tables.financial_transactions![0]!.deleted_at = '2026-03-12T00:00:00Z'
+    const before = JSON.stringify(fake.tables.service_order_installments)
+    await save('o1', { discount: 1 })
+    expect(order().payment_status).toBe('pending')
+    expect(JSON.stringify(fake.tables.service_order_installments)).toBe(before)
+  })
+  it('B5: total 0 sem recebimento fica pending', async () => {
+    await save('o1', { items: [], discount: 0 })
+    expect(order()).toMatchObject({ total_amount: 0, payment_status: 'pending' })
+  })
+  it('B6: valor fora da lista é recusado; cancelled só pelo fluxo próprio; recuo e invoiced são aceitos', async () => {
+    expect((await save('o1', { status: 'xyz' })).status).toBe(400)
+    expect((await save('o1', { status: 'cancelled' })).status).toBe(400)
+    expect((await save(null, { number: '778', status: 'cancelled' })).status).toBe(400)
+    expect(order().status).toBe('completed')
+    for (const status of ['in_progress', 'invoiced', 'delivered', 'waiting_for_part', 'estimate', 'open', 'completed']) {
+      expect((await save('o1', { status })).status).toBe(200)
+      expect(order().status).toBe(status)
+    }
   })
 })
 

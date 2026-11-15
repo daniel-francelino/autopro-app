@@ -2,7 +2,7 @@ import { createError } from 'h3'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 /** PR-5 (US-11): mensagem única do 409 ao cancelar/excluir OS com comissão paga ativa. */
-export const OS_PAID_COMMISSION_BLOCK_MESSAGE = 'Esta OS possui comissão paga. Estorne a comissão antes de cancelar ou excluir a OS.'
+export const OS_PAID_COMMISSION_BLOCK_MESSAGE = 'Esta OS possui comissão paga. Estorne a comissão antes de cancelar ou excluir a OS (o estorno exige informar o motivo).'
 
 /**
  * Recusa (409) cancelar/excluir a OS quando entre as comissões ATIVAS (já lidas com deleted_at nulo, record_type commission)

@@ -12,14 +12,13 @@ type RecalculateServiceOrderPaymentStatusParams = {
 
 /**
  * Single source of truth for service_orders.payment_status. Recomputes it
- * from the persisted state of service_order_installments instead of trusting
- * whatever the caller submitted, and writes the result.
+ * from what was really received instead of trusting whatever the caller
+ * submitted, and writes the result.
  *
- * An order with no installment rows (e.g. payment was just wiped) is
- * `pending`. Once at least one row exists, it's `paid` only if every row is
- * fully paid, `partial` if any row is fully or partially paid (a single
- * installment settled across more than one receipt counts here too), and
- * `pending` otherwise.
+ * received = sum of paid, non-deleted financial_transactions linked to the
+ * order's non-deleted installments (down payment counts). Compared with the
+ * gross total_amount: nothing received => `pending` (including total 0);
+ * received >= total (1 cent tolerance) => `paid`; otherwise `partial`.
  */
 export async function recalculateServiceOrderPaymentStatus({
   supabase,
@@ -30,23 +29,43 @@ export async function recalculateServiceOrderPaymentStatus({
 }: RecalculateServiceOrderPaymentStatusParams): Promise<'pending' | 'partial' | 'paid'> {
   const { data: installments } = await supabase
     .from('service_order_installments')
-    .select('status')
+    .select('id')
     .eq('service_order_id', orderId)
     .eq('organization_id', organizationId)
     .is('deleted_at', null)
 
-  const rows = installments || []
-  const allPaid = rows.length > 0 && rows.every(row => row.status === 'paid')
-  const anyPaidOrPartial = rows.some(row => row.status === 'paid' || row.status === 'partial')
-  const paymentStatus = allPaid ? 'paid' : anyPaidOrPartial ? 'partial' : 'pending'
+  const installmentIds = (installments || []).map(row => String(row.id))
 
-  let previousStatus: string | null = null
-  if (history) {
-    try {
-      const { data: current } = await supabase.from('service_orders').select('payment_status').eq('id', orderId).eq('organization_id', organizationId).maybeSingle()
-      previousStatus = typeof current?.payment_status === 'string' ? current.payment_status : null
-    } catch { /* histórico é best-effort */ }
+  // "Recebido" (COM-4, D2): soma das transações pagas e não excluídas ligadas às parcelas da OS
+  // (o sinal conta; estorno = soft delete da transação). Em centavos inteiros.
+  let receivedCents = 0
+  if (installmentIds.length > 0) {
+    const { data: transactions } = await supabase
+      .from('financial_transactions')
+      .select('amount')
+      .eq('organization_id', organizationId)
+      .eq('type', 'income')
+      .eq('status', 'paid')
+      .is('deleted_at', null)
+      .in('service_order_installment_id', installmentIds)
+    receivedCents = (transactions || []).reduce((sum, row) => sum + Math.round(Number(row.amount || 0) * 100), 0)
   }
+
+  const { data: orderRow } = await supabase
+    .from('service_orders')
+    .select('total_amount, payment_status')
+    .eq('id', orderId)
+    .eq('organization_id', organizationId)
+    .maybeSingle()
+  const totalCents = Math.round(Number(orderRow?.total_amount || 0) * 100)
+
+  // Compara com o total bruto (taxa de maquininha não entra). Tolerância de 1 centavo.
+  // total 0 sem recebimento => pending.
+  const paymentStatus: 'pending' | 'partial' | 'paid' = receivedCents <= 0
+    ? 'pending'
+    : receivedCents >= totalCents - 1 ? 'paid' : 'partial'
+
+  const previousStatus: string | null = history && typeof orderRow?.payment_status === 'string' ? orderRow.payment_status : null
 
   await supabase
     .from('service_orders')

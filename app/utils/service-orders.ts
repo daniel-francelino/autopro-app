@@ -128,6 +128,11 @@ export function getItemTotal(item: ServiceOrderItem) {
   return toNumber(item.total_price ?? item.total_amount) || toNumber(item.unit_price) * toNumber(item.quantity)
 }
 
+/** Subtotal (soma dos itens) lido com o mesmo critério de getItemTotal; único leitor de total_price (D-B). */
+export function getItemsSubtotal(items: ServiceOrderItem[] | null | undefined) {
+  return roundCurrency((items ?? []).reduce((total, item) => total + getItemTotal(item), 0))
+}
+
 export function formatTaxId(value: string | null | undefined) {
   const digits = String(value ?? '').replace(/\D/g, '')
   if (digits.length === 11) return digits.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4')

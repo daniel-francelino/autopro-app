@@ -129,10 +129,11 @@ describe('F3: installment OS', () => {
   })
   it('down payment already covers the total → only reconciles the status', async () => {
     fake.tables.service_order_installments!.push({ id: 'dp', organization_id: 'org-a', service_order_id: 'o1', kind: 'down_payment', amount: 300, status: 'paid', deleted_at: null })
+    fake.tables.financial_transactions!.push({ id: 'ft-dp', organization_id: 'org-a', service_order_id: 'o1', service_order_installment_id: 'dp', type: 'income', amount: 300, status: 'paid', deleted_at: null })
     const r = await processPayment('o1', {})
     expect(r.status).toBe(200)
     expect(order('o1').payment_status).toBe('paid')
-    expect(income()).toHaveLength(0)
+    expect(income()).toHaveLength(1) // só o sinal já recebido; nenhum recebimento novo
   })
 })
 

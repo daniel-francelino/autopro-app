@@ -105,7 +105,7 @@ describe('F-1: commissionsStale só quando a edição afeta o cálculo da comiss
     ['itens (custo)', { items: [item(1000, { cost_price: 300 })] }],
     ['itens (novo item)', { items: [item(1000), item(50, { id: 'it2' })] }],
     ['discount', { discount: 50 }],
-    ['total_taxes_amount', { total_taxes_amount: 30 }],
+    ['impostos (apply_taxes + selected_taxes; total_taxes_amount do cliente é ignorado)', { apply_taxes: true, selected_taxes: [{ tax_id: 't1', name: 'ISS', type: 'percentage', rate: 3 }], total_taxes_amount: 0 }],
     ['responsible_employees', { responsible_employees: [{ employee_id: 'e1' }, { employee_id: 'e2' }] }],
     ['entry_date', { entry_date: '2026-04-02' }]
   ])('%s: commissionsStale=true e notifica', async (_n, data) => {

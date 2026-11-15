@@ -140,13 +140,14 @@ export default defineEventHandler(async (event) => {
   // — always sum commission-only here, independent of which record types
   // the active filter lets into the list/table.
   const commissionOnlyRecords = normalizedRecords.filter(record => String(record?.record_type || '') === 'commission')
-  const totalCommissions = roundMoney(commissionOnlyRecords.reduce((sum, record) => sum + toNumber(record?.amount, 0), 0))
   const paidCommissions = roundMoney(commissionOnlyRecords
     .filter(record => record.status === 'paid')
     .reduce((sum, record) => sum + toNumber(record?.amount, 0), 0))
   const pendingCommissions = roundMoney(commissionOnlyRecords
     .filter(record => record.status === 'pending')
     .reduce((sum, record) => sum + toNumber(record?.amount, 0), 0))
+  // COM-12 / D8: total = pago + pendente (canceladas fora).
+  const totalCommissions = roundMoney(paidCommissions + pendingCommissions)
 
   const summary: CommissionSummary = {
     total: totalCommissions,
@@ -167,9 +168,14 @@ export default defineEventHandler(async (event) => {
       byEmployeeMap[employeeName] = { name: employeeName, total: 0, paid: 0, pending: 0 }
     }
     const amount = toNumber(record?.amount, 0)
-    byEmployeeMap[employeeName].total += amount
-    if (record.status === 'paid') byEmployeeMap[employeeName].paid += amount
-    else if (record.status === 'pending') byEmployeeMap[employeeName].pending += amount
+    // total = pago + pendente (canceladas fora, COM-12 / D8)
+    if (record.status === 'paid') {
+      byEmployeeMap[employeeName].paid += amount
+      byEmployeeMap[employeeName].total += amount
+    } else if (record.status === 'pending') {
+      byEmployeeMap[employeeName].pending += amount
+      byEmployeeMap[employeeName].total += amount
+    }
   }
 
   const employeeChartData = Object.values(byEmployeeMap).map(entry => ({

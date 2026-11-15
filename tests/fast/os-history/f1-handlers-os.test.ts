@@ -312,15 +312,26 @@ describe('financial-transactions/:id DELETE (OSH-108)', () => {
 describe('down-payment e receive-extra-payment (OSH-105)', () => {
   const body = { amount: 100, paymentMethod: 'pix', bankAccountId: 'ba1', paymentDate: '2026-11-05' }
 
-  it('down-payment: payment.down_payment_received (financial) com chave pela transação; não mexe em payment_status', async () => {
+  it('down-payment: payment.down_payment_received (financial) com chave pela transação; reclassifica payment_status (FA-06/D2) e registra a mudança', async () => {
     seed({ service_orders: [order({ status: 'open' })] })
     const res = await call(F.down, { body, headers: { 'x-origin': 'os_detail' } })
     expect(res.status).toBe(200)
     const txId = (fake.tables.financial_transactions as Row[])[0]!.id
+    expect((fake.tables.service_orders as Row[])[0]!.payment_status).toBe('partial')
+    expect([...types()].sort()).toEqual(['payment.down_payment_received', 'payment.status_changed'])
+    const down = events().find(e => e.event_type === 'payment.down_payment_received')!
+    const changed = events().find(e => e.event_type === 'payment.status_changed')!
+    expect(changed.payload).toEqual({ from: 'pending', to: 'partial' })
+    expect(down).toMatchObject({ visibility: 'financial', category: 'payment', idempotency_key: `down_payment:${txId}`, correlation_id: RID })
+    expect(down.payload).toEqual({ amount: 100, payment_method: 'pix', payment_date: '2026-11-05', bank_account_name: 'Caixa Principal' })
+    expect(src(down)).toEqual(['os_detail', 'declared', 'os_detail'])
+  })
+
+  it('down-payment: sem mudança de classificação (já partial) não gera payment.status_changed', async () => {
+    seed({ service_orders: [order({ status: 'open', payment_status: 'partial' })] })
+    expect((await call(F.down, { body })).status).toBe(200)
+    expect((fake.tables.service_orders as Row[])[0]!.payment_status).toBe('partial')
     expect(types()).toEqual(['payment.down_payment_received'])
-    expect(events()[0]).toMatchObject({ visibility: 'financial', category: 'payment', idempotency_key: `down_payment:${txId}`, correlation_id: RID })
-    expect(events()[0]!.payload).toEqual({ amount: 100, payment_method: 'pix', payment_date: '2026-11-05', bank_account_name: 'Caixa Principal' })
-    expect(src(events()[0]!)).toEqual(['os_detail', 'declared', 'os_detail'])
   })
 
   it('down-payment: validação/estado inválido -> erro de negócio e zero eventos', async () => {

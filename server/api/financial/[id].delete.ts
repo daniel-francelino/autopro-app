@@ -8,6 +8,9 @@ import { softDeleteFinancialTransaction, FINANCIAL_TRANSACTION_DELETION_SOURCES 
 import { reverseServiceOrderReceipt } from '../../utils/service-order-receipt-reversal'
 import { OS_EVENT_KEYS, OS_SOURCE_POLICIES, historyContext, osEvent, recordWithContext, resolveEntryOsLink, snapshotMoney } from '../../utils/os-history/events'
 
+const COMMISSION_EXPENSE_DELETE_BLOCK_CODE = 'COMMISSION_PAID_EXPENSE'
+const COMMISSION_EXPENSE_DELETE_BLOCK_MESSAGE = 'Este lançamento é um lançamento de comissão/pagamento de funcionário (comissão, adiantamento, salário ou desconto) já pago. Para desfazê-lo, estorne o pagamento em Relatórios > Comissões (o estorno exige informar o motivo).'
+
 /**
  * DELETE /api/financial/:id
  * Soft-delete a financial transaction. Requires a reason: this is the
@@ -44,6 +47,25 @@ export default defineEventHandler(async (event) => {
     .maybeSingle()
 
   if (!existing) throw createError({ statusCode: 404, statusMessage: 'Lançamento não encontrado' })
+
+  // COM-44 (A6): despesa de comissão já paga não se exclui por aqui (deixaria o registro `paid` sem despesa ativa e
+  // permitiria pagar de novo). O caminho correto é estornar a comissão, que pede motivo e desfaz saldo e extrato.
+  if (existing.employee_financial_record_id) {
+    const { data: linkedCommission } = await supabase
+      .from('employee_financial_records')
+      .select('id, status')
+      .eq('id', String(existing.employee_financial_record_id))
+      .eq('organization_id', organizationId)
+      .is('deleted_at', null)
+      .maybeSingle()
+    if (linkedCommission?.status === 'paid') {
+      throw createError({
+        statusCode: 409,
+        statusMessage: COMMISSION_EXPENSE_DELETE_BLOCK_MESSAGE,
+        data: { code: COMMISSION_EXPENSE_DELETE_BLOCK_CODE, employeeFinancialRecordId: String(linkedCommission.id) }
+      })
+    }
+  }
 
   if (existing.service_order_id) {
     const { warnings } = await reverseServiceOrderReceipt({

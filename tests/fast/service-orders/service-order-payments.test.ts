@@ -103,13 +103,17 @@ function expectMoneyConsistent(startingBalance = 1000) {
 describe('P1–P8: down payment', () => {
   const body = { amount: 200, bankAccountId: 'acc-a', paymentMethod: 'pix' }
 
-  it('P1: down payment on open OS moves balance/statement and does NOT change payment_status', async () => {
+  it('P1: down payment on open OS moves balance/statement and reclassifies payment_status to partial (FA-06/D2)', async () => {
     const r = await down('o-open', body)
     expect(r.status).toBe(200)
     expect(balance()).toBe(1200)
-    expect(order('o-open').payment_status).toBe('pending')
+    expect(order('o-open').payment_status).toBe('partial')
     expect(inst()[0]).toMatchObject({ kind: 'down_payment', status: 'paid', amount: 200 })
     expectMoneyConsistent()
+  })
+  it('P1b: sinal cobrindo o total da OS aberta => paid; segundo sinal mantém coerência', async () => {
+    expect((await down('o-open', { ...body, amount: 500 })).status).toBe(200)
+    expect(order('o-open').payment_status).toBe('paid')
   })
   it('P2: down payment on completed OS is refused (409)', async () => {
     expect((await down('o1', body)).status).toBe(409)
@@ -389,8 +393,8 @@ describe('Known loose ends (KF-27 to KF-30) — the test describes the correct b
     await payInst('o1', String(inst()[0]!.id), { amount: 500 })
     expect(commission()).toBe(50)
   })
-  // KF-31: payment_status olha só as LINHAS de parcela, não os valores: um avulso de 100 numa OS de 1000 a deixa "paga".
-  it.fails('KF-31: one-off receipt less than the total leaves the OS as partial (not paid)', async () => {
+  // KF-31 (resolvido, COM-4 B5): payment_status compara o recebido real com o total; um avulso de 100 numa OS de 1000 é parcial.
+  it('KF-31: one-off receipt less than the total leaves the OS as partial (not paid)', async () => {
     await extra('o1', { amount: 100, bankAccountId: 'acc-a' })
     expect(order().payment_status).toBe('partial')
   })
