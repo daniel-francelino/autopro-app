@@ -1,6 +1,6 @@
 import { createError } from 'h3'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { releaseServiceOrderCommissions } from './service-order-commissions'
+import { releaseServiceOrderCommissions, type CommissionRecordChange } from './service-order-commissions'
 import { recalculateServiceOrderPaymentStatus } from './service-order-payment-status'
 import { OS_EVENT_KEYS, osEvent, recordWithContext, snapshotMoney, type OsHistoryContext } from './os-history/events'
 
@@ -96,6 +96,10 @@ export type CompletionReconcileResult = {
   reconciled: boolean
   balanceDue: number
   warnings: string[]
+  /** Sinal estruturado do release: há comissão paga divergente a conciliar manualmente. */
+  reconciliationRequired?: boolean
+  commissionChanges?: CommissionRecordChange[]
+  totalCommission?: number
 }
 
 /**
@@ -166,5 +170,12 @@ export async function reconcileOrderOnCompletion(params: {
     history
   })
 
-  return { reconciled: true, balanceDue, warnings: [...commissionResult.warnings] }
+  return {
+    reconciled: true,
+    balanceDue,
+    warnings: [...commissionResult.warnings],
+    reconciliationRequired: Boolean(commissionResult.reconciliationRequired),
+    commissionChanges: commissionResult.commissionChanges,
+    totalCommission: commissionResult.totalCommission
+  }
 }

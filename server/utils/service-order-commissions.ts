@@ -612,13 +612,17 @@ export async function releaseServiceOrderCommissions({
     }
   }
 
-  if (!manualMode && targetEntitlements.length === 0 && removedEmployeePending.length === 0) {
+  const targetIdSet = new Set(targetEntitlements.map(e => e.employeeId))
+  const hasOrphanPaid = !manualMode && [...state.recordsByEmployee.entries()].some(([id, records]) => !targetIdSet.has(id) && records.some(record => record.status === 'paid'))
+  if (!manualMode && targetEntitlements.length === 0 && removedEmployeePending.length === 0 && !hasOrphanPaid) {
     return {
       orderId,
       commissions: [],
       totalCommission: 0,
       warnings: ['No responsible employees with commission, or no items, on this service order'],
-      commissionChanges: [] as CommissionRecordChange[]
+      commissionChanges: [] as CommissionRecordChange[],
+      reconciliationRequired: false,
+      reconciliationEmployees: [] as Array<{ employeeId: string, name: string }>
     }
   }
 
@@ -632,6 +636,8 @@ export async function releaseServiceOrderCommissions({
   // chamadas legítimas pós-conclusão (pagar parcela, extra, excluir parcela, estorno) não são afetadas.
   const releaseBlockedByStatus = !manualMode && !isCommissionReleasableStatus(order.status)
   let blockedWarningAdded = false
+  // F1/F4: sinal estruturado de conciliação manual (comissão paga divergente). id -> nome.
+  const reconciliationEmployees = new Map<string, string>()
   const eventBase = (entityId: string, key: string) => ({ organizationId, serviceOrderId: orderId, entityType: 'employee_financial_record', entityId, idempotencyKey: key })
   const recalculationLogEntries: CommissionManualAdjustmentLogEntry[] = []
   const recalcSummaries: { employee_id: string, employee_name: string | null, before: { amount: number | null }, after: { amount: number | null }, removed: { id: string, amount: number | null }[] }[] = []
@@ -813,9 +819,11 @@ export async function releaseServiceOrderCommissions({
         }
 
         if (remainingToRemove > 0.01) {
+          const paidName = employeesById.get(entitlement.employeeId)?.name || entitlement.employeeId
           warnings.push(
-            `Funcionário ${entitlement.employeeId}: comissão já paga (${remainingToRemove.toFixed(2)}) excede o valor agora liberado. Requer reconciliação manual.`
+            `Funcionário ${paidName}: comissão já paga (${remainingToRemove.toFixed(2)}) excede o valor agora liberado. Requer reconciliação manual.`
           )
+          reconciliationEmployees.set(entitlement.employeeId, paidName)
         }
       }
 
@@ -888,6 +896,33 @@ export async function releaseServiceOrderCommissions({
     loopError = error
   }
 
+  // F1: automático — comissão PAGA de funcionário fora do alvo do cálculo (removido da OS, inativo ou ausente) não é
+  // tocada nem recalculável aqui; sinaliza conciliação manual. Falha ao montar o aviso nunca derruba a liberação.
+  if (!manualMode && !loopError) {
+    try {
+      const targetIds = new Set(targetEntitlements.map(e => e.employeeId))
+      const orphanPaid = [...state.recordsByEmployee.entries()]
+        .filter(([id, records]) => !targetIds.has(id) && records.some(record => record.status === 'paid'))
+        .map(([id]) => id)
+      if (orphanPaid.length) {
+        const missing = orphanPaid.filter(id => !employeesById.get(id)?.name)
+        const fetched = new Map<string, string>()
+        if (missing.length) {
+          const { data: rows } = await supabase.from('employees').select('id, name').eq('organization_id', organizationId).in('id', missing)
+          for (const row of rows || []) fetched.set(String(row.id), String(row.name))
+        }
+        for (const id of orphanPaid) {
+          if (reconciliationEmployees.has(id)) continue
+          const name = employeesById.get(id)?.name || fetched.get(id) || 'Funcionário não identificado'
+          reconciliationEmployees.set(id, name)
+          warnings.push(`Funcionário ${name}: possui comissão já paga nesta OS, mas não é mais responsável ativo dela. Requer reconciliação manual.`)
+        }
+      }
+    } catch (orphanError) {
+      console.error('[commissions] falha ao verificar comissão paga de funcionário fora da OS', orphanError)
+    }
+  }
+
   if (recalculationLogEntries.length) {
     try {
       await flushRecalculation()
@@ -943,6 +978,9 @@ export async function releaseServiceOrderCommissions({
     warnings,
     recalculationLogEntry: recalculationLogEntries[0] ?? null,
     diff,
-    commissionChanges
+    commissionChanges,
+    // F4: sinal estruturado (não depende do texto dos avisos).
+    reconciliationRequired: reconciliationEmployees.size > 0,
+    reconciliationEmployees: [...reconciliationEmployees.entries()].map(([employeeId, name]) => ({ employeeId, name }))
   }
 }

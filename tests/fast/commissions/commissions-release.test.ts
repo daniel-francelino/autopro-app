@@ -193,7 +193,8 @@ describe('D5: recálculo automático após edição da OS (KF-38)', () => {
     const r = await run()
     expect(records()).toHaveLength(1)
     expect(records()[0]).toMatchObject({ status: 'paid', amount: 20 })
-    expect(r.warnings.some((w: string) => w.includes('Requer reconciliação manual'))).toBe(true)
+    expect(r.reconciliationRequired).toBe(true)
+    expect(r.reconciliationEmployees).toEqual([{ employeeId: 'e1', name: 'Ana' }])
   })
 })
 

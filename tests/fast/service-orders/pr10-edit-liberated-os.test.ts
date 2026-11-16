@@ -198,7 +198,7 @@ describe('D5: recálculo automático das pendentes ao editar', () => {
     const body = r.body as Record<string, unknown>
     expect(byId('c1')).toBeUndefined()
     expect(byId('c2')).toMatchObject({ amount: 40, status: 'paid' })
-    expect((body.warnings as string[]).some(w => w.includes('Requer reconciliação manual'))).toBe(true)
+    expect((body.warnings as string[]).some(w => w.includes('Ana'))).toBe(true)
     expect(body.commissionsStale).toBe(true)
     expect(notifs().length).toBeGreaterThan(0)
   })
@@ -209,28 +209,73 @@ describe('D5: recálculo automático das pendentes ao editar', () => {
     expect(byId('c1')!.amount).toBe(60)
     expect(efr().filter(r => r.status === 'pending').reduce((a, r) => a + Number(r.amount), 0)).toBe(160)
   })
-  it('D5-4: OS aberta com recebimento: nenhuma comissão criada ou alterada; stale como antes', async () => {
+  it('D5-4: OS aberta com recebimento: nenhuma comissão criada ou alterada; sem stale nem recálculo', async () => {
     seed({ withCommissions: false })
     order().status = 'open'
     fake.tables.service_order_installments = [paidInstallment(1000)]
     const r = await save('o1', { items: [item(2000)] })
+    const body = r.body as Record<string, unknown>
     expect(r.status).toBe(200)
     expect(efr()).toHaveLength(0)
+    expect(body.commissionsStale).toBe(false)
+    expect(body.commissionsRecalculated).toBe(false)
   })
   it('D5-5: OS concluída sem recebimento: comissões intactas (comportamento anterior)', async () => {
     const before = JSON.stringify(fake.tables[EFR])
     await save('o1', { items: [item(2000)] })
     expect(JSON.stringify(fake.tables[EFR])).toBe(before)
   })
-  it('D5-6: falha no recálculo não derruba a edição: 200, OS salva, warning, stale por fallback', async () => {
+  it('D5-5b (F5): modo full sem parcela paga e sem comissão: a edição não cria comissão', async () => {
     seed({ withCommissions: false })
-    fake.tables.service_order_installments = [paidInstallment(1000)]
+    order().commission_release_mode = 'full'
+    await save('o1', { items: [item(2000)], discount: 0 })
+    expect(efr()).toHaveLength(0)
+  })
+  it('D5-6: falha no recálculo não derruba a edição: 200, OS salva, warning pt-BR, stale por fallback', async () => {
+    fake.tables.service_order_installments = [paidInstallment(2000)]
     fake.failNext(EFR, 'boom', { op: 'insert' })
-    const r = await save('o1', { items: [item(2000)], notes: 'salva' })
+    const r = await save('o1', { items: [item(2000)], discount: 0, notes: 'salva' })
     const body = r.body as Record<string, unknown>
     expect(r.status).toBe(200)
     expect(order().notes).toBe('salva')
-    expect((body.warnings as string[]).some(w => w.startsWith('Failed to recalculate commissions'))).toBe(true)
+    expect((body.warnings as string[]).some(w => w.startsWith('Falha ao recalcular as comissões'))).toBe(true)
+    expect(body.commissionsStale).toBe(true)
+    expect(body.commissionsRecalculated).toBe(false)
+  })
+  it('D5-7: o endpoint chamado duas vezes é idempotente (sem duplicar pendentes)', async () => {
+    fake.tables.service_order_installments = [paidInstallment(1000)]
+    await save('o1', { items: [item(500)], discount: 0 })
+    const snapshot = JSON.stringify(efr().map(r => [r.id, r.amount, r.status]))
+    await save('o1', { items: [item(500)], discount: 0, notes: 'de novo' })
+    expect(JSON.stringify(efr().map(r => [r.id, r.amount, r.status]))).toBe(snapshot)
+  })
+  it('D5-8 (F3): resposta traz commissionsRecalculated e commission_amount atualizado', async () => {
+    fake.tables.service_order_installments = [paidInstallment(1000)]
+    const r = await save('o1', { items: [item(500)], discount: 0 })
+    const body = r.body as { commissionsRecalculated: boolean, order: Record<string, unknown> }
+    expect(body.commissionsRecalculated).toBe(true)
+    expect(body.order.commission_amount).toBe(50)
+  })
+  it('D5-9 (F1a): funcionário removido da OS com comissão paga: aviso com nome, stale=true, paga intacta', async () => {
+    fake.tables.employees!.push({ id: 'e2', organization_id: 'org-a', name: 'Bruno', deleted_at: null })
+    fake.tables[EFR]!.push(rec('c-e2', { employee_id: 'e2', amount: 30, status: 'paid' }))
+    fake.tables.service_order_installments = [paidInstallment(1000)]
+    const r = await save('o1', { items: [item(500)], discount: 0 })
+    const body = r.body as Record<string, unknown>
+    expect(byId('c-e2')).toMatchObject({ amount: 30, status: 'paid' })
+    expect(body.commissionsStale).toBe(true)
+    expect((body.warnings as string[]).some(w => w.includes('Bruno'))).toBe(true)
+  })
+  it('D5-10 (F1b): funcionário inativo (excluído) com comissão paga: aviso com nome, stale=true', async () => {
+    fake.tables.employees!.push({ id: 'e3', organization_id: 'org-a', name: 'Carla', deleted_at: '2026-01-01' })
+    order().responsible_employees = [{ employee_id: 'e1' }, { employee_id: 'e3' }]
+    fake.tables[EFR]!.push(rec('c-e3', { employee_id: 'e3', amount: 30, status: 'paid' }))
+    fake.tables.service_order_installments = [paidInstallment(1000)]
+    const r = await save('o1', { items: [item(500)], discount: 0 })
+    const body = r.body as Record<string, unknown>
+    expect(byId('c-e3')).toMatchObject({ amount: 30, status: 'paid' })
+    expect(body.commissionsStale).toBe(true)
+    expect((body.warnings as string[]).some(w => w.includes('Carla'))).toBe(true)
   })
 })
 

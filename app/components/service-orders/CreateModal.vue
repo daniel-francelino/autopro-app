@@ -872,6 +872,8 @@ async function submit() {
   try {
     interface CreateResponse {
       commissionsStale?: boolean
+      commissionsRecalculated?: boolean
+      warnings?: string[]
       duplicateNumber?: boolean
       suggestedNumber?: string
     }
@@ -943,10 +945,13 @@ async function submit() {
         : 'OS criada com sucesso',
       color: 'success'
     })
+    if (res?.commissionsRecalculated) {
+      toast.add({ title: 'Comissões pendentes recalculadas', color: 'info' })
+    }
     if (res?.commissionsStale) {
       toast.add({
         title: 'Comissões possivelmente desatualizadas',
-        description: `As comissões da OS #${form.number || props.orderToEdit?.number || ''} podem estar desatualizadas após a edição. Revise e recalcule.`,
+        description: `A OS #${form.number || props.orderToEdit?.number || ''} tem comissão já paga que pode divergir do novo valor e precisa ser conciliada manualmente. ${(res.warnings ?? []).join(' ')}`.trim(),
         color: 'warning'
       })
     }

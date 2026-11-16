@@ -99,6 +99,7 @@ watch(
 
 // PR-10: edição de OS com comissão liberada devolve commissionsStale; o aviso leva ao modal de recálculo.
 const commissionsStale = ref(false)
+const commissionsWarnings = ref<string[]>([])
 const recalcOpen = ref(false)
 
 function onRecalcDone() {
@@ -149,11 +150,15 @@ async function advanceStatus() {
   isAdvancing.value = true
   const orderId = detail.value.order.id
   try {
-    const res = await $fetch<{ commissionsStale?: boolean }>('/api/service-orders', {
+    const res = await $fetch<{ commissionsStale?: boolean, commissionsRecalculated?: boolean, warnings?: string[] }>('/api/service-orders', {
       method: 'POST',
       body: { orderId, orderData: { status: nextStatus } }
     })
-    if (res?.commissionsStale) commissionsStale.value = true
+    if (res?.commissionsStale) {
+      commissionsStale.value = true
+      commissionsWarnings.value = res.warnings ?? []
+    }
+    if (res?.commissionsRecalculated) toast.add({ title: 'Comissões pendentes recalculadas', color: 'info' })
     toast.add({ title: 'Status atualizado', color: 'success' })
     if (nextStatus === 'completed') {
       // A listagem precisa recarregar também neste caminho (o 'completed' só fecha o detalhe e abre o PDF).
@@ -564,8 +569,8 @@ defineExpose({ refreshNfseCard })
             color="warning"
             variant="subtle"
             icon="i-lucide-triangle-alert"
-            :description="`As comissões da OS #${detail.order.number} podem estar desatualizadas após a edição. Revise e recalcule.`"
-            :actions="[{ label: 'Recalcular', color: 'warning', variant: 'outline', onClick: () => { recalcOpen = true } }]"
+            title="Comissões possivelmente desatualizadas"
+            :description="`A OS #${detail.order.number} tem comissão já paga que pode divergir do novo valor. Concilie manualmente (as comissões pendentes já foram recalculadas).${commissionsWarnings.length ? ' ' + commissionsWarnings.join(' ') : ''}`"
           />
           <ServiceOrdersOSCommissionsRecalcModal
             v-model:open="recalcOpen"

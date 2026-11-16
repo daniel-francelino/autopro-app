@@ -166,7 +166,7 @@ const canEdit = computed(() =>
             @click="emit('cancel-payment')"
           />
 
-          <!-- Histórico (logo à direita de "Cancelar pagamento") -->
+          <!-- Botão de histórico (logo à direita de "Cancelar pagamento") -->
           <UButton
             v-if="canViewHistory"
             id="os-history-toggle"
