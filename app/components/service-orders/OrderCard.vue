@@ -268,7 +268,7 @@ function initials(value: string | null | undefined) {
             <!-- Exportar orçamento (OS em orçamento) ou PDF da OS -->
             <UTooltip v-if="isEstimate" text="Exportar orçamento">
               <UButton
-                icon="i-lucide-file-down"
+                icon="i-lucide-file-check-corner"
                 color="neutral"
                 variant="ghost"
                 size="sm"

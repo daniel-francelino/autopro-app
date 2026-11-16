@@ -193,16 +193,6 @@ const canEdit = computed(() =>
           />
 
           <UButton
-            v-if="isEstimate"
-            label="Orçamento"
-            icon="i-lucide-file-text"
-            color="info"
-            variant="outline"
-            size="sm"
-            @click="emit('quote')"
-          />
-
-          <UButton
             v-if="canEdit"
             label="Editar"
             icon="i-lucide-pencil"
@@ -212,6 +202,29 @@ const canEdit = computed(() =>
             @click="emit('edit')"
           />
 
+          <!-- Exportar orçamento (OS em orçamento) ou PDF da OS (mesmo da listagem) -->
+          <UTooltip v-if="isEstimate" text="Exportar orçamento">
+            <UButton
+              icon="i-lucide-file-check-corner"
+              color="neutral"
+              variant="ghost"
+              size="sm"
+              aria-label="Exportar orçamento"
+              @click="emit('quote')"
+            />
+          </UTooltip>
+
+          <UTooltip v-if="!isEstimate" text="Exportar OS">
+            <UButton
+              icon="i-lucide-file-down"
+              color="neutral"
+              variant="ghost"
+              size="sm"
+              aria-label="Exportar OS"
+              @click="emit('pdf')"
+            />
+          </UTooltip>
+
           <!-- Duplicar -->
           <UTooltip v-if="canCreate" text="Duplicar OS">
             <UButton
@@ -220,18 +233,6 @@ const canEdit = computed(() =>
               variant="ghost"
               size="sm"
               @click="emit('duplicate')"
-            />
-          </UTooltip>
-
-          <!-- Exportar PDF (mesmo da listagem: não existe para orçamento) -->
-          <UTooltip v-if="!isEstimate" text="Exportar PDF">
-            <UButton
-              icon="i-lucide-file-down"
-              color="neutral"
-              variant="ghost"
-              size="sm"
-              aria-label="Exportar PDF"
-              @click="emit('pdf')"
             />
           </UTooltip>
 
