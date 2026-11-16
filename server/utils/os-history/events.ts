@@ -71,8 +71,8 @@ export const OS_EVENT_KEYS = {
   installmentRemoved: (installmentId: string) => osEventKey('installment_removed', installmentId),
   installmentEdited: (installmentId: string, scope: string) => osEventKey('installment_edited', installmentId, scope),
   planCreated: (orderId: string, scope: string) => osEventKey('payment_plan_created', orderId, scope),
-  // Uma por OS (sem escopo): concluir -> reabrir -> concluir não duplica o evento.
-  planReconciledOnCompletion: (orderId: string) => osEventKey('payment_plan_reconciled_on_completion', orderId),
+  // Por OS + total + recebido (centavos): repetição idêntica não duplica; plano refeito com outros valores gera evento próprio.
+  planReconciledOnCompletion: (orderId: string, totalCents: number, receivedCents: number) => osEventKey('payment_plan_reconciled_on_completion', orderId, totalCents, receivedCents),
   paymentDeleted: (orderId: string, scope: string) => osEventKey('payment_deleted', orderId, scope),
   downPayment: (transactionId: string) => osEventKey('down_payment', transactionId),
   extraPayment: (transactionId: string) => osEventKey('extra_payment', transactionId),

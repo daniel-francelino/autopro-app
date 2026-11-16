@@ -103,10 +103,12 @@ export type CompletionReconcileResult = {
 }
 
 /**
- * D7: ao concluir a OS (status já gravado como `completed`), se o recebido cobre o total,
- * reconcilia como o caminho manual de process-payment. Saldo > 0: nada (usuário usa "Receber").
- * Saldo < 0: só aviso. A linha `down_payment` paga já representa o plano: apenas setam-se as flags,
- * nenhuma parcela é criada. Erros sobem para quem chama, que os converte em warnings.
+ * D7: ao entrar em status liberável (concluída e posteriores), se o recebido REAL cobre o total, reconcilia como
+ * o caminho manual de process-payment. Recebido = só linhas down_payment/extra/installment com status 'paid'
+ * (adiantamento estornado fica pendente e não conta). Saldo > 0: nada (usuário usa "Receber").
+ * Excesso (> total + 0,01): só aviso. A linha `down_payment` paga já representa o plano: apenas setam-se as
+ * flags, nenhuma parcela é criada. O evento só é gravado depois da liberação bem-sucedida.
+ * Erros sobem para quem chama, que os converte em warnings.
  */
 export async function reconcileOrderOnCompletion(params: {
   supabase: SupabaseClient
@@ -127,10 +129,13 @@ export async function reconcileOrderOnCompletion(params: {
   if (error) throw new Error(`Não foi possível ler as parcelas da OS: ${error.message}`)
 
   const planRows = rows || []
-  const paidInstallments = planRows.filter(row => row.kind === 'installment' && row.status === 'paid')
-  const received = roundMoney(sumPriorDownPayments(planRows) + paidInstallments.reduce((s, r) => s + amountOf(r.amount), 0))
-  const totalAmount = Number(order.total_amount || 0)
-  const balanceDue = roundMoney(totalAmount - received)
+  const countable = ['down_payment', 'extra', 'installment']
+  const paidRows = planRows.filter(row => countable.includes(String(row.kind)) && row.status === 'paid')
+  const receivedCents = paidRows.reduce((s, r) => s + Math.round(amountOf(r.amount) * 100), 0)
+  const totalCents = Math.round(Number(order.total_amount || 0) * 100)
+  const received = receivedCents / 100
+  const totalAmount = totalCents / 100
+  const balanceDue = (totalCents - receivedCents) / 100
 
   if (balanceDue < -0.01) {
     return {
@@ -139,7 +144,7 @@ export async function reconcileOrderOnCompletion(params: {
       warnings: [`O valor recebido (${received.toFixed(2)}) é maior que o valor final da OS (${totalAmount.toFixed(2)}). A comissão não foi liberada automaticamente; confira os recebimentos.`]
     }
   }
-  if (balanceDue > 0.01 || received <= 0) return { reconciled: false, balanceDue, warnings: [] }
+  if (balanceDue > 0.01 || receivedCents <= 0) return { reconciled: false, balanceDue, warnings: [] }
 
   const installmentCount = Number(order.installment_count || 0) > 0 ? Number(order.installment_count) : planRows.length
   const { error: flagError } = await supabase
@@ -149,18 +154,6 @@ export async function reconcileOrderOnCompletion(params: {
     .eq('organization_id', organizationId)
   if (flagError) throw new Error(flagError.message)
 
-  await recordWithContext(history, supabase, () => [osEvent('payment.plan_reconciled_on_completion', {
-    organizationId,
-    serviceOrderId: orderId,
-    entityType: 'service_order',
-    entityId: orderId,
-    idempotencyKey: OS_EVENT_KEYS.planReconciledOnCompletion(orderId)
-  }, {
-    total_amount: snapshotMoney(totalAmount),
-    received_total: snapshotMoney(received),
-    installment_count: installmentCount
-  })])
-
   const commissionResult = await reconcilePaidOrder({
     supabase,
     organizationId,
@@ -169,6 +162,20 @@ export async function reconcileOrderOnCompletion(params: {
     userEmail,
     history
   })
+
+  // Evento só depois da liberação bem-sucedida. A chave inclui total e recebido (centavos): repetição idêntica
+  // deduplica; plano refeito com outros valores gera evento próprio.
+  await recordWithContext(history, supabase, () => [osEvent('payment.plan_reconciled_on_completion', {
+    organizationId,
+    serviceOrderId: orderId,
+    entityType: 'service_order',
+    entityId: orderId,
+    idempotencyKey: OS_EVENT_KEYS.planReconciledOnCompletion(orderId, totalCents, receivedCents)
+  }, {
+    total_amount: snapshotMoney(totalAmount),
+    received_total: snapshotMoney(received),
+    installment_count: installmentCount
+  })])
 
   return {
     reconciled: true,

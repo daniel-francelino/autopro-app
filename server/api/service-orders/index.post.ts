@@ -253,17 +253,29 @@ export default defineEventHandler(async (event) => {
 
   if (isUpdate) {
     // Update existing order
-    const { data, error } = await supabase
+    // D7 (DI-02): a transição para status liberável dispara a reconciliação/liberação de comissão; duas conclusões
+    // concorrentes não podem liberar duas vezes. O update exige o updated_at lido; quem perde recebe 409.
+    const enteringReleasable = !isCommissionReleasableStatus(existingOrder!.status) && isCommissionReleasableStatus(orderPayload.status)
+    const baseUpdate = supabase
       .from('service_orders')
       .update(orderPayload)
       .eq('id', orderId)
       .eq('organization_id', organizationId)
-      .select()
-      .single()
+    const guardedUpdate = enteringReleasable
+      ? (existingOrder!.updated_at ? baseUpdate.eq('updated_at', existingOrder!.updated_at as string) : baseUpdate.is('updated_at', null))
+      : baseUpdate
+    const { data: updatedRows, error } = await guardedUpdate.select()
 
     if (error) {
       throw createError({ statusCode: 500, statusMessage: `Failed to update service order: ${error.message}` })
     }
+    if (!updatedRows || updatedRows.length === 0) {
+      if (enteringReleasable) {
+        throw createError({ statusCode: 409, statusMessage: 'OS alterada por outra operação, recarregue e tente novamente.' })
+      }
+      throw createError({ statusCode: 500, statusMessage: 'Failed to update service order: no rows updated' })
+    }
+    const data = updatedRows[0]
     savedOrder = data as SavedOrderRecord
     // COM-4 (B5): total/itens/desconto/impostos mudaram => reclassifica payment_status pelo recebido real (sinal conta).
     // Não mexe no plano de parcelas (D3).
@@ -349,7 +361,7 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  // D7: transição para `completed` com o recebido já cobrindo o total (ex.: sinal = total) reconcilia como o
+  // D7: transição para status liberável (completed/invoiced/delivered) com o recebido já cobrindo o total (ex.: sinal = total) reconcilia como o
   // "só reconciliar" de process-payment: flags do plano, payment_status, comissão e evento. Saldo > 0: nada
   // (usa-se "Receber"); saldo < 0: só aviso. Falha aqui nunca desfaz a mudança de status (vira warning).
   // Quando roda, ela já liberou a comissão: o bloco D5 abaixo não repete a liberação nesta requisição.
@@ -357,7 +369,7 @@ export default defineEventHandler(async (event) => {
   let completionReconciliationRequired = false
   let completionChanges: CommissionRecordChange[] = []
   let completionTotalCommission: number | null = null
-  if (isUpdate && existingOrder!.status !== 'completed' && (savedOrder as unknown as Record<string, unknown>).status === 'completed') {
+  if (isUpdate && !isCommissionReleasableStatus(existingOrder!.status) && isCommissionReleasableStatus((savedOrder as unknown as Record<string, unknown>).status)) {
     try {
       const result = await reconcileOrderOnCompletion({
         supabase,
@@ -371,6 +383,9 @@ export default defineEventHandler(async (event) => {
       completionChanges = result.commissionChanges ?? []
       completionTotalCommission = result.totalCommission ?? null
       warnings.push(...result.warnings)
+      // F2: auditoria por registro de comissão criado/alterado pela reconciliação (única gravação; o D5 abaixo não repete).
+      recordCommissionRecordChanges(event, completionChanges)
+      if (completionTotalCommission !== null) (savedOrder as unknown as Record<string, unknown>).commission_amount = completionTotalCommission
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err)
       console.error('[service-orders] failed to reconcile payment on completion', err)
@@ -392,8 +407,6 @@ export default defineEventHandler(async (event) => {
         recalculated = true
         commissionsStale = completionReconciliationRequired
         commissionsRecalculated = completionChanges.length > 0
-        recordCommissionRecordChanges(event, completionChanges)
-        if (completionTotalCommission !== null) (savedOrder as unknown as Record<string, unknown>).commission_amount = completionTotalCommission
       } else if (isCommissionReleasableStatus((savedOrder as unknown as Record<string, unknown>).status)) {
         const { data: paidInstallments, error: paidError } = await supabase
           .from('service_order_installments')

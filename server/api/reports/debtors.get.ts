@@ -162,11 +162,16 @@ export default defineEventHandler(async (event) => {
     debtor.pendingItems.push(item)
   }
 
-  // From service orders (non-installment, unpaid)
+  const installmentLinesByOrderId = new Map<string, number>()
+  for (const line of installments) {
+    const key = String(line?.service_order_id || '')
+    installmentLinesByOrderId.set(key, (installmentLinesByOrderId.get(key) || 0) + toNumber(line?.amount, 0))
+  }
+
+  // From service orders (unpaid; with a plan, only the residual not covered by its lines)
   for (const order of orders) {
     if (order?.status === 'cancelled' || order?.status === 'estimate') continue
     if (normalizeReportStatus(order?.payment_status) !== 'pending') continue
-    if (order?.is_installment) continue
     if (allowedOrderStatuses && !allowedOrderStatuses.includes(String(order?.status || ''))) continue
 
     const clientId = String(order?.client_id || '')
@@ -176,7 +181,14 @@ export default defineEventHandler(async (event) => {
     const dueInfo = getEligibleDueInfo(dueDate)
     if (!dueInfo) continue
 
-    const amount = toNumber(order?.total_amount, 0)
+    // Com plano (is_installment) as parcelas pendentes já entram abaixo; só o que o plano não cobre
+    // (total - soma das linhas ativas, ex.: total aumentado depois do recebimento) entra aqui como residual.
+    let amount = toNumber(order?.total_amount, 0)
+    if (order?.is_installment) {
+      const allocated = installmentLinesByOrderId.get(String(order.id)) || 0
+      amount = Number((amount - allocated).toFixed(2))
+      if (amount <= 0.01) continue
+    }
     addPendingItem(clientId, {
       type: 'order', id: order.id, orderId: order.id, orderNumber: String(order?.number || '-'), number: String(order?.number || '-'), amount,
       dueDate, paymentMethod: order?.payment_method || null,

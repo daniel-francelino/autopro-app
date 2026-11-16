@@ -27,12 +27,12 @@ const EPSILON = 0.01
 /**
  * Existe plano quando há parcela kind==='installment' (extra e down_payment não são plano),
  * igual ao bloqueio 409 de process-payment. Com `installments` (detalhe) só as linhas decidem;
- * flags e progresso valem apenas como fallback do card (lista sem linhas).
+ * no card (lista sem linhas) vale só o progresso: existe parcela pendente (total > paid).
  */
 export function hasInstallmentPlan(input: Pick<CanReceiveRemainingInput, 'installments' | 'isInstallment' | 'installmentCount' | 'installmentsProgress'>): boolean {
   if (input.installments) return input.installments.some(i => i.kind === 'installment')
-  if (input.isInstallment || (input.installmentCount ?? 0) > 0) return true
-  // Lista: sem kind. Um plano tem parcela pendente; adiantamento/avulso recebido vem pago.
+  // Lista: sem kind. As flags is_installment/installment_count sozinhas NÃO provam plano (D7 as seta com só o
+  // adiantamento pago, e reabrir não as zera). Um plano tem parcela pendente; adiantamento/avulso recebido vem pago.
   const progress = input.installmentsProgress
   return !!progress && progress.total > progress.paid
 }
