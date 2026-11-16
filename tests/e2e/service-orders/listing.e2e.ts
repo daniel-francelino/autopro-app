@@ -263,6 +263,7 @@ test.describe('OS-A: list, search and filters', () => {
 
     const confirmDelete = page.getByRole('button', { name: 'Excluir OS', exact: true })
     await clickUntil(() => orders.cardAction(toDelete.number, 'delete').click(), () => expect(confirmDelete).toBeVisible({ timeout: 4000 }))
+    await page.getByRole('textbox', { name: /^Motivo/ }).fill('OS criada por engano')
     await confirmDelete.click()
     await expectCards(page, [toCancel.number])
     const deleted = await shop.order(toDelete.id)
@@ -270,6 +271,7 @@ test.describe('OS-A: list, search and filters', () => {
 
     const confirmCancel = page.getByRole('button', { name: 'Cancelar OS', exact: true })
     await clickUntil(() => orders.cardAction(toCancel.number, 'cancel').click(), () => expect(confirmCancel).toBeVisible({ timeout: 4000 }))
+    await page.getByRole('textbox', { name: /^Motivo/ }).fill('Cliente desistiu')
     await confirmCancel.click()
     await orders.toastText('OS cancelada')
     await expectCards(page, [toCancel.number])

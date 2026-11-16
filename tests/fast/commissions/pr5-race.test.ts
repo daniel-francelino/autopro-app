@@ -38,7 +38,7 @@ function seed() {
       { id: 'cm1', ...org, employee_id: 'e1', record_type: 'commission', amount: 100, status: 'pending', service_order_id: 'o1', reference_date: '2026-03-05' },
       { id: 'cm2', ...org, employee_id: 'e1', record_type: 'commission', amount: 40, status: 'pending', service_order_id: 'o1', reference_date: '2026-03-06' }
     ],
-    service_orders: [{ id: 'o1', ...org, number: '100', status: 'completed', total_amount: 1000, payment_status: 'pending', commission_release_mode: 'proportional', items: [], responsible_employees: [] }],
+    service_orders: [{ id: 'o1', ...org, number: '100', status: 'open', total_amount: 1000, payment_status: 'pending', commission_release_mode: 'proportional', items: [], responsible_employees: [] }],
     service_order_installments: [],
     service_order_events: []
   })
@@ -68,7 +68,7 @@ beforeEach(() => {
 })
 
 const call = (file: string, method: string) => {
-  const e = fakeEvent({ method, cookies: { 'sb-access-token': 'tok' }, params: { id: 'o1' } }) as ReturnType<typeof fakeEvent> & { context: Row }
+  const e = fakeEvent({ method, cookies: { 'sb-access-token': 'tok' }, params: { id: 'o1' }, body: { reason: 'Motivo de teste' } }) as ReturnType<typeof fakeEvent> & { context: Row }
   e.context = { audit: { requestId: 'rid-1', userId: 'u1', actorType: 'user' } }
   return callHandler(file, e)
 }
@@ -83,7 +83,7 @@ describe('P5-F1: pagamento entre a leitura e o delete', () => {
     expect(recs.find(x => x.id === 'cm1')).toMatchObject({ status: 'paid' })
     expect(recs.find(x => x.id === 'cm2')).toBeTruthy()
     const o = fake.tables.service_orders![0]!
-    expect(o.status).toBe('completed')
+    expect(o.status).toBe('open')
     expect(o.deleted_at ?? null).toBeNull()
     expect(fake.writes.filter(w => ['bank_accounts', 'bank_account_statements', 'financial_transactions', 'service_order_installments'].includes(w.table))).toHaveLength(0)
     expect(fake.tables.service_order_events).toHaveLength(0)

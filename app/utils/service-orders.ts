@@ -8,6 +8,9 @@ import {
   type ResolvedCommissionRule
 } from '../../lib/utils/employee-commission-engine'
 
+// Regra de exclusão de OS (mesma do servidor): excluir só OS "limpa".
+export { getServiceOrderDeletionBlock, isServiceOrderDeletable } from '../../lib/utils/service-order-deletion'
+
 // ─── Status maps ──────────────────────────────────────────────────────────────
 
 export const STATUS_COLOR: Record<string, BadgeColor> = {

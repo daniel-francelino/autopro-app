@@ -60,13 +60,14 @@ export function buildOrderCreatedEvent(organizationId: string, order: { id: stri
 export interface OrderDeletedSummary { installments: number, receipts: number, transactions: number, commissions: number }
 
 /** `removed` = contagens do que a exclusão limpou (sem valores). Só números inteiros não negativos entram no payload. */
-export function buildOrderDeletedEvent(organizationId: string, orderId: string, orderNumber: unknown, scope: string, removed?: OrderDeletedSummary): OsEventInput {
+export function buildOrderDeletedEvent(organizationId: string, orderId: string, orderNumber: unknown, scope: string, removed?: OrderDeletedSummary, reason?: string): OsEventInput {
   const count = (n: unknown) => (Number.isFinite(Number(n)) && Number(n) > 0 ? Math.floor(Number(n)) : 0)
   return osEvent('order.deleted', {
     organizationId, serviceOrderId: orderId, entityType: 'service_order', entityId: orderId,
     idempotencyKey: OS_EVENT_KEYS.orderDeleted(orderId, scope)
   }, {
     order_number: orderNumber != null ? String(orderNumber) : null,
+    ...(reason ? { reason } : {}),
     ...(removed ? { removed: { installments: count(removed.installments), receipts: count(removed.receipts), transactions: count(removed.transactions), commissions: count(removed.commissions) } } : {})
   })
 }

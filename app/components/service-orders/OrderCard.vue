@@ -2,6 +2,7 @@
 import type { ServiceOrder } from '~/types/service-orders'
 import {
   canEditServiceOrder,
+  isServiceOrderDeletable,
   PAYMENT_STATUS_COLOR,
   PAYMENT_STATUS_ICON,
   PAYMENT_STATUS_LABEL
@@ -301,7 +302,7 @@ function initials(value: string | null | undefined) {
             </UTooltip>
 
             <!-- Excluir -->
-            <UTooltip v-if="canDelete" text="Excluir OS">
+            <UTooltip v-if="canDelete && isServiceOrderDeletable(order)" text="Excluir OS">
               <UButton
                 icon="i-lucide-trash-2"
                 color="error"

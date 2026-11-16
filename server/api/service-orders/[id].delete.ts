@@ -1,18 +1,21 @@
-import { defineEventHandler, getRouterParam, createError } from 'h3'
+import { defineEventHandler, getRouterParam, createError, readBody } from 'h3'
 import { getSupabaseAdminClient } from '../../utils/supabase'
 import { revertStatementOnAccount } from '../../utils/bank-balance'
 import { requireAuthUser } from '../../utils/require-auth'
 import { resolveOrganizationId } from '../../utils/organization'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { assertNoPaidCommission, deleteUnpaidCommissionOrBlock } from '../../utils/service-order-paid-commission-guard'
+import { assertServiceOrderDeletable, requireServiceOrderReason } from '../../utils/service-order-deletion-guard'
 import { recordAudit } from '../../utils/audit/record'
 import { softDeleteFinancialTransaction, FINANCIAL_TRANSACTION_DELETION_SOURCES } from '../../utils/financial-transaction-deletion'
 import { OS_SOURCE_POLICIES, historyContext, recordWithContext } from '../../utils/os-history/events'
 import { buildOrderDeletedEvent } from '../../utils/os-history/order-events'
 
 /**
- * DELETE /api/service-orders/:id
- * Deletes a service order and all related records (cascade soft-delete).
+ * DELETE /api/service-orders/:id   body: { reason }
+ * Exclui uma OS "limpa" (criada por engano): não concluída, sem pagamento, sem parcelas e sem comissão paga.
+ * OS concluída/cancelada ou com pagamento NÃO é excluída (409): o caminho é cancelar (cancelando o pagamento antes).
+ * Motivo obrigatório; vai para o histórico da OS e para a auditoria.
  */
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
@@ -26,6 +29,8 @@ export default defineEventHandler(async (event) => {
   if (!orderId) {
     throw createError({ statusCode: 400, statusMessage: 'orderId is required' })
   }
+
+  const reason = requireServiceOrderReason(await readBody(event).catch(() => null), 'exclusão')
 
   const warnings: string[] = []
 
@@ -41,6 +46,9 @@ export default defineEventHandler(async (event) => {
   if (orderError || !order) {
     throw createError({ statusCode: 404, statusMessage: 'Service order not found or access denied' })
   }
+
+  // Só OS "limpa" pode ser excluída — antes de qualquer escrita.
+  await assertServiceOrderDeletable({ supabase, organizationId, order })
 
   let deletedStatements = 0
   let deletedTransactions = 0
@@ -188,9 +196,10 @@ export default defineEventHandler(async (event) => {
     receipts: removedTransactions.filter(t => t.origin === 'installment' || (t.origin === 'direct' && t.type === 'income')).length,
     transactions: deletedTransactions,
     commissions: deletedCommissions
-  })])
+  }, reason)])
 
   recordAudit(event, { before: order as Record<string, unknown>, extra: {
+    reason,
     deleted: { statements: deletedStatements, transactions: deletedTransactions, commissions: deletedCommissions, installments: deletedInstallments },
     removed: { commissions: removedCommissions, installments: removedInstallments, financial_transactions: removedTransactions }
   } })

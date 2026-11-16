@@ -1,17 +1,19 @@
-import { defineEventHandler, getRouterParam, createError } from 'h3'
+import { defineEventHandler, getRouterParam, createError, readBody } from 'h3'
 import { getSupabaseAdminClient } from '../../../utils/supabase'
 import { revertStatementOnAccount } from '../../../utils/bank-balance'
 import { requireAuthUser } from '../../../utils/require-auth'
 import { resolveOrganizationId } from '../../../utils/organization'
 import { requireOrgPermission } from '../../../utils/require-org-permission'
 import { assertNoPaidCommission, deleteUnpaidCommissionOrBlock } from '../../../utils/service-order-paid-commission-guard'
+import { requireServiceOrderReason } from '../../../utils/service-order-deletion-guard'
 import { recordAudit } from '../../../utils/audit/record'
 import { softDeleteFinancialTransaction, FINANCIAL_TRANSACTION_DELETION_SOURCES } from '../../../utils/financial-transaction-deletion'
 import { OS_EVENT_KEYS, OS_SOURCE_POLICIES, commissionRemovedPayload, historyContext, loadEmployeeNames, osEvent, recordWithContext } from '../../../utils/os-history/events'
 
 /**
- * POST /api/service-orders/:id/cancel
+ * POST /api/service-orders/:id/cancel   body: { reason }
  * Cancels a service order: deletes commissions/financial entries, sets status to cancelled.
+ * Motivo obrigatório; vai para o histórico da OS e para a auditoria.
  */
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
@@ -25,6 +27,8 @@ export default defineEventHandler(async (event) => {
   if (!orderId) {
     throw createError({ statusCode: 400, statusMessage: 'orderId is required' })
   }
+
+  const reason = requireServiceOrderReason(await readBody(event).catch(() => null), 'cancelamento')
 
   const warnings: string[] = []
 
@@ -189,7 +193,7 @@ export default defineEventHandler(async (event) => {
         entityType: 'service_order',
         entityId: orderId,
         idempotencyKey: OS_EVENT_KEYS.orderCancelled(orderId, history.scope!)
-      }, { order_number: order.number ?? null, previous_status: order.status ?? null }),
+      }, { order_number: order.number ?? null, previous_status: order.status ?? null, reason }),
       ...(confirmedRemovedCommissions || []).map(c => osEvent('commission.removed', {
         organizationId,
         serviceOrderId: orderId,
@@ -204,6 +208,7 @@ export default defineEventHandler(async (event) => {
     before: order,
     after: updatedOrder as Record<string, unknown> | null,
     extra: {
+      reason,
       deleted: { statements: deletedStatements, transactions: deletedTransactions, commissions: deletedCommissions },
       removed: { commissions: removedCommissions, financial_transaction_ids: removedTransactionIds }
     }

@@ -61,8 +61,10 @@ function seed(orderOver: Row = {}, extra: Record<string, Row[]> = {}) {
   login('admin')
 }
 const login = (p: keyof typeof USERS) => auth.getUser.mockReset().mockResolvedValue({ data: { user: { id: USERS[p].id, email: USERS[p].email } }, error: null })
+// Cancelar/excluir OS exige motivo (body.reason): os helpers enviam um motivo padrão a essas duas rotas.
+const osReasonFor = (file: string) => (/service-orders\/\[id\](\/cancel\.post|\.delete)\.ts$/.test(file) ? { reason: 'Motivo de teste' } : undefined)
 const call = (file: string, o: { body?: unknown, headers?: Record<string, string>, method?: string, id?: string, rid?: string, query?: Record<string, unknown> } = {}) => {
-  const e = fakeEvent({ method: o.method ?? 'POST', cookies: { 'sb-access-token': 'tok' }, params: { id: o.id ?? O }, body: o.body, headers: o.headers, query: o.query })
+  const e = fakeEvent({ method: o.method ?? 'POST', cookies: { 'sb-access-token': 'tok' }, params: { id: o.id ?? O }, body: o.body ?? osReasonFor(file), headers: o.headers, query: o.query })
   ;(e as any).context = { audit: { requestId: o.rid ?? RID, userId: USERS.admin.id, actorType: 'user' } }
   return callHandler(file, e)
 }

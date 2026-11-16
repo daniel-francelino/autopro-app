@@ -39,7 +39,7 @@ function seed(extra: Row = {}) {
   fake = createFakeSupabase(guardSeed(['appointments.create', 'appointments.update', 'appointments.delete', 'orders.delete', 'orders.create', 'orders.update'], {
     organizations: seedOrganizations('full'),
     service_orders: [
-      { id: 'oA', organization_id: 'org-a', number: 'OS1', status: 'completed', total_amount: 1000, discount: 0, total_taxes_amount: 0, entry_date: '2026-11-01', deleted_at: null, commission_release_mode: 'proportional', commission_manual_adjustments_log: [], responsible_employees: [{ employee_id: 'e1' }], items: [{ id: 'it1', total_price: 1000, cost_price: 0, quantity: 1, category_id: null }] },
+      { id: 'oA', organization_id: 'org-a', number: 'OS1', status: 'open', total_amount: 1000, discount: 0, total_taxes_amount: 0, entry_date: '2026-11-01', deleted_at: null, commission_release_mode: 'proportional', commission_manual_adjustments_log: [], responsible_employees: [{ employee_id: 'e1' }], items: [{ id: 'it1', total_price: 1000, cost_price: 0, quantity: 1, category_id: null }] },
       { id: 'oA2', organization_id: 'org-a', number: 'OS2', deleted_at: null },
       { id: 'oDel', organization_id: 'org-a', number: 'OS3', deleted_at: '2026-01-01T00:00:00Z' },
       { id: 'oB', organization_id: 'org-b', number: 'OS9', deleted_at: null }
@@ -55,8 +55,10 @@ function seed(extra: Row = {}) {
   const u = USERS.admin
   auth.getUser.mockReset().mockResolvedValue({ data: { user: { id: u.id, email: u.email } }, error: null })
 }
+// Cancelar/excluir OS exige motivo (body.reason): os helpers enviam um motivo padrão a essas duas rotas.
+const osReasonFor = (file: string) => (/service-orders\/\[id\](\/cancel\.post|\.delete)\.ts$/.test(file) ? { reason: 'Motivo de teste' } : undefined)
 const call = (file: string, o: { body?: unknown, headers?: Record<string, string>, id?: string, method?: string, rid?: string, user?: string } = {}) => {
-  const e = fakeEvent({ method: o.method ?? 'POST', cookies: { 'sb-access-token': 'tok' }, params: { id: o.id ?? AP1 }, body: o.body, headers: o.headers })
+  const e = fakeEvent({ method: o.method ?? 'POST', cookies: { 'sb-access-token': 'tok' }, params: { id: o.id ?? AP1 }, body: o.body ?? osReasonFor(file), headers: o.headers })
   ;(e as any).context = { audit: { requestId: o.rid ?? RID, userId: USERS.admin.id, actorType: 'user' } }
   return callHandler(file, e)
 }
@@ -296,39 +298,53 @@ describe('order.deleted com resumo (OSH-301, P0)', () => {
     employee_financial_records: [
       { id: 'r1', organization_id: 'org-a', service_order_id: 'oA', record_type: 'commission', amount: 45.5, status: 'pending', employee_id: 'e1', financial_transaction_id: null },
       { id: 'r2', organization_id: 'org-a', service_order_id: 'oA', record_type: 'commission', amount: 12, status: 'pending', employee_id: 'e1', financial_transaction_id: null }
-    ],
+    ]
+  })
+  // Parcela/recebimento = efeito financeiro: a exclusão é recusada (409) e o caminho é cancelar.
+  const withInstallments = () => ({
     service_order_installments: [
-      { id: 'i1', organization_id: 'org-a', service_order_id: 'oA', amount: 777, status: 'pending', financial_transaction_id: null },
-      { id: 'i2', organization_id: 'org-a', service_order_id: 'oA', amount: 888, status: 'pending', financial_transaction_id: null },
-      { id: 'i3', organization_id: 'org-a', service_order_id: 'oA', amount: 999, status: 'pending', financial_transaction_id: null }
+      { id: 'i1', organization_id: 'org-a', service_order_id: 'oA', amount: 777, status: 'pending', financial_transaction_id: null }
     ]
   })
   it('sem efeitos: contagens zero; com efeitos: contagens corretas, sem valores nem ids', async () => {
     seed()
     expect((await call(ODEL, { method: 'DELETE', id: 'oA' })).status).toBe(200)
-    expect(events('order.deleted')[0]!.payload).toEqual({ order_number: 'OS1', removed: { installments: 0, receipts: 0, transactions: 0, commissions: 0 } })
+    expect(events('order.deleted')[0]!.payload).toEqual({ order_number: 'OS1', reason: 'Motivo de teste', removed: { installments: 0, receipts: 0, transactions: 0, commissions: 0 } })
     seed(effects())
     await call(ODEL, { method: 'DELETE', id: 'oA' })
     const e = events()
     expect(e).toHaveLength(1)
-    expect(e[0]!.payload.removed).toEqual({ installments: 3, receipts: 0, transactions: 0, commissions: 2 })
+    expect(e[0]!.payload.removed).toEqual({ installments: 0, receipts: 0, transactions: 0, commissions: 2 })
     expect(JSON.stringify(e[0]!.payload)).not.toMatch(/777|888|999|45\.5|\br1\b|\bi1\b|e1|oA/)
-    expect(renderOsEvent(asRow(e[0]!)).description).toContain('3 parcelas, 2 comissões')
+    expect(renderOsEvent(asRow(e[0]!)).description).toContain('2 comissões')
   })
-  it('receipts e transactions NÃO zero: parcela com lançamento, comissão com lançamento, income e expense diretos', async () => {
+  it('OS com parcela: 409, nada é excluído e nenhum evento é gravado', async () => {
+    seed({ ...effects(), ...withInstallments() })
+    const res = await call(ODEL, { method: 'DELETE', id: 'oA' })
+    expect(res.status).toBe(409)
+    expect((fake.tables.service_orders as Row[]).find(o => o.id === 'oA')!.deleted_at).toBeNull()
+    expect((fake.tables.employee_financial_records as Row[]).every(r => !r.deleted_at)).toBe(true)
+    expect(events()).toHaveLength(0)
+  })
+  it('transactions NÃO zero: comissão com lançamento e despesa direta são estornadas e contadas; receipts segue zero', async () => {
     const T = (id: string, type: string, so: string | null) => ({ id, organization_id: 'org-a', service_order_id: so, type, status: 'paid', amount: 321.99, deleted_at: null, bank_account_id: null })
     seed({
-      service_order_installments: [{ id: 'i1', organization_id: 'org-a', service_order_id: 'oA', amount: 555, status: 'paid', financial_transaction_id: 'tx-i' }],
       employee_financial_records: [{ id: 'r1', organization_id: 'org-a', service_order_id: 'oA', record_type: 'commission', amount: 44, status: 'pending', employee_id: 'e1', financial_transaction_id: 'tx-c' }],
-      financial_transactions: [T('tx-i', 'income', null), T('tx-c', 'expense', null), T('tx-d1', 'income', 'oA'), T('tx-d2', 'expense', 'oA')]
+      financial_transactions: [T('tx-c', 'expense', null), T('tx-d2', 'expense', 'oA')]
     })
     expect((await call(ODEL, { method: 'DELETE', id: 'oA' })).status).toBe(200)
     const e = events('order.deleted')
     expect(e).toHaveLength(1)
-    // receipts = parcela recebida (1) + entrada direta income (1); transactions = 4 lançamentos estornados
-    expect(e[0]!.payload.removed).toEqual({ installments: 1, receipts: 2, transactions: 4, commissions: 1 })
+    expect(e[0]!.payload.removed).toEqual({ installments: 0, receipts: 0, transactions: 2, commissions: 1 })
     expect(JSON.stringify(e[0]!.payload)).not.toMatch(/555|321|tx-/)
     expect(renderOsEvent(asRow(e[0]!)).description).not.toMatch(/\d{3,}/)
+  })
+  it('OS com recebimento (entrada direta): 409, nada é excluído e nenhum evento é gravado', async () => {
+    seed({ financial_transactions: [{ id: 'tx-d1', organization_id: 'org-a', service_order_id: 'oA', type: 'income', status: 'paid', amount: 100, deleted_at: null, bank_account_id: null }] })
+    const res = await call(ODEL, { method: 'DELETE', id: 'oA' })
+    expect(res.status).toBe(409)
+    expect((fake.tables.service_orders as Row[]).find(o => o.id === 'oA')!.deleted_at).toBeNull()
+    expect(events()).toHaveLength(0)
   })
   it('exclusão e resposta idênticas com e sem falha do evento (erro e exceção)', async () => {
     seed(effects())

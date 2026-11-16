@@ -38,8 +38,10 @@ function seed(extra: Row = {}) {
   const u = USERS.admin
   auth.getUser.mockReset().mockResolvedValue({ data: { user: { id: u.id, email: u.email } }, error: null })
 }
+// Cancelar/excluir OS exige motivo (body.reason): os helpers enviam um motivo padrão a essas duas rotas.
+const osReasonFor = (file: string) => (/service-orders\/\[id\](\/cancel\.post|\.delete)\.ts$/.test(file) ? { reason: 'Motivo de teste' } : undefined)
 const call = (file: string, o: { body?: unknown, headers?: Record<string, string>, id?: string, method?: string } = {}) => {
-  const e = fakeEvent({ method: o.method ?? 'POST', cookies: { 'sb-access-token': 'tok' }, params: { id: o.id ?? 'ap1' }, body: o.body, headers: o.headers })
+  const e = fakeEvent({ method: o.method ?? 'POST', cookies: { 'sb-access-token': 'tok' }, params: { id: o.id ?? 'ap1' }, body: o.body ?? osReasonFor(file), headers: o.headers })
   ;(e as any).context = { audit: { requestId: RID, userId: USERS.admin.id, actorType: 'user' } }
   return callHandler(file, e)
 }
@@ -128,16 +130,15 @@ describe('appointments -> histórico da OS (F3)', () => {
 describe('DELETE service-orders com efeitos (F3, OSH-301)', () => {
   it('order.deleted leva só contagens (sem valores nem ids)', async () => {
     seed({
-      employee_financial_records: [{ id: 'r1', organization_id: 'org-a', service_order_id: 'oA', record_type: 'commission', amount: 45, status: 'pending', employee_id: 'e1', financial_transaction_id: null }],
-      service_order_installments: [{ id: 'i1', organization_id: 'org-a', service_order_id: 'oA', amount: 100, status: 'paid', financial_transaction_id: null }]
+      employee_financial_records: [{ id: 'r1', organization_id: 'org-a', service_order_id: 'oA', record_type: 'commission', amount: 45, status: 'pending', employee_id: 'e1', financial_transaction_id: null }]
     })
     expect((await call(ODEL, { method: 'DELETE', id: 'oA' })).status).toBe(200)
     const e = events()
     expect(e).toHaveLength(1)
     expect(e[0]).toMatchObject({ event_type: 'order.deleted', visibility: 'general' })
-    expect(e[0]!.payload).toEqual({ order_number: 'OS1', removed: { installments: 1, receipts: 0, transactions: 0, commissions: 1 } })
+    expect(e[0]!.payload).toEqual({ order_number: 'OS1', reason: 'Motivo de teste', removed: { installments: 0, receipts: 0, transactions: 0, commissions: 1 } })
     expect(JSON.stringify(e[0]!.payload)).not.toMatch(/45|e1|r1|i1/)
-    expect(renderOsEvent(asRow(e[0]!)).description).toMatch(/^OS nº OS1 excluída por .+\. Removidos junto: 1 parcela, 1 comissão\.$/)
+    expect(renderOsEvent(asRow(e[0]!)).description).toMatch(/^OS nº OS1 excluída por .+\. Motivo: Motivo de teste\. Removidos junto: 1 comissão\.$/)
   })
 })
 

@@ -312,7 +312,7 @@ test.describe('OS-D: delete and cancel', () => {
     await expect(orders.numberLabel(os.number)).toHaveCount(0)
   })
 
-  test('OS-D-16 deleting an order with payment: the account balance is never left wrong', async ({ page, loginAs, shop }) => {
+  test('OS-D-16 an order with payment cannot be deleted: no delete button, the API refuses (409) and the balance is untouched', async ({ page, loginAs, shop }) => {
     const c = shop.catalog
     const account = await shop.newAccount(1000)
     const os = await shop.createOrder({ status: 'completed', items: [{ p: c.products.S1 }] })
@@ -321,14 +321,16 @@ test.describe('OS-D: delete and cancel', () => {
     await loginAs('admin')
     const orders = new OrdersPage(page)
     await orders.open()
-    const confirm = await openConfirm(orders, os.number, 'trash-2', 'Excluir OS')
-    await confirm.confirm('Excluir OS')
-    await expect(page.getByText(/OS removida|Erro/).first()).toBeVisible({ timeout: 20_000 })
+    await orders.expectCard(os.number)
+    // excluir é só para OS "limpa": concluída/paga só se cancela
+    await expect(orders.cardAction(os.number, 'delete')).toHaveCount(0)
+
+    // chamada direta à API: o servidor recusa, nada muda
+    const res = await shop.api.del(`/api/service-orders/${os.id}`, { reason: 'tentativa direta' })
+    expect(res.status).toBe(409)
     const { data } = await shop.world.db.from('service_orders').select('deleted_at').eq('id', os.id).single()
-    const deleted = data!.deleted_at !== null
-    // characterization: the server reverts the receipt on delete (cascade). Invariant: balance = initial (if deleted) or initial + total (if refused).
-    console.log(`OBS OS-D-16 deleted=${deleted} balance=${await shop.balance(account.id)}`)
-    expect(await shop.balance(account.id)).toBe(deleted ? 1000 : 2000)
+    expect(data!.deleted_at).toBeNull()
+    expect(await shop.balance(account.id)).toBe(2000)
     await shop.expectCashConsistent(account.id, 1000)
   })
 

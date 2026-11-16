@@ -134,7 +134,7 @@ function receivedText(p: Record<string, unknown>, verb: string, actor: string) {
 const F1_RENDERERS: Record<string, (p: Record<string, unknown>, actor: string) => Rendered> = {
   'order.cancelled': (p, actor) => ({
     title: 'OS cancelada',
-    description: `${p.order_number ? `OS nº ${String(p.order_number)} cancelada` : 'OS cancelada'} por ${actor}.`,
+    description: `${p.order_number ? `OS nº ${String(p.order_number)} cancelada` : 'OS cancelada'} por ${actor}.${str(p.reason) ? ` Motivo: ${str(p.reason)}.` : ''}`,
     details: []
   }),
   'installment.removed': (p, actor) => {
@@ -386,7 +386,7 @@ const F2_RENDERERS: Record<string, (p: Record<string, unknown>, actor: string) =
     ]
     return {
       title: 'OS excluída',
-      description: `${p.order_number ? `OS nº ${String(p.order_number)} excluída` : 'OS excluída'} por ${actor}.${parts.length ? ` Removidos junto: ${parts.join(', ')}.` : ''}`,
+      description: `${p.order_number ? `OS nº ${String(p.order_number)} excluída` : 'OS excluída'} por ${actor}.${str(p.reason) ? ` Motivo: ${str(p.reason)}.` : ''}${parts.length ? ` Removidos junto: ${parts.join(', ')}.` : ''}`,
       details: []
     }
   },

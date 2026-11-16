@@ -31,7 +31,7 @@ type Case = {
   code: string
   /** outro código irmão que NÃO basta para a rota */
   sibling: string
-  /** cancelar recusa OS com lançamento/parcela (409): usa tabelas sem eles */
+  /** cancelar e excluir recusam OS com lançamento/parcela (409): usa tabelas sem eles */
   clean?: boolean
 }
 
@@ -50,8 +50,8 @@ const TABLES = {
 const CASES: Case[] = [
   { name: 'service-orders POST (criar)', file: api('service-orders/index.post.ts'), method: 'POST', body: { orderData: { notes: 'nova', number: 'OS-NOVA' } }, code: 'orders.create', sibling: 'orders.update' },
   { name: 'service-orders POST (editar, com orderId)', file: api('service-orders/index.post.ts'), method: 'POST', body: { orderId: 'o1', orderData: { notes: 'editada' } }, code: 'orders.update', sibling: 'orders.create' },
-  { name: 'service-orders/:id/cancel POST', file: api('service-orders/[id]/cancel.post.ts'), method: 'POST', params: { id: 'o1' }, code: 'orders.cancel', sibling: 'orders.update', clean: true },
-  { name: 'service-orders/:id DELETE', file: api('service-orders/[id].delete.ts'), method: 'DELETE', params: { id: 'o1' }, code: 'orders.delete', sibling: 'orders.cancel' },
+  { name: 'service-orders/:id/cancel POST', file: api('service-orders/[id]/cancel.post.ts'), method: 'POST', params: { id: 'o1' }, body: { reason: 'Motivo de teste' }, code: 'orders.cancel', sibling: 'orders.update', clean: true },
+  { name: 'service-orders/:id DELETE', file: api('service-orders/[id].delete.ts'), method: 'DELETE', params: { id: 'o1' }, body: { reason: 'Motivo de teste' }, code: 'orders.delete', sibling: 'orders.cancel', clean: true },
   { name: 'service-orders/:id/payment DELETE (estorno)', file: api('service-orders/[id]/payment.delete.ts'), method: 'DELETE', params: { id: 'o1' }, code: 'orders.cancel', sibling: 'orders.update' },
   { name: 'service-orders/:id/financial-transactions/:tid DELETE (desfazer recebimento)', file: api('service-orders/[id]/financial-transactions/[transactionId].delete.ts'), method: 'DELETE', params: { id: 'o1', transactionId: 't1' }, code: 'orders.cancel', sibling: 'orders.update' },
   { name: 'service-orders/:id/installments/:iid PATCH', file: api('service-orders/[id]/installments/[installmentId].patch.ts'), method: 'PATCH', params: { id: 'o1', installmentId: 'i1' }, body: { amount: 60 }, code: 'orders.update', sibling: 'orders.create' },
@@ -112,7 +112,7 @@ describe.each(CASES)('$name exige $code', (c) => {
 })
 
 describe('D5: cancelar e excluir OS gravam na auditoria o que foi removido', () => {
-  type Audit = { changes?: { extra?: { removed?: Record<string, Array<{ id: string, amount?: number }>> } } }
+  type Audit = { changes?: { extra?: { reason?: string, removed?: Record<string, Array<{ id: string, amount?: number }>> } } }
   const withCommission = () => ({
     ...tables(),
     employee_financial_records: [{ id: 'c1', organization_id: 'org-a', service_order_id: 'o1', record_type: 'commission', employee_id: 'e1', amount: 12.5, status: 'pending', financial_transaction_id: null }]
@@ -121,26 +121,30 @@ describe('D5: cancelar e excluir OS gravam na auditoria o que foi removido', () 
   it('cancel: comissão removida aparece no contexto de auditoria', async () => {
     fake = createFakeSupabase(guardSeed(['orders.cancel'], { ...withCommission(), financial_transactions: [], service_order_installments: [] }))
     login('com')
-    const event = fakeEvent({ method: 'POST', cookies, params: { id: 'o1' } })
+    const event = fakeEvent({ method: 'POST', cookies, params: { id: 'o1' }, body: { reason: 'Cliente desistiu' } })
     const ctx: { audit: Audit } = { audit: {} }
     Object.assign(event, { context: ctx })
     const res = await callHandler(api('service-orders/[id]/cancel.post.ts'), event)
     expect(res.status).toBe(200)
     const removed = ctx.audit.changes?.extra?.removed
     expect(removed?.commissions).toEqual([expect.objectContaining({ id: 'c1', amount: 12.5 })])
+    expect(ctx.audit.changes?.extra?.reason).toBe('Cliente desistiu')
   })
 
-  it('delete: comissão, parcela e lançamento removidos aparecem no contexto de auditoria', async () => {
-    fake = createFakeSupabase(guardSeed(['orders.delete'], withCommission()))
+  it('delete: comissão e lançamento removidos (e o motivo) aparecem no contexto de auditoria', async () => {
+    // OS "limpa": sem parcela e sem recebimento. Só sobram comissão pendente e uma despesa direta.
+    const expense = { id: 't1', organization_id: 'org-a', service_order_id: 'o1', type: 'expense', status: 'pending', amount: 10, deleted_at: null }
+    fake = createFakeSupabase(guardSeed(['orders.delete'], { ...withCommission(), service_order_installments: [], financial_transactions: [expense] }))
     login('com')
-    const event = fakeEvent({ method: 'DELETE', cookies, params: { id: 'o1' } })
+    const event = fakeEvent({ method: 'DELETE', cookies, params: { id: 'o1' }, body: { reason: 'Criada por engano' } })
     const ctx: { audit: Audit } = { audit: {} }
     Object.assign(event, { context: ctx })
     const res = await callHandler(api('service-orders/[id].delete.ts'), event)
     expect(res.status).toBe(200)
     const removed = ctx.audit.changes?.extra?.removed
     expect(removed?.commissions?.map(r => r.id)).toEqual(['c1'])
-    expect(removed?.installments?.map(r => r.id)).toEqual(['i1'])
+    expect(removed?.installments ?? []).toEqual([])
     expect(removed?.financial_transactions?.map(r => r.id)).toEqual(['t1'])
+    expect(ctx.audit.changes?.extra?.reason).toBe('Criada por engano')
   })
 })

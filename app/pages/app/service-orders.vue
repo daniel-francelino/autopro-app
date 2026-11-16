@@ -325,12 +325,12 @@ function requestCancel(order: ServiceOrder) {
   showCancelModal.value = true
 }
 
-async function confirmCancel() {
+async function confirmCancel(reason: string) {
   if (!orderPendingCancel.value || isCancelling.value) return
   const order = orderPendingCancel.value
   isCancelling.value = true
   try {
-    await $fetch(`/api/service-orders/${order.id}/cancel`, { method: 'POST' })
+    await $fetch(`/api/service-orders/${order.id}/cancel`, { method: 'POST', body: { reason } })
     toast.add({ title: 'OS cancelada', color: 'success' })
     showCancelModal.value = false
     orderPendingCancel.value = null
@@ -360,12 +360,12 @@ function requestDelete(order: ServiceOrder) {
   showDeleteModal.value = true
 }
 
-async function confirmDelete() {
+async function confirmDelete(reason: string) {
   if (!orderPendingDeletion.value || isDeleting.value) return
   const order = orderPendingDeletion.value
   isDeleting.value = true
   try {
-    await $fetch(`/api/service-orders/${order.id}`, { method: 'DELETE' })
+    await $fetch(`/api/service-orders/${order.id}`, { method: 'DELETE', body: { reason } })
     toast.add({ title: 'OS removida', color: 'success' })
     showDeleteModal.value = false
     orderPendingDeletion.value = null
@@ -607,11 +607,12 @@ function onNfseIssued() {
   />
 
   <!-- ── Confirm cancel ───────────────────────────────────────────────────────── -->
-  <AppConfirmModal
-    v-model:open="showCancelModal"
+  <ServiceOrdersOrderReasonModal
+    :open="showCancelModal"
     title="Cancelar OS"
     confirm-label="Cancelar OS"
     confirm-color="warning"
+    placeholder="Ex.: cliente desistiu do serviço"
     :loading="isCancelling"
     @confirm="confirmCancel"
     @update:open="
@@ -621,23 +622,20 @@ function onNfseIssued() {
       }
     "
   >
-    <template #description>
-      <p class="text-sm text-muted">
-        Tem certeza que deseja cancelar a
-        <strong class="text-highlighted">
-          OS #{{ orderPendingCancel?.number ?? '' }}
-        </strong>?
-        Esta ação não pode ser desfeita.
-      </p>
-    </template>
-  </AppConfirmModal>
+    Tem certeza que deseja cancelar a
+    <strong class="text-highlighted">
+      OS #{{ orderPendingCancel?.number ?? '' }}
+    </strong>?
+    Esta ação não pode ser desfeita.
+  </ServiceOrdersOrderReasonModal>
 
   <!-- ── Confirm delete ───────────────────────────────────────────────────────── -->
-  <AppConfirmModal
-    v-model:open="showDeleteModal"
+  <ServiceOrdersOrderReasonModal
+    :open="showDeleteModal"
     title="Excluir OS"
     confirm-label="Excluir OS"
     confirm-color="error"
+    placeholder="Ex.: OS criada por engano"
     :loading="isDeleting"
     @confirm="confirmDelete"
     @update:open="
@@ -647,16 +645,12 @@ function onNfseIssued() {
       }
     "
   >
-    <template #description>
-      <p class="text-sm text-muted">
-        Tem certeza que deseja excluir a
-        <strong class="text-highlighted">
-          OS #{{ orderPendingDeletion?.number ?? '' }}
-        </strong>?
-        Esta ação não pode ser desfeita.
-      </p>
-    </template>
-  </AppConfirmModal>
+    Tem certeza que deseja excluir a
+    <strong class="text-highlighted">
+      OS #{{ orderPendingDeletion?.number ?? '' }}
+    </strong>?
+    A exclusão é só para OS criada por engano, sem pagamento. Esta ação não pode ser desfeita.
+  </ServiceOrdersOrderReasonModal>
 
   <!-- ── Detail Modal ────────────────────────────────────────────────────────── -->
   <ServiceOrdersDetailModal

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { createReusableTemplate } from '@vueuse/core'
 import type { ServiceOrder, ServiceOrderDetailFull, ServiceOrderRaw } from '~/types/service-orders'
-import { computeServiceOrderCommissionBreakdown } from '~/utils/service-orders'
+import { computeServiceOrderCommissionBreakdown, isServiceOrderDeletable } from '~/utils/service-orders'
 import { PLAN_LICENSES, type PlanKey } from '~/composables/usePlans'
 import { getActiveOverridePlanIds } from '../../../../lib/utils/employee-commission-engine'
 
@@ -212,11 +212,11 @@ async function confirmCancelPayment() {
 const isCancelling = ref(false)
 const showCancelModal = ref(false)
 
-async function confirmCancel() {
+async function confirmCancel(reason: string) {
   if (!detail.value || isCancelling.value) return
   isCancelling.value = true
   try {
-    await $fetch(`/api/service-orders/${detail.value.order.id}/cancel`, { method: 'POST' })
+    await $fetch(`/api/service-orders/${detail.value.order.id}/cancel`, { method: 'POST', body: { reason } })
     toast.add({ title: 'OS cancelada', color: 'success' })
     showCancelModal.value = false
     await loadDetail()
@@ -235,14 +235,27 @@ async function confirmCancel() {
 
 // ─── Delete OS ────────────────────────────────────────────────────────────────
 
+// Excluir é só para OS "limpa": não concluída, sem pagamento, sem parcela e sem comissão paga.
+// Fora disso o botão nem aparece (o servidor recusa de qualquer forma); o caminho é cancelar.
+const canDeleteOrder = computed(() => {
+  const d = detail.value
+  if (!props.canDelete || !d) return false
+  const hasPaidCommission = (d.commissions ?? []).some(c => c.status === 'paid' || c.status === 'pago')
+  return !hasPaidCommission && isServiceOrderDeletable({
+    status: d.order.status,
+    payment_status: d.order.payment_status,
+    is_installment: (d.installments ?? []).length > 0
+  })
+})
+
 const isDeleting = ref(false)
 const showDeleteModal = ref(false)
 
-async function confirmDelete() {
+async function confirmDelete(reason: string) {
   if (!detail.value || isDeleting.value) return
   isDeleting.value = true
   try {
-    await $fetch(`/api/service-orders/${detail.value.order.id}`, { method: 'DELETE' })
+    await $fetch(`/api/service-orders/${detail.value.order.id}`, { method: 'DELETE', body: { reason } })
     toast.add({ title: 'OS removida', color: 'success' })
     showDeleteModal.value = false
     close()
@@ -432,7 +445,7 @@ defineExpose({ refreshNfseCard })
         :can-update="canUpdate"
         :can-receive="canReceive"
         :can-cancel="canCancel"
-        :can-delete="canDelete"
+        :can-delete="canDeleteOrder"
         :can-create="canCreate"
         :is-advancing="isAdvancing"
         :is-cancelling-payment="isCancellingPayment"
@@ -594,38 +607,32 @@ defineExpose({ refreshNfseCard })
   </AppConfirmModal>
 
   <!-- Cancel OS Confirm -->
-  <AppConfirmModal
+  <ServiceOrdersOrderReasonModal
     v-model:open="showCancelModal"
     title="Cancelar OS"
     confirm-label="Cancelar OS"
     confirm-color="warning"
+    placeholder="Ex.: cliente desistiu do serviço"
     :loading="isCancelling"
     @confirm="confirmCancel"
   >
-    <template #description>
-      <p class="text-sm text-muted">
-        Tem certeza que deseja cancelar a
-        <strong class="text-highlighted">OS #{{ detail?.order.number ?? '' }}</strong>?
-        Esta ação não pode ser desfeita.
-      </p>
-    </template>
-  </AppConfirmModal>
+    Tem certeza que deseja cancelar a
+    <strong class="text-highlighted">OS #{{ detail?.order.number ?? '' }}</strong>?
+    Esta ação não pode ser desfeita.
+  </ServiceOrdersOrderReasonModal>
 
   <!-- Delete OS Confirm -->
-  <AppConfirmModal
+  <ServiceOrdersOrderReasonModal
     v-model:open="showDeleteModal"
     title="Excluir OS"
     confirm-label="Excluir OS"
     confirm-color="error"
+    placeholder="Ex.: OS criada por engano"
     :loading="isDeleting"
     @confirm="confirmDelete"
   >
-    <template #description>
-      <p class="text-sm text-muted">
-        Tem certeza que deseja excluir a
-        <strong class="text-highlighted">OS #{{ detail?.order.number ?? '' }}</strong>?
-        Esta ação não pode ser desfeita.
-      </p>
-    </template>
-  </AppConfirmModal>
+    Tem certeza que deseja excluir a
+    <strong class="text-highlighted">OS #{{ detail?.order.number ?? '' }}</strong>?
+    A exclusão é só para OS criada por engano, sem pagamento. Esta ação não pode ser desfeita.
+  </ServiceOrdersOrderReasonModal>
 </template>

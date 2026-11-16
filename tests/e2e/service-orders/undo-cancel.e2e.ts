@@ -18,6 +18,7 @@ async function cancelPaymentUI(page: Page, detail: OrderDetail) {
 async function cancelOrderUI(page: Page, detail: OrderDetail) {
   const dlg = page.getByRole('dialog', { name: 'Cancelar OS' })
   await openUntilVisible(() => detail.dialog.locator('button:has([class~="i-lucide:ban"])').first().click(), dlg)
+  await dlg.getByRole('textbox', { name: /^Motivo/ }).fill('Cliente desistiu')
   await dlg.getByRole('button', { name: 'Cancelar OS', exact: true }).click()
 }
 

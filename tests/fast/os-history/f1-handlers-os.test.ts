@@ -72,8 +72,10 @@ function seed(extra: Record<string, Row[]> = {}, codes = ['orders.pay', 'orders.
   login()
 }
 
+// Cancelar/excluir OS exige motivo (body.reason): os helpers enviam um motivo padrão a essas duas rotas.
+const osReasonFor = (file: string) => (/service-orders\/\[id\](\/cancel\.post|\.delete)\.ts$/.test(file) ? { reason: 'Motivo de teste' } : undefined)
 const call = (file: string, o: { params?: Record<string, string>, body?: unknown, headers?: Record<string, string>, method?: string } = {}) => {
-  const e = fakeEvent({ method: o.method ?? 'POST', cookies: { 'sb-access-token': 'tok' }, params: { id: O, ...o.params }, body: o.body, headers: o.headers })
+  const e = fakeEvent({ method: o.method ?? 'POST', cookies: { 'sb-access-token': 'tok' }, params: { id: O, ...o.params }, body: o.body ?? osReasonFor(file), headers: o.headers })
   ;(e as any).context = { audit: { requestId: RID, userId: USERS.admin.id, actorType: 'user' } }
   return callHandler(file, e)
 }
@@ -105,7 +107,7 @@ describe('cancel (OSH-140, 141, 145, 125)', () => {
     expect(types()).toEqual(['commission.removed', 'commission.removed', 'order.cancelled'])
     const c = events('order.cancelled')[0]!
     expect(c).toMatchObject({ visibility: 'general', category: 'order', service_order_id: O, entity_id: null, idempotency_key: `order_cancelled:${O}:${RID}`, correlation_id: RID })
-    expect(c.payload).toEqual({ order_number: 'OS1', previous_status: 'open' })
+    expect(c.payload).toEqual({ order_number: 'OS1', previous_status: 'open', reason: 'Motivo de teste' })
     expect(events().every(e => e.correlation_id === RID && e.organization_id === 'org-a')).toBe(true)
     expect(events().every(e => src(e).join() === 'os_detail,inferred,')).toBe(true)
     const removed = events('commission.removed')

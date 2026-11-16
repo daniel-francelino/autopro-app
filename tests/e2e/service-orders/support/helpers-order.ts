@@ -30,7 +30,12 @@ export function confirmDialog(page: Page, title: string) {
   const dialog = page.getByRole('dialog', { name: title })
   return {
     dialog,
-    async confirm(label = title) { await dialog.getByRole('button', { name: label, exact: true }).click() },
+    /** Se o diálogo pede motivo (cancelar/excluir OS), preenche antes de confirmar. */
+    async confirm(label = title, reason = 'Motivo do teste E2E') {
+      const field = dialog.getByRole('textbox', { name: /^Motivo/ })
+      if (await field.count()) await field.fill(reason)
+      await dialog.getByRole('button', { name: label, exact: true }).click()
+    },
     async dismiss() { await dialog.getByRole('button', { name: 'Cancelar', exact: true }).click() }
   }
 }

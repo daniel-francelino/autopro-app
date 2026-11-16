@@ -68,8 +68,8 @@ function seed(records: Row[], opts: { reversed?: boolean, codes?: string[], extr
     employees: [{ id: 'e1', ...org('org-a'), name: 'Ana' }, { id: 'eb', ...org('org-b'), name: 'Beto' }],
     employee_financial_records: records.map(r => ({ ...r })),
     service_orders: [
-      { id: 'o1', ...org('org-a'), number: '100', status: 'completed', total_amount: 1000, payment_status: 'pending', commission_release_mode: 'proportional', items: [], responsible_employees: [] },
-      { id: 'o-b', ...org('org-b'), number: '900', status: 'completed', total_amount: 500, payment_status: 'pending' }
+      { id: 'o1', ...org('org-a'), number: '100', status: 'open', total_amount: 1000, payment_status: 'pending', commission_release_mode: 'proportional', items: [], responsible_employees: [] },
+      { id: 'o-b', ...org('org-b'), number: '900', status: 'open', total_amount: 500, payment_status: 'pending' }
     ],
     service_order_installments: [],
     service_order_events: [],
@@ -89,8 +89,8 @@ const call = (file: string, id: string, method: string, body?: unknown) => {
   lastAudit = e.context.audit
   return callHandler(file, e)
 }
-const cancel = (id = 'o1') => call(CANCEL, id, 'POST')
-const delOs = (id = 'o1') => call(DELETE_OS, id, 'DELETE')
+const cancel = (id = 'o1') => call(CANCEL, id, 'POST', { reason: 'Motivo de teste' })
+const delOs = (id = 'o1') => call(DELETE_OS, id, 'DELETE', { reason: 'Motivo de teste' })
 const recs = () => fake.tables.employee_financial_records!
 const rec = (id: string) => recs().find(r => r.id === id)
 const order = (id = 'o1') => fake.tables.service_orders!.find(o => o.id === id)!
@@ -113,7 +113,7 @@ describe('P5-01 / P5-02: OS com comissão paga ativa -> 409 e ZERO escritas', ()
     expect(r.error?.statusMessage).toMatch(/estorne a comiss[aã]o/i)
     expect(fake.writes).toHaveLength(0)
     expect(JSON.stringify(fake.tables)).toBe(before)
-    expect(order()).toMatchObject({ status: 'completed' })
+    expect(order()).toMatchObject({ status: 'open' })
     expect(order().deleted_at ?? null).toBeNull()
     expect(rec('cm-paid')).toMatchObject({ status: 'paid' })
     expect(rec('cm1')).toBeTruthy()
@@ -245,7 +245,7 @@ describe('P5-09: idempotência do bloqueio', () => {
     expect((await run('o1')).status).toBe(409)
     expect((await run('o1')).status).toBe(409)
     expect(fake.writes).toHaveLength(0)
-    expect(order().status).toBe('completed')
+    expect(order().status).toBe('open')
   })
 })
 

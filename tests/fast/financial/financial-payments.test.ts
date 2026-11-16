@@ -365,7 +365,7 @@ describe('C42: pay-commissions-bulk', () => {
 })
 
 describe('E18: cancel OS (cancel.post)', () => {
-  const cancel = (id: string) => post(H.cancel, { id })
+  const cancel = (id: string) => post(H.cancel, { id }, { reason: 'Motivo de teste' })
   // PR-5 (US-11): o seed base tem 'cm-paid' (comissão paga ativa) na OS o1, e isso passa a bloquear o cancelamento (409).
   // Estes testes cobrem outros cenários; por isso o registro pago sai do seed aqui. O KF-40 abaixo o recoloca.
   beforeEach(() => {
@@ -599,7 +599,7 @@ describe('Audit (Layer 2): before/after on commission routes and cancellation', 
   it('cancelling OS: stores status before/after and what was reverted', async () => {
     // PR-5: comissão paga ativa bloqueia o cancelamento (409); este teste audita o cancelamento com comissões pendentes.
     fake.tables.employee_financial_records = fake.tables.employee_financial_records!.filter(r => r.id !== 'cm-paid')
-    const { res, audit } = await audited(H.cancel, { id: 'o1' })
+    const { res, audit } = await audited(H.cancel, { id: 'o1' }, { reason: 'Motivo de teste' })
     expect(res.status).toBe(200)
     expect(audit.changes.diff.status).toEqual({ from: 'completed', to: 'cancelled' })
     expect(audit.changes.extra.deleted.commissions).toBeGreaterThan(0)
