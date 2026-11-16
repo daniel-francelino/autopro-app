@@ -8,7 +8,7 @@ import { recordCommissionRecordChanges } from '../../../utils/audit/commission-c
 import { releaseServiceOrderCommissions } from '../../../utils/service-order-commissions'
 import { recalculateServiceOrderPaymentStatus } from '../../../utils/service-order-payment-status'
 import { createIncomeTransaction } from '../../../utils/financial-income'
-import { reconcilePaidOrder, sumPriorDownPayments, syncOrderReleaseModeFromOrg } from '../../../utils/service-order-reconcile'
+import { reconcilePaidOrder, sumPaidDownPayments, sumPriorDownPayments, syncOrderReleaseModeFromOrg } from '../../../utils/service-order-reconcile'
 import { assertOrderUnchanged, getNextInstallmentNumber } from '../../../utils/service-order-installments'
 import { OS_EVENT_KEYS, OS_SOURCE_POLICIES, historyContext, loadBankAccountName, planIsAfterRemoval, osEvent, recordWithContext, snapshotDate, snapshotMethod, snapshotMoney } from '../../../utils/os-history/events'
 
@@ -81,7 +81,7 @@ export default defineEventHandler(async (event) => {
   // plan was already created.
   const { data: existingInstallments, error: existingError } = await supabase
     .from('service_order_installments')
-    .select('kind, amount')
+    .select('id, kind, amount, status')
     .eq('service_order_id', orderId)
     .eq('organization_id', organizationId)
     .is('deleted_at', null)
@@ -96,6 +96,8 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 409, statusMessage: 'Esta ordem de serviço já tem um plano de pagamento registrado' })
   }
 
+  // Valor ALOCADO (adiantamento/avulso de qualquer status) é descontado do plano: a soma das linhas ativas nunca
+  // excede o total. Uma linha estornada (pendente) continua na OS como valor a pagar, pelo pay da parcela.
   const priorDownPayments = sumPriorDownPayments(existingRows)
   const totalAmount = Number(order.total_amount || 0)
   const balanceDue = roundMoney(totalAmount - priorDownPayments)
@@ -111,6 +113,15 @@ export default defineEventHandler(async (event) => {
   // The down payment(s) already cover the full order — nothing left to
   // collect, just reconcile payment_status from what's already there.
   if (balanceDue <= 0.01) {
+    // Só reconcilia (flags, comissão) quando as linhas PAGAS cobrem o total. Se o total está lançado em linha
+    // pendente (ex.: adiantamento estornado), não há caixa: nada é reconciliado nem liberado.
+    const paidDownPayments = sumPaidDownPayments(existingRows)
+    if (roundMoney(totalAmount - paidDownPayments) > 0.01) {
+      throw createError({
+        statusCode: 409,
+        statusMessage: 'O valor total já está lançado em uma linha pendente. Receba a linha pendente para concluir o pagamento.'
+      })
+    }
     const commissionResult = await reconcilePaidOrder({ supabase, organizationId, orderId, currentMode: order.commission_release_mode ?? null, userEmail: authUser.email, history })
     warnings.push(...commissionResult.warnings)
 
@@ -332,7 +343,8 @@ export default defineEventHandler(async (event) => {
     orderId,
     userEmail: authUser.email,
     triggeringInstallmentId: paidInstallmentIdsThisCall.length === 1 ? paidInstallmentIdsThisCall[0] : null,
-    history
+    history,
+    fullRelease: true
   })
 
   warnings.push(...commissionResult.warnings)

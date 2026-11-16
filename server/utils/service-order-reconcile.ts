@@ -9,17 +9,31 @@ import { OS_EVENT_KEYS, osEvent, recordWithContext, snapshotMoney, type OsHistor
  * (usada por process-payment e, ao concluir a OS, por POST /api/service-orders; D7).
  */
 
-const roundMoney = (value: number) => Number(value.toFixed(2))
 const amountOf = (value: unknown) => {
   const parsed = Number(value || 0)
   return Number.isFinite(parsed) ? parsed : 0
 }
 
-/** Soma de adiantamento (`down_payment`) e avulso (`extra`) já existentes; regra única do ramo de reconciliação. */
-export function sumPriorDownPayments(rows: Array<{ kind?: unknown, amount?: unknown }>): number {
-  return roundMoney(rows
-    .filter(row => row.kind === 'down_payment' || row.kind === 'extra')
-    .reduce((sum, row) => sum + amountOf(row.amount), 0))
+const isDownOrExtra = (row: { kind?: unknown }) => row.kind === 'down_payment' || row.kind === 'extra'
+
+/**
+ * Soma ALOCADA de adiantamento (`down_payment`) e avulso (`extra`), de qualquer status, em centavos.
+ * Base do plano em process-payment (plano = total - alocado) e do botão Receber: a soma das linhas ativas
+ * (pagas + pendentes + plano) nunca excede o total. A linha estornada permanece como valor a pagar.
+ */
+export function sumPriorDownPayments(rows: Array<{ kind?: unknown, amount?: unknown, status?: unknown }>): number {
+  const cents = rows
+    .filter(isDownOrExtra)
+    .reduce((sum, row) => sum + Math.round(amountOf(row.amount) * 100), 0)
+  return cents / 100
+}
+
+/** Soma efetivamente PAGA (status 'paid') de adiantamento/avulso; só ela autoriza reconciliar sem plano. */
+export function sumPaidDownPayments(rows: Array<{ kind?: unknown, amount?: unknown, status?: unknown }>): number {
+  const cents = rows
+    .filter(row => isDownOrExtra(row) && row.status === 'paid')
+    .reduce((sum, row) => sum + Math.round(amountOf(row.amount) * 100), 0)
+  return cents / 100
 }
 
 /**
@@ -88,7 +102,8 @@ export async function reconcilePaidOrder(params: {
   const { supabase, organizationId, orderId, currentMode, userEmail, history } = params
   await syncOrderReleaseModeFromOrg({ supabase, organizationId, orderId, currentMode, userEmail })
   await recalculateServiceOrderPaymentStatus({ supabase, organizationId, orderId, userEmail, history })
-  return releaseServiceOrderCommissions({ supabase, organizationId, orderId, userEmail, history })
+  // fullRelease: criação do plano / conclusão com saldo zero é o único momento em que o modo 'full' libera 100%.
+  return releaseServiceOrderCommissions({ supabase, organizationId, orderId, userEmail, history, fullRelease: true })
 }
 
 export type CompletionReconcileResult = {

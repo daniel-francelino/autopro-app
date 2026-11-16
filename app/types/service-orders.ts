@@ -18,7 +18,7 @@ export type ServiceOrder = {
   responsible_name: string | null
   responsible_names: string[]
   has_commissions: boolean
-  installments_progress: { paid: number, total: number } | null
+  installments_progress: { paid: number, total: number, plan_pending?: number, allocated?: number } | null
   commission_release_mode?: string | null
 }
 

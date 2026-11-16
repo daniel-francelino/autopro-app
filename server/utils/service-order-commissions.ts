@@ -69,6 +69,10 @@ type ReleaseServiceOrderCommissionsParams = {
   recalculateAll?: boolean
   // PR-8: data de referência (YYYY-MM-DD) do novo registro; entre a data de entrada da OS (inclusivo) e +3 meses.
   referenceDate?: unknown
+  // Regra do dono (modo 'full'): 100% só na CRIAÇÃO DO PLANO (process-payment) ou na CONCLUSÃO com saldo zero (D7).
+  // Quem chama nesses dois momentos passa true. Adiantamento/avulso/pagamentos soltos seguem o recebido (proporcional).
+  // Depois que o plano existe (linha `installment`), o 'full' permanece em 100% nas chamadas seguintes.
+  fullRelease?: boolean
 }
 
 type EmployeeEntitlement = {
@@ -356,7 +360,7 @@ type CommissionCalculation = Awaited<ReturnType<typeof calculateCommissionEntitl
 type ExistingCommissionRecord = { id: string, amount: number, status: string, created_at: string }
 
 /** Lê (somente) o recebido da OS e os registros de comissão ativos, agrupados por funcionário. */
-async function loadCommissionRecalcState(supabase: SupabaseClient, organizationId: string, orderId: string, order: Record<string, unknown>) {
+async function loadCommissionRecalcState(supabase: SupabaseClient, organizationId: string, orderId: string, order: Record<string, unknown>, fullRelease = false) {
   const { data: paidInstallments } = await supabase
     .from('service_order_installments')
     .select('amount')
@@ -367,7 +371,23 @@ async function loadCommissionRecalcState(supabase: SupabaseClient, organizationI
 
   const receivedTotal = (paidInstallments || []).reduce((sum, row) => sum + asNumber(row.amount), 0)
   const totalAmount = asNumber(order.total_amount)
-  const receivedRatio = order.commission_release_mode === 'full'
+  // 'full' só libera 100% na criação do plano / conclusão com saldo zero (fullRelease) ou quando o plano já existe.
+  let fullApplies = false
+  if (order.commission_release_mode === 'full') {
+    fullApplies = fullRelease
+    if (!fullApplies) {
+      const { data: planRows } = await supabase
+        .from('service_order_installments')
+        .select('id')
+        .eq('service_order_id', orderId)
+        .eq('organization_id', organizationId)
+        .eq('kind', 'installment')
+        .is('deleted_at', null)
+        .limit(1)
+      fullApplies = (planRows?.length ?? 0) > 0
+    }
+  }
+  const receivedRatio = fullApplies
     ? 1
     : totalAmount > 0 ? Math.min(1, Math.max(0, receivedTotal / totalAmount)) : 0
 
@@ -494,8 +514,10 @@ function resolveRecordReferenceDate(value: unknown, entryDate: unknown): string 
  * When `order.commission_release_mode === 'full'` (copied from the
  * organization's setting when the order is created, and re-synced in
  * process-payment.post.ts only while no commission was released), the
- * received ratio is pinned at 1 regardless of what's actually been paid, so
- * the whole entitlement is released immediately instead of proportionally.
+ * received ratio is pinned at 1 only when the caller is the plan creation /
+ * zero-balance completion (`fullRelease`) or the order already has a plan
+ * (`installment` line). Down payments and one-off receipts alone never
+ * release 100%: they follow what was actually received.
  *
  * D4: nenhuma comissão nova é liberada (automático) enquanto a OS não estiver
  * 'completed', inclusive em modo 'full'. Estornos de pendentes continuam valendo.
@@ -514,7 +536,8 @@ export async function releaseServiceOrderCommissions({
   overrideCommissionPlanId,
   history,
   recalculateAll,
-  referenceDate
+  referenceDate,
+  fullRelease
 }: ReleaseServiceOrderCommissionsParams) {
   const warnings: string[] = []
   const trimmedReason = String(reason || '').trim()
@@ -551,7 +574,7 @@ export async function releaseServiceOrderCommissions({
   const recordReferenceDate = resolveRecordReferenceDate(referenceDate, order.entry_date)
 
   // Manual (employeeId ou recalculateAll): diff calculado ANTES de qualquer escrita; pago => 409 sem tocar em nada.
-  let state = manualMode ? await loadCommissionRecalcState(supabase, organizationId, orderId, order) : null
+  let state = manualMode ? await loadCommissionRecalcState(supabase, organizationId, orderId, order, fullRelease) : null
   const diff = state ? buildCommissionRecalcDiff(calc, state, employeeId) : null
   if (employeeId && diff?.employees.some(entry => entry.hasPaid)) {
     const employeeName = employeesById.get(employeeId)?.name || 'este funcionário'
@@ -581,7 +604,7 @@ export async function releaseServiceOrderCommissions({
     commissionAmountSnapshot: null
   })
 
-  state = state ?? await loadCommissionRecalcState(supabase, organizationId, orderId, order)
+  state = state ?? await loadCommissionRecalcState(supabase, organizationId, orderId, order, fullRelease)
   const receivedRatio = state.receivedRatio
   const recordsByEmployee = state.recordsByEmployee
 

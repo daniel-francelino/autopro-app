@@ -82,9 +82,9 @@ describe('commission.released', () => {
     expect(JSON.stringify(e)).not.toContain('e1')
   })
 
-  it('modo full: libera tudo sem recebimento e informa release_mode=full', async () => {
+  it('modo full: libera tudo sem recebimento (criação do plano/conclusão: fullRelease) e informa release_mode=full', async () => {
     seed({ commission_release_mode: 'full' }, [{ status: 'pending', amount: 1000 }])
-    await run()
+    await run({ fullRelease: true })
     expect(events().map(e => e.event_type)).toEqual(['commission.released'])
     expect(events()[0]!.payload).toMatchObject({ amount: 100, release_mode: 'full' })
   })

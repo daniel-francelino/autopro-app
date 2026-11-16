@@ -655,9 +655,73 @@ describe('D2 complemento: teto, travas e erros de leitura', () => {
     expect((await extra('o1', { amount: 0.02, bankAccountId: 'acc-a' })).status).toBe(409)
     expect((await extra('o1', { amount: 0.01, bankAccountId: 'acc-a' })).status).toBe(200)
   })
-  it('gate: extra with commission_release_mode full releases the whole commission', async () => {
+  // Ajuste (regra do dono): avulso em 'full' NÃO libera cheio; segue o recebido (100 de 1000 = 10). O 100% em 'full'
+  // só sai na criação do plano ou na conclusão com saldo zero (testes abaixo).
+  it('gate: extra with commission_release_mode full releases only the proportion received (not 100%)', async () => {
     seed({ commission_release_mode: 'full' }, 'full')
     expect((await extra('o1', { amount: 100, bankAccountId: 'acc-a' })).status).toBe(200)
+    expect(commission()).toBe(10)
+  })
+  it('regra full: down payment in full mode does not release 100%; creating the plan does', async () => {
+    seed({ status: 'in_progress', commission_release_mode: 'full' }, 'full')
+    await down('o1', { amount: 300, bankAccountId: 'acc-a', paymentMethod: 'pix' })
+    expect(commission()).toBe(0) // OS aberta: nada
+    order().status = 'completed'
+    expect((await processPayment('o1', { paymentMethod: 'pix', bankAccountId: 'acc-a', installments: [{ amount: 700 }] })).status).toBe(200)
+    expect(commission()).toBe(100) // criação do plano em full: 100%
+  })
+  it('regra full: extra paid in full mode then plan creation releases the remaining up to 100%', async () => {
+    seed({ commission_release_mode: 'full' }, 'full')
+    await extra('o1', { amount: 300, bankAccountId: 'acc-a' })
+    expect(commission()).toBe(30)
+    expect((await processPayment('o1', { paymentMethod: 'pix', bankAccountId: 'acc-a', installments: [{ amount: 700 }] })).status).toBe(200)
     expect(commission()).toBe(100)
+  })
+  // Linha estornada (pendente) é DESCONTADA do plano e continua pagável; soma das linhas nunca excede o total.
+  describe('adiantamento estornado (regra do dono: alocado, não pago)', () => {
+    const revBody = { paymentMethod: 'pix', bankAccountId: 'acc-a' }
+    const reverseFirst = () => {
+      Object.assign(inst()[0]!, { status: 'pending', financial_transaction_id: null })
+      fake.tables.financial_transactions!.forEach((t) => { t.deleted_at = '2026-01-01' })
+    }
+    it.each(['full', 'proportional'] as const)('1000 pago, estornado, concluir, Receber: 409 com a mensagem, sem comissão nem flags (%s)', async (mode) => {
+      seed({ status: 'in_progress', commission_release_mode: mode }, mode)
+      await down('o1', { amount: 1000, bankAccountId: 'acc-a', paymentMethod: 'pix' })
+      reverseFirst()
+      order().status = 'completed'
+      const r = await processPayment('o1', revBody)
+      expect(r.status).toBe(409)
+      expect(r.error?.statusMessage).toContain('lançado em uma linha pendente')
+      expect(commission()).toBe(0)
+      expect(Boolean(order().is_installment)).toBe(false)
+      expect(inst()).toHaveLength(1)
+    })
+    it('400 pago + 600 pendente (estornado): alocado = total, sem plano: 409 e nada gravado', async () => {
+      seed({ status: 'in_progress' })
+      await down('o1', { amount: 400, bankAccountId: 'acc-a', paymentMethod: 'pix' })
+      fake.tables.service_order_installments!.push({ id: 'pend600', organization_id: 'org-a', service_order_id: 'o1', kind: 'down_payment', installment_number: 2, amount: 600, status: 'pending', deleted_at: null })
+      order().status = 'completed'
+      const before = fake.writes.length
+      const r = await processPayment('o1', revBody)
+      expect(r.status).toBe(409)
+      expect(r.error?.statusMessage).toContain('lançado em uma linha pendente')
+      expect(fake.writes.length).toBe(before)
+      expect(commission()).toBe(0)
+    })
+    it.each(['full', 'proportional'] as const)('300 pendente + total 1000: plano de 700, soma das linhas = 1000, linha de 300 continua pagável (%s)', async (mode) => {
+      seed({ status: 'in_progress', commission_release_mode: mode }, mode)
+      await down('o1', { amount: 300, bankAccountId: 'acc-a', paymentMethod: 'pix' })
+      reverseFirst()
+      const lineId = String(inst()[0]!.id)
+      order().status = 'completed'
+      expect((await processPayment('o1', { ...revBody, installments: [{ amount: 700, status: 'paid' }] })).status).toBe(200)
+      expect(inst().reduce((s, i) => s + Number(i.amount), 0)).toBe(1000)
+      expect(inst().find(i => String(i.id) === lineId)).toMatchObject({ status: 'pending', amount: 300 })
+      // full: plano criado libera 100% (10% de 1000); proportional: só o pago (700 de 1000 = 70)
+      expect(commission()).toBe(mode === 'full' ? 100 : 70)
+      expect((await payInst('o1', lineId)).status).toBe(200)
+      expect(order().payment_status).toBe('paid')
+      expect(commission()).toBe(100) // pagar a linha de 300: proporção completa
+    })
   })
 })

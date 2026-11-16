@@ -74,6 +74,27 @@ describe('D1 canReceiveRemaining (detalhe)', () => {
   })
 })
 
+describe('paridade card x detalhe (alocado = down_payment + extra de qualquer status)', () => {
+  const progressOf = (rows: Array<{ kind: string, status: string, amount: number }>) => {
+    const planPending = rows.filter(r => r.kind === 'installment' && r.status !== 'paid').length
+    const allocated = rows.filter(r => r.kind === 'down_payment' || r.kind === 'extra').reduce((s, r) => s + r.amount, 0)
+    return { paid: rows.filter(r => r.status === 'paid').length, total: rows.length, plan_pending: planPending, allocated }
+  }
+  const cases: Array<[string, Array<{ kind: string, status: string, amount: number }>, boolean]> = [
+    ['1000 pendente (estornado) = total: sem Receber', [{ kind: 'down_payment', status: 'pending', amount: 1000 }], false],
+    ['400 pago + 600 pendente = total: sem Receber', [{ kind: 'down_payment', status: 'paid', amount: 400 }, { kind: 'down_payment', status: 'pending', amount: 600 }], false],
+    ['300 pendente + total 1000: Receber (700)', [{ kind: 'down_payment', status: 'pending', amount: 300 }], true],
+    ['300 pago + total 1000: Receber', [{ kind: 'down_payment', status: 'paid', amount: 300 }], true],
+    ['plano pendente: sem Receber', [{ kind: 'down_payment', status: 'paid', amount: 300 }, { kind: 'installment', status: 'pending', amount: 700 }], false]
+  ]
+  it.each(cases)('%s', (_name, rows, expected) => {
+    const detail = { ...base, paymentStatus: 'partial', totalAmount: 1000, installments: rows }
+    const card = { ...base, paymentStatus: 'partial', totalAmount: 1000, installments: undefined, installmentsProgress: progressOf(rows) }
+    expect(canReceiveRemaining(detail)).toBe(expected)
+    expect(canReceiveRemaining(card)).toBe(expected)
+  })
+})
+
 describe('D1 canReceiveRemaining (card, sem linhas)', () => {
   const list = { ...base, installments: undefined, paymentStatus: 'partial' }
 

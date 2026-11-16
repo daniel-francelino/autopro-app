@@ -174,6 +174,18 @@ describe('D7 (gates): recebido real, concorrência, salto de status, falha', () 
     expect(reconEvents()).toHaveLength(0)
   })
 
+  it.each(['full', 'proportional'] as const)('OS 1000, adiantamento 1000 estornado (linha pendente), concluir, Receber: 409 com a mensagem, sem comissão nem flags (%s)', async (mode) => {
+    seed({}, [reversed(1000)])
+    fake.tables.organizations![0]!.commission_release_mode = mode
+    await save({ status: 'completed' })
+    const r = await callHandler(PROCESS, fakeEvent({ method: 'POST', cookies, params: { id: 'o1' }, body: { paymentMethod: 'pix', bankAccountId: 'acc-a' } }))
+    expect(r.status).toBe(409)
+    expect(r.error?.statusMessage).toContain('O valor total já está lançado em uma linha pendente')
+    expect(commission()).toBe(0)
+    expect(Boolean(order().is_installment)).toBe(false)
+    expect(reconEvents()).toHaveLength(0)
+  })
+
   it('F1: adiantamento parcialmente estornado (600 pago + extra 400 pendente; ou linha parcial): não reconcilia', async () => {
     seed({}, [down(600), { kind: 'extra', installment_number: 2, amount: 400, status: 'pending' }])
     await save({ status: 'completed' })

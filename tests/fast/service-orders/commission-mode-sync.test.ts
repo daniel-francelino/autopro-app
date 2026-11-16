@@ -158,15 +158,18 @@ describe('SYN: process-payment sincroniza o modo da OS com o da org', () => {
     expect(os().commission_release_mode).toBe(orgMode)
     expect(commission()).toBe(100) // recebido 100%: os dois modos liberam o total
   })
-  it('SYN-10b: reconciliacao com recebido parcial: proportional libera so o recebido', async () => {
+  // Ajuste (regra do dono): linha de adiantamento 'partial'/pendente cobre o total ALOCADO mas não o PAGO; o ramo
+  // "só reconciliar" não roda (409), nada é gravado e a comissão não sai (antes liberava sem caixa).
+  it('SYN-10b: reconciliacao com linha alocada mas NAO paga (partial): 409, sem sincronizar modo nem liberar comissao', async () => {
     seed({
       orgA: 'proportional',
       osMode: 'full',
       extra: { service_order_installments: [{ id: 'dp', organization_id: 'org-a', service_order_id: 'o1', kind: 'down_payment', installment_number: 1, amount: 1000, amount_paid: 100, status: 'partial', deleted_at: null }] }
     })
-    expect((await pay(plan([]))).status).toBe(200)
-    expect(os().commission_release_mode).toBe('proportional')
-    expect(modeWrites()).toHaveLength(1)
+    expect((await pay(plan([]))).status).toBe(409)
+    expect(os().commission_release_mode).toBe('full')
+    expect(modeWrites()).toHaveLength(0)
+    expect(commission()).toBe(0)
   })
   it('SYN-13: org sem linha ou leitura falha -> 500 e nenhuma parcela criada (sem default)', async () => {
     seed()

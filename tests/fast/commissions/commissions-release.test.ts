@@ -82,10 +82,30 @@ describe('C1–C6: release proportional to amount received', () => {
     await run()
     expect(sum(records())).toBe(100)
   })
-  it('C5: "full" mode releases everything even without receipt', async () => {
+  // Regra do dono (ajuste do C5 antigo "full libera tudo sem recebimento"): 'full' só libera 100% na criação do plano
+  // (process-payment) ou na conclusão com saldo zero (D7), que passam fullRelease; adiantamento/avulso/pagamento solto
+  // segue o recebido. Depois que o plano (linha installment) existe, o 100% permanece nas chamadas seguintes.
+  it('C5: "full" releases everything without receipt only for plan creation / zero-balance completion (fullRelease)', async () => {
     seed({ commission_release_mode: 'full' }, [{ status: 'pending', amount: 1000 }])
     await run()
+    expect(sum(records())).toBe(0)
+    await run({ fullRelease: true })
     expect(sum(records())).toBe(100)
+  })
+  it('C5b: "full" with a paid down payment only (no plan, no fullRelease): proportional to what was received, not 100%', async () => {
+    seed({ commission_release_mode: 'full' }, [{ kind: 'down_payment', status: 'paid', amount: 300 }])
+    await run()
+    expect(sum(records())).toBe(30)
+  })
+  it('C5c: "full" with a plan already created (installment line) keeps 100% on later calls', async () => {
+    seed({ commission_release_mode: 'full' }, [{ kind: 'installment', status: 'pending', amount: 1000 }])
+    await run()
+    expect(sum(records())).toBe(100)
+  })
+  it('C5d: proportional mode ignores fullRelease', async () => {
+    seed({ commission_release_mode: 'proportional' }, [{ kind: 'down_payment', status: 'paid', amount: 300 }])
+    await run({ fullRelease: true })
+    expect(sum(records())).toBe(30)
   })
   it('C6: OS with total 0 generates no commission and no NaN', async () => {
     seed({ total_amount: 0, items: [{ id: 'it1', total_price: 0, quantity: 1 }] }, [{ status: 'paid', amount: 0 }])
@@ -110,9 +130,9 @@ describe('D4: comissão só é liberada com OS concluída', () => {
     await run()
     expect(records()).toHaveLength(0)
   })
-  it('modo "full" em OS concluída: libera o total', async () => {
+  it('modo "full" em OS concluída: libera o total (criação do plano / conclusão: fullRelease)', async () => {
     seed({ commission_release_mode: 'full' }, [{ status: 'pending', amount: 1000 }])
-    await run()
+    await run({ fullRelease: true })
     expect(sum(records())).toBe(100)
   })
   it('OS concluída: libera normalmente (guard não bloqueia chamadas legítimas)', async () => {

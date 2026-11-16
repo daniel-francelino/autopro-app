@@ -56,7 +56,7 @@ export default defineEventHandler(async (event) => {
     supabase.from('vehicles').select('id, brand, model, license_plate').eq('organization_id', organizationId).is('deleted_at', null),
     supabase.from('employees').select('id, name').eq('organization_id', organizationId).is('deleted_at', null),
     supabase.from('master_products').select('id, name').eq('organization_id', organizationId).is('deleted_at', null),
-    supabase.from('service_order_installments').select('id, service_order_id, status').eq('organization_id', organizationId).is('deleted_at', null)
+    supabase.from('service_order_installments').select('id, service_order_id, status, kind, amount').eq('organization_id', organizationId).is('deleted_at', null)
   ])
 
   const orders = ordersResult.data || []
@@ -75,12 +75,16 @@ export default defineEventHandler(async (event) => {
   const employeeNameById = new Map(employees.map(e => [e.id, e.name]))
   const masterProductNameById = new Map(masterProducts.map(p => [p.id, p.name]))
 
-  const installmentsByOrderId = new Map<string, { paid: number, total: number }>()
+  const installmentsByOrderId = new Map<string, { paid: number, total: number, plan_pending: number, allocated: number }>()
   for (const inst of installments) {
     const instOrderId = inst.service_order_id
     if (!instOrderId) continue
-    const current = installmentsByOrderId.get(instOrderId) || { paid: 0, total: 0 }
+    const current = installmentsByOrderId.get(instOrderId) || { paid: 0, total: 0, plan_pending: 0, allocated: 0 }
     current.total += 1
+    // Parcela de plano pendente (kind 'installment'; legado sem kind conta como plano). Adiantamento/avulso estornado não é plano.
+    // Alocado: adiantamento/avulso de qualquer status (mesma base de process-payment e do detalhe).
+    if (inst.kind === 'down_payment' || inst.kind === 'extra') current.allocated = Number((current.allocated + Number(inst.amount || 0)).toFixed(2))
+    if (String(inst.status).toLowerCase() !== 'paid' && (!inst.kind || inst.kind === 'installment')) current.plan_pending += 1
     if (String(inst.status).toLowerCase() === 'paid') {
       current.paid += 1
     }

@@ -248,10 +248,10 @@ async function loadPriorDownPayments() {
     const res = await $fetch<{ data: { order: DetailOrder, installments: DetailInstallment[], commissions?: unknown[] } }>(`/api/service-orders/${props.order.id}`)
     orderHasReleasedCommission.value = (res.data.commissions?.length ?? 0) > 0
     const installments = res.data.installments || []
-    // Mesma soma do servidor (down_payment + extra), sem filtrar por status.
+    // Mesma soma do servidor (down_payment + extra de qualquer status = valor alocado), em centavos.
     priorDownPaymentsTotal.value = installments
       .filter(installment => installment.kind === 'down_payment' || installment.kind === 'extra')
-      .reduce((sum, installment) => sum + Number(installment.amount || 0), 0)
+      .reduce((sum, installment) => sum + Math.round(Number(installment.amount || 0) * 100), 0) / 100
     // Permissões já foram checadas por quem abriu o modal: aqui só o estado.
     const o = res.data.order
     receivableStateOk.value = canReceiveRemaining({
