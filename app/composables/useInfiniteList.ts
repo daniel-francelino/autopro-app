@@ -35,6 +35,7 @@ export function useInfiniteList<T>(
   const hasMore = computed(() => items.value.length < total.value)
 
   let loadController: AbortController | null = null
+  let refreshQueued = false
 
   function isAbortError(err: unknown): boolean {
     if (err instanceof DOMException && err.name === 'AbortError') return true
@@ -82,7 +83,13 @@ export function useInfiniteList<T>(
    *   → merges results and writes items.value once
    */
   async function softRefresh() {
-    if (isSoftRefreshing.value || isLoading.value || isLoadingMore.value) return
+    if (isLoading.value) return // a carga inicial já traz dados novos
+    if (isSoftRefreshing.value || isLoadingMore.value) {
+      // Já há uma busca em curso que pode ter começado antes desta mudança: reexecuta ao terminar
+      // em vez de descartar o pedido (senão a listagem fica defasada).
+      refreshQueued = true
+      return
+    }
     isSoftRefreshing.value = true
     const pagesLoaded = Math.max(Math.ceil(items.value.length / PAGE_SIZE), 1)
     try {
@@ -95,6 +102,10 @@ export function useInfiniteList<T>(
       total.value = results[results.length - 1]?.total ?? total.value
     } finally {
       isSoftRefreshing.value = false
+    }
+    if (refreshQueued) {
+      refreshQueued = false
+      await softRefresh()
     }
   }
 

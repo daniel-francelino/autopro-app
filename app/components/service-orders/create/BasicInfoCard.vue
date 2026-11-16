@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import type { MasterProductItem } from '~/types/service-orders'
+import { PAYMENT_STATUS_COLOR, PAYMENT_STATUS_ICON, PAYMENT_STATUS_LABEL } from '~/utils/service-orders'
 
 interface MasterProductDisplay { name: string, description?: string | null }
 interface ClientRecord { id: string, name: string }
 interface VehicleRecord { id: string, brand: string | null, model: string | null, license_plate: string | null, client_id?: string | null }
 
-defineProps<{
+const props = defineProps<{
   number: string
   status: string
+  /** Só leitura: o status de pagamento é derivado dos recebimentos. Omitido na criação. */
+  paymentStatus?: string
   clientId: string
   vehicleId: string
   masterProductId: string
@@ -41,6 +44,8 @@ function vehicleLabel(v: VehicleRecord) {
   return [v.brand, v.model, v.license_plate].filter(Boolean).join(' - ') || '—'
 }
 
+const paymentStatusKey = computed(() => props.paymentStatus || 'pending')
+
 const statusOptions = [
   { label: 'Orçamento', value: 'estimate' },
   { label: 'Aberta', value: 'open' },
@@ -64,7 +69,7 @@ const statusOptions = [
     </template>
 
     <div class="space-y-4">
-      <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div class="grid grid-cols-1 gap-4 md:grid-cols-2" :class="{ 'lg:grid-cols-3': paymentStatus !== undefined }">
         <UFormField label="Número da OS">
           <UInput
             :model-value="number"
@@ -86,6 +91,19 @@ const statusOptions = [
             :search-input="false"
             @update:model-value="emit('update:status', String($event ?? ''))"
           />
+        </UFormField>
+
+        <!-- Somente leitura: não há como editar o status de pagamento por aqui -->
+        <UFormField v-if="paymentStatus !== undefined" label="Status de pagamento">
+          <div class="flex h-8 items-center">
+            <UBadge
+              :color="PAYMENT_STATUS_COLOR[paymentStatusKey] ?? 'neutral'"
+              :label="PAYMENT_STATUS_LABEL[paymentStatusKey] ?? paymentStatusKey"
+              :leading-icon="PAYMENT_STATUS_ICON[paymentStatusKey] ?? 'i-lucide-credit-card'"
+              variant="soft"
+              class="px-3 py-1"
+            />
+          </div>
         </UFormField>
       </div>
 

@@ -77,6 +77,13 @@ async function loadDetail(options: { silent?: boolean } = {}) {
 
 const refreshDetail = () => loadDetail({ silent: true })
 
+// Ação que pode alterar o que a listagem mostra (pagamento, comissão, status): atualiza o detalhe
+// em silêncio e avisa a página para fazer o soft-update das linhas.
+function refreshDetailAndList() {
+  void refreshDetail()
+  emit('updated')
+}
+
 watch(
   () => props.open,
   (opened) => {
@@ -96,7 +103,7 @@ const recalcOpen = ref(false)
 
 function onRecalcDone() {
   commissionsStale.value = false
-  refreshDetail()
+  refreshDetailAndList()
 }
 
 function close() {
@@ -546,7 +553,7 @@ defineExpose({ refreshNfseCard })
               :can-receive="canReceive"
               :can-cancel="canCancel"
               :can-delete-installment="canDeleteInstallment"
-              @changed="() => { refreshDetail(); emit('updated') }"
+              @changed="refreshDetailAndList"
             />
           </div>
 
@@ -579,8 +586,8 @@ defineExpose({ refreshNfseCard })
               :commissions="detail.commissions"
               :employees="detail.employees"
               :can-update="canUpdate"
-              @recalculated="refreshDetail"
-              @paid="refreshDetail"
+              @recalculated="refreshDetailAndList"
+              @paid="refreshDetailAndList"
             />
           </div>
 

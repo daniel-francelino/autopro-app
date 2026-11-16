@@ -1050,6 +1050,7 @@ async function submit() {
               v-model:master-product-id="form.master_product_id"
               v-model:entry-date="form.entry_date"
               v-model:expected-date="form.expected_date"
+              :payment-status="isEditMode ? (orderToEdit?.payment_status ?? 'pending') : undefined"
               :client-selected-label="selectedClientLabel"
               :vehicle-selected-label="selectedVehicleLabel"
               :selected-master-product="selectedMasterProduct"
