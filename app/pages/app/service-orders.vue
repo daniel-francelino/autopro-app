@@ -665,6 +665,7 @@ function onNfseIssued() {
     :can-delete-installment="canDeleteInstallment"
     :can-view-history="canViewHistory"
     @quote="openQuoteFromDetail"
+    @pdf="openPdfFromDetail"
     @edit="openEdit"
     @updated="forceReload"
     @deleted="() => { closeDetail(); forceReload() }"

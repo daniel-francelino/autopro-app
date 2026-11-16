@@ -24,6 +24,7 @@ const emit = defineEmits<{
   'updated': []
   'deleted': []
   'quote': [orderId: string]
+  'pdf': [orderId: string]
   'edit': [order: ServiceOrderRaw, clientLabel: string | null, vehicleLabel: string | null]
   'issue-nfse': [orderId: string]
   'completed': [orderId: string]
@@ -41,28 +42,49 @@ const historyRefreshKey = ref(0)
 // Corpo do detalhe reutilizado nos dois layouts (com/sem painel) sem duplicar o markup.
 const [DefineBody, ReuseBody] = createReusableTemplate()
 
-async function loadDetail() {
+// Recarregamento "silencioso": mantém o detalhe na tela e só escurece os cards financeiros
+// enquanto os dados novos chegam (em vez de trocar o modal inteiro por skeleton).
+const isRefreshing = ref(false)
+let loadSeq = 0
+
+async function loadDetail(options: { silent?: boolean } = {}) {
   if (!props.order) return
-  detail.value = null
-  isLoading.value = true
+  const silent = !!options.silent && !!detail.value
+  const seq = ++loadSeq
+  if (silent) {
+    isRefreshing.value = true
+  } else {
+    detail.value = null
+    isLoading.value = true
+  }
   try {
     const res = await $fetch<{ data: ServiceOrderDetailFull }>(`/api/service-orders/${props.order.id}`)
+    if (seq !== loadSeq) return // resposta antiga: uma carga mais nova já está em curso
     detail.value = res.data
     historyRefreshKey.value++
   } catch {
+    if (seq !== loadSeq) return
     toast.add({ title: 'Erro ao carregar detalhes', color: 'error' })
-    emit('update:open', false)
+    // Falha numa atualização silenciosa não derruba o modal: os dados anteriores continuam visíveis.
+    if (!silent) emit('update:open', false)
   } finally {
-    isLoading.value = false
+    if (seq === loadSeq) {
+      isLoading.value = false
+      isRefreshing.value = false
+    }
   }
 }
+
+const refreshDetail = () => loadDetail({ silent: true })
 
 watch(
   () => props.open,
   (opened) => {
     if (opened) loadDetail()
     else {
+      loadSeq++ // descarta respostas em voo
       detail.value = null
+      isRefreshing.value = false
       historyOpen.value = false
     }
   }
@@ -74,7 +96,7 @@ const recalcOpen = ref(false)
 
 function onRecalcDone() {
   commissionsStale.value = false
-  loadDetail()
+  refreshDetail()
 }
 
 function close() {
@@ -89,6 +111,11 @@ function requestEdit() {
     ? [vehicle.brand, vehicle.model, vehicle.license_plate].filter(Boolean).join(' - ') || null
     : null
   emit('edit', detail.value.order, detail.value.client?.name ?? null, vehicleLabel)
+}
+
+function requestPdf() {
+  if (!detail.value) return
+  emit('pdf', detail.value.order.id)
 }
 
 function requestQuote() {
@@ -125,7 +152,7 @@ async function advanceStatus() {
       emit('completed', orderId)
       return
     }
-    await loadDetail()
+    await refreshDetail()
     emit('updated')
   } catch (error: unknown) {
     const err = error as { data?: { statusMessage?: string } }
@@ -149,7 +176,7 @@ function openPaymentModal() {
 
 function onPaymentDone() {
   showPaymentModal.value = false
-  loadDetail()
+  refreshDetail()
   emit('updated')
 }
 
@@ -163,7 +190,7 @@ function openDownPaymentModal() {
 
 function onDownPaymentReceived() {
   showDownPaymentModal.value = false
-  loadDetail()
+  refreshDetail()
   emit('updated')
 }
 
@@ -177,7 +204,7 @@ function openExtraPaymentModal() {
 
 function onExtraPaymentReceived() {
   showExtraPaymentModal.value = false
-  loadDetail()
+  refreshDetail()
   emit('updated')
 }
 
@@ -193,7 +220,7 @@ async function confirmCancelPayment() {
     await $fetch(`/api/service-orders/${detail.value.order.id}/payment`, { method: 'DELETE' })
     toast.add({ title: 'Pagamento cancelado', color: 'success' })
     showCancelPaymentModal.value = false
-    await loadDetail()
+    await refreshDetail()
     emit('updated')
   } catch (error: unknown) {
     const err = error as { data?: { statusMessage?: string } }
@@ -219,7 +246,7 @@ async function confirmCancel(reason: string) {
     await $fetch(`/api/service-orders/${detail.value.order.id}/cancel`, { method: 'POST', body: { reason } })
     toast.add({ title: 'OS cancelada', color: 'success' })
     showCancelModal.value = false
-    await loadDetail()
+    await refreshDetail()
     emit('updated')
   } catch (error: unknown) {
     const err = error as { data?: { statusMessage?: string } }
@@ -449,6 +476,7 @@ defineExpose({ refreshNfseCard })
         :can-create="canCreate"
         :is-advancing="isAdvancing"
         :is-cancelling-payment="isCancellingPayment"
+        :is-refreshing="isRefreshing"
         :can-view-history="canViewHistory"
         :history-open="historyOpen"
         @close="close"
@@ -461,6 +489,7 @@ defineExpose({ refreshNfseCard })
         @delete="showDeleteModal = true"
         @duplicate="duplicate"
         @quote="requestQuote"
+        @pdf="requestPdf"
         @edit="requestEdit"
         @toggle-history="historyOpen = !historyOpen"
       />
@@ -495,22 +524,29 @@ defineExpose({ refreshNfseCard })
             :employees="detail.employees"
           />
 
-          <!-- Financial -->
-          <ServiceOrdersDetailOSFinancialCard
-            :order="detail.order"
-            :calculated-commission-amount="estimatedCommissionAmount"
-          />
+          <!-- Safety loading: só os blocos afetados por pagamento/comissão ficam em espera durante o refresh -->
+          <div
+            class="space-y-6 transition-opacity"
+            :class="isRefreshing ? 'pointer-events-none opacity-50' : ''"
+            :aria-busy="isRefreshing ? 'true' : 'false'"
+          >
+            <!-- Financial -->
+            <ServiceOrdersDetailOSFinancialCard
+              :order="detail.order"
+              :calculated-commission-amount="estimatedCommissionAmount"
+            />
 
-          <!-- Installments -->
-          <ServiceOrdersDetailOSInstallmentsCard
-            :installments="detail.installments"
-            :order-id="detail.order.id"
-            :can-update="canUpdate"
-            :can-receive="canReceive"
-            :can-cancel="canCancel"
-            :can-delete-installment="canDeleteInstallment"
-            @changed="() => { loadDetail(); emit('updated') }"
-          />
+            <!-- Installments -->
+            <ServiceOrdersDetailOSInstallmentsCard
+              :installments="detail.installments"
+              :order-id="detail.order.id"
+              :can-update="canUpdate"
+              :can-receive="canReceive"
+              :can-cancel="canCancel"
+              :can-delete-installment="canDeleteInstallment"
+              @changed="() => { refreshDetail(); emit('updated') }"
+            />
+          </div>
 
           <!-- Aviso: comissões possivelmente desatualizadas após edição -->
           <UAlert
@@ -529,16 +565,22 @@ defineExpose({ refreshNfseCard })
           />
 
           <!-- Responsibles -->
-          <ServiceOrdersDetailOSResponsiblesCard
-            :order-id="detail.order.id"
-            :order="detail.order"
-            :responsible-names="detail.responsibleNames"
-            :commissions="detail.commissions"
-            :employees="detail.employees"
-            :can-update="canUpdate"
-            @recalculated="loadDetail"
-            @paid="loadDetail"
-          />
+          <div
+            class="transition-opacity"
+            :class="isRefreshing ? 'pointer-events-none opacity-50' : ''"
+            :aria-busy="isRefreshing ? 'true' : 'false'"
+          >
+            <ServiceOrdersDetailOSResponsiblesCard
+              :order-id="detail.order.id"
+              :order="detail.order"
+              :responsible-names="detail.responsibleNames"
+              :commissions="detail.commissions"
+              :employees="detail.employees"
+              :can-update="canUpdate"
+              @recalculated="refreshDetail"
+              @paid="refreshDetail"
+            />
+          </div>
 
           <!-- NFS-e -->
           <ServiceOrdersNfseInfoCard

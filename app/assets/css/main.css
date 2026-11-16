@@ -15,6 +15,20 @@
   --ui-bg-accented: var(--ui-color-neutral-800);
 }
 
+/* Tailwind 4 não aplica mais cursor:pointer em botões: restaura o cursor de ação em todo o app. */
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  summary {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  [role="button"][aria-disabled="true"] {
+    cursor: not-allowed;
+  }
+}
+
 /* ─── PWA / Capacitor safe area support ─────────────────────────── */
 html {
   --safe-area-top: env(safe-area-inset-top, 0px);

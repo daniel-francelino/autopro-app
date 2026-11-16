@@ -22,6 +22,8 @@ const props = defineProps<{
   canCreate?: boolean
   isAdvancing?: boolean
   isCancellingPayment?: boolean
+  /** recarga silenciosa do detalhe em curso: bloqueia ações financeiras para evitar duplo clique */
+  isRefreshing?: boolean
   /** orders.history: o botão só existe no DOM com a permissão (sem disabled/tooltip) */
   canViewHistory?: boolean
   historyOpen?: boolean
@@ -38,6 +40,7 @@ const emit = defineEmits<{
   'delete': []
   'duplicate': []
   'quote': []
+  'pdf': []
   'edit': []
   'toggle-history': []
 }>()
@@ -116,6 +119,7 @@ const canEdit = computed(() =>
             icon="i-lucide-credit-card"
             color="success"
             size="sm"
+            :disabled="isRefreshing"
             @click="emit('pay')"
           />
 
@@ -127,6 +131,7 @@ const canEdit = computed(() =>
             color="info"
             variant="outline"
             size="sm"
+            :disabled="isRefreshing"
             @click="emit('down-payment')"
           />
 
@@ -138,6 +143,7 @@ const canEdit = computed(() =>
             color="info"
             variant="outline"
             size="sm"
+            :disabled="isRefreshing"
             @click="emit('extra-payment')"
           />
 
@@ -150,7 +156,22 @@ const canEdit = computed(() =>
             variant="outline"
             size="sm"
             :loading="isCancellingPayment"
+            :disabled="isRefreshing"
             @click="emit('cancel-payment')"
+          />
+
+          <!-- Histórico (logo à direita de "Cancelar pagamento") -->
+          <UButton
+            v-if="canViewHistory"
+            id="os-history-toggle"
+            label="Histórico"
+            icon="i-lucide-history"
+            color="neutral"
+            :variant="historyOpen ? 'soft' : 'outline'"
+            size="sm"
+            aria-controls="os-history-panel"
+            :aria-expanded="historyOpen ? 'true' : 'false'"
+            @click="emit('toggle-history')"
           />
 
           <!-- Avançar status -->
@@ -202,6 +223,18 @@ const canEdit = computed(() =>
             />
           </UTooltip>
 
+          <!-- Exportar PDF (mesmo da listagem: não existe para orçamento) -->
+          <UTooltip v-if="!isEstimate" text="Exportar PDF">
+            <UButton
+              icon="i-lucide-file-down"
+              color="neutral"
+              variant="ghost"
+              size="sm"
+              aria-label="Exportar PDF"
+              @click="emit('pdf')"
+            />
+          </UTooltip>
+
           <!-- Cancelar OS -->
           <UTooltip v-if="canCancel && !isCancelled" text="Cancelar OS">
             <UButton
@@ -223,19 +256,6 @@ const canEdit = computed(() =>
               @click="emit('delete')"
             />
           </UTooltip>
-
-          <UButton
-            v-if="canViewHistory"
-            id="os-history-toggle"
-            label="Histórico"
-            icon="i-lucide-history"
-            color="neutral"
-            :variant="historyOpen ? 'soft' : 'outline'"
-            size="sm"
-            aria-controls="os-history-panel"
-            :aria-expanded="historyOpen ? 'true' : 'false'"
-            @click="emit('toggle-history')"
-          />
         </div>
       </div>
     </div>
