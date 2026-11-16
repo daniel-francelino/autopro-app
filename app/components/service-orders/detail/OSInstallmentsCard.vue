@@ -60,12 +60,6 @@ const PAYMENT_METHOD_OPTIONS: { label: string, value: PaymentMethod }[] = [
   { label: 'Cheque', value: 'check' }
 ]
 
-const downPaymentTotal = computed(() =>
-  props.installments
-    .filter(installment => installment.kind === 'down_payment')
-    .reduce((sum, installment) => sum + Number(installment.amount || 0), 0)
-)
-
 // Total de parcelas numeradas do plano (para "Parcela 1 de 2"): o maior entre a contagem e o maior número.
 const numberedInstallmentsTotal = computed(() => {
   const numbered = props.installments.filter(i => i.kind !== 'down_payment' && i.kind !== 'extra')
@@ -331,14 +325,6 @@ async function confirmUndoReceipt() {
     </template>
 
     <div class="@container space-y-4">
-      <div
-        v-if="downPaymentTotal > 0"
-        class="flex items-center gap-2 rounded-lg border border-info/30 bg-info/5 px-3 py-2 text-sm"
-      >
-        <UIcon name="i-lucide-hand-coins" class="size-4 shrink-0 text-info" />
-        <span class="text-muted">Adiantamento recebido: <strong class="text-highlighted">{{ formatCurrency(downPaymentTotal) }}</strong></span>
-      </div>
-
       <div class="grid grid-cols-1 items-start gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
         <article
           v-for="installment in installments"

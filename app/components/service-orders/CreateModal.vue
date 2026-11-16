@@ -2,9 +2,6 @@
 import {
   formatCurrency,
   formatCommissionRuleSublabel,
-  PAYMENT_STATUS_COLOR,
-  PAYMENT_STATUS_ICON,
-  PAYMENT_STATUS_LABEL,
   STATUS_COLOR,
   STATUS_ICON,
   STATUS_LABEL,
@@ -118,21 +115,6 @@ const masterProductEditorProduct = ref<MasterProductItem | null>(null)
 const masterProductManagerOpen = ref(false)
 
 const isEditMode = computed(() => !!props.orderToEdit?.id)
-
-const paymentBadgeStatus = computed(() =>
-  isEditMode.value
-    ? (props.orderToEdit?.payment_status ?? 'pending')
-    : 'pending'
-)
-const paymentBadgeLabel = computed(
-  () => PAYMENT_STATUS_LABEL[paymentBadgeStatus.value] ?? 'Pagamento pendente'
-)
-const paymentBadgeColor = computed(
-  () => PAYMENT_STATUS_COLOR[paymentBadgeStatus.value] ?? 'neutral'
-)
-const paymentBadgeIcon = computed(
-  () => PAYMENT_STATUS_ICON[paymentBadgeStatus.value] ?? 'i-lucide-credit-card'
-)
 
 const appointmentPriorityBadge = computed(
   () =>
@@ -991,37 +973,26 @@ async function submit() {
     @update:open="emit('update:open', $event)"
   >
     <template #header>
-      <div class="flex w-full justify-between gap-4 p-4 lg:px-6 lg:py-5">
-        <div class="min-w-0 flex-1 space-y-4">
-          <div
-            class="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between"
-          >
-            <div class="space-y-1.5">
-              <p
-                class="font-semibold uppercase tracking-[0.22em] text-primary/80"
+      <!-- Mesmo esqueleto do header de detalhes (OSHeader.vue), sem as ações -->
+      <div class="relative flex w-full justify-between gap-4 p-4 pr-14 lg:px-6 lg:py-5 lg:pr-16">
+        <div class="flex min-w-0 flex-1 flex-col gap-1.5">
+          <p class="font-semibold uppercase tracking-[0.22em] text-primary/80">
+            {{ isEditMode ? "Editar Ordem de Serviço" : "Nova Ordem de Serviço" }}
+          </p>
+
+          <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+            <div class="flex flex-wrap items-center gap-3">
+              <h1
+                v-if="isEditMode"
+                class="text-xl font-bold leading-tight text-highlighted lg:text-2xl"
               >
-                {{
-                  isEditMode
-                    ? "Editar Ordem de Serviço"
-                    : "Nova Ordem de Serviço"
-                }}
-              </p>
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
+                #{{ form.number || orderToEdit?.number || "—" }}
+              </h1>
               <UBadge
                 :label="STATUS_LABEL[form.status] ?? 'Status'"
-                :leading-icon="
-                  STATUS_ICON[form.status] ?? 'i-lucide-circle-dot'
-                "
+                :leading-icon="STATUS_ICON[form.status] ?? 'i-lucide-circle-dot'"
                 :color="STATUS_COLOR[form.status] ?? 'neutral'"
                 variant="subtle"
-                class="px-3 py-1"
-              />
-              <UBadge
-                :color="paymentBadgeColor"
-                variant="outline"
-                :leading-icon="paymentBadgeIcon"
-                :label="paymentBadgeLabel"
                 class="px-3 py-1"
               />
               <UBadge
@@ -1043,11 +1014,15 @@ async function submit() {
             </div>
           </div>
         </div>
+
         <UButton
           icon="i-lucide-x"
           color="neutral"
           variant="ghost"
+          size="sm"
           square
+          aria-label="Fechar"
+          class="absolute right-3 top-4 lg:right-4 lg:top-5"
           @click="emit('update:open', false)"
         />
       </div>

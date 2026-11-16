@@ -149,6 +149,8 @@ async function advanceStatus() {
     if (res?.commissionsStale) commissionsStale.value = true
     toast.add({ title: 'Status atualizado', color: 'success' })
     if (nextStatus === 'completed') {
+      // A listagem precisa recarregar também neste caminho (o 'completed' só fecha o detalhe e abre o PDF).
+      emit('updated')
       emit('completed', orderId)
       return
     }
