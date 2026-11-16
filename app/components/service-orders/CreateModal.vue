@@ -733,6 +733,17 @@ async function onMasterProductDeleted(id: string) {
   }
 }
 
+// Agendamento é uma configuração da empresa (Configurações > Empresa).
+async function loadAutoAppointmentSetting() {
+  try {
+    const org = await $fetch<{ auto_create_appointment?: boolean | null }>('/api/organizations')
+    if (!props.open || isEditMode.value) return
+    form.create_appointment = org?.auto_create_appointment === true
+  } catch {
+    form.create_appointment = false
+  }
+}
+
 // ─── Watchers ─────────────────────────────────────────────────────────────────
 
 watch(
@@ -748,6 +759,7 @@ watch(
         backfillItemCategories()
       } else {
         loadNextNumber()
+        void loadAutoAppointmentSetting()
       }
     } else {
       nextNumberRequestId += 1
@@ -1087,11 +1099,11 @@ async function submit() {
             <ServiceOrdersCreateSettingsCard
               v-model:apply-taxes="form.apply_taxes"
               v-model:selected-tax-ids="form.selected_tax_ids"
-              v-model:create-appointment="form.create_appointment"
               v-model:appointment-date="form.appointment_date"
               v-model:appointment-time="form.appointment_time"
               v-model:appointment-priority="form.appointment_priority"
               v-model:appointment-notes="form.appointment_notes"
+              :create-appointment="form.create_appointment"
               :taxes-catalog="taxesCatalog"
               :selected-taxes="settingsSelectedTaxes"
               :total-taxes-amount="totalTaxesAmount"

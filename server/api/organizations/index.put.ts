@@ -6,6 +6,14 @@ import { recordAudit } from '../../utils/audit/record'
 
 const COMMISSION_RELEASE_MODES = ['proportional', 'full']
 
+// Configurações que alteram o comportamento do sistema e por isso são auditadas.
+const AUDITED_FIELDS = ['commission_release_mode', 'auto_create_appointment'] as const
+
+// Coluna booleana ausente/nula equivale a false.
+function normalizeAudited(field: string, value: unknown) {
+  return field === 'auto_create_appointment' ? value === true : value
+}
+
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
   await requireOrgPermission(authUser.id, 'settings.update', event)
@@ -36,7 +44,8 @@ export default defineEventHandler(async (event) => {
     'municipality_code',
     'initial_service_order_number',
     'notes',
-    'commission_release_mode'
+    'commission_release_mode',
+    'auto_create_appointment'
   ]
 
   const updates: Record<string, unknown> = {}
@@ -53,18 +62,26 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: 'Modo de liberação de comissão inválido' })
   }
 
-  // Read the current mode only when it is being changed, to audit before/after.
-  let previousMode: string | null = null
-  if (updates.commission_release_mode !== undefined) {
+  if (
+    updates.auto_create_appointment !== undefined
+    && typeof updates.auto_create_appointment !== 'boolean'
+  ) {
+    throw createError({ statusCode: 400, statusMessage: 'Valor inválido para agendamento automático' })
+  }
+
+  // Read current values only for audited fields being changed, to audit before/after.
+  const touchedAudited = AUDITED_FIELDS.filter(f => updates[f] !== undefined)
+  let previous: Record<string, unknown> | null = null
+  if (touchedAudited.length) {
     const { data: current, error: currentError } = await supabase
       .from('organizations')
-      .select('commission_release_mode')
+      .select(touchedAudited.join(','))
       .eq('id', organizationId)
       .single()
 
     if (currentError || !current)
       throw createError({ statusCode: 500, statusMessage: currentError?.message || 'Não foi possível ler a organização' })
-    previousMode = current.commission_release_mode
+    previous = current as unknown as Record<string, unknown>
   }
 
   updates.updated_by = authUser.email
@@ -79,13 +96,25 @@ export default defineEventHandler(async (event) => {
   if (error)
     throw createError({ statusCode: 500, statusMessage: error.message })
 
-  if (previousMode !== null && previousMode !== organization.commission_release_mode) {
-    recordAudit(event, {
-      resourceType: 'organization',
-      resourceId: organizationId,
-      before: { commission_release_mode: previousMode },
-      after: { commission_release_mode: organization.commission_release_mode }
-    })
+  if (previous) {
+    const before: Record<string, unknown> = {}
+    const after: Record<string, unknown> = {}
+    for (const field of touchedAudited) {
+      const was = normalizeAudited(field, previous[field])
+      const now = normalizeAudited(field, organization[field])
+      if (was !== now) {
+        before[field] = was
+        after[field] = now
+      }
+    }
+    if (Object.keys(after).length) {
+      recordAudit(event, {
+        resourceType: 'organization',
+        resourceId: organizationId,
+        before,
+        after
+      })
+    }
   }
 
   return organization

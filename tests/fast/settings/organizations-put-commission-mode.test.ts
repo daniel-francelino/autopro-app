@@ -89,6 +89,23 @@ describe('PUT organizations: commission_release_mode', () => {
     expect(changes).toContain('commission_release_mode')
   })
 
+  it('ORG-5b: audits auto_create_appointment before/after when it changes', async () => {
+    const { res, audit } = await put({ auto_create_appointment: true })
+    expect(res.status).toBe(200)
+    expect(audit.resourceType).toBe('organization')
+    const changes = JSON.stringify(audit.changes)
+    expect(changes).toContain('auto_create_appointment')
+    expect(changes).not.toContain('commission_release_mode')
+  })
+
+  it('ORG-5c: auto_create_appointment unchanged (false -> false) -> no audit; non-boolean -> 400', async () => {
+    const same = await put({ auto_create_appointment: false })
+    expect(same.res.status).toBe(200)
+    expect(same.audit.changes).toBeUndefined()
+    const bad = await put({ auto_create_appointment: 'yes' })
+    expect(bad.res.status).toBe(400)
+  })
+
   it('ORG-6: same value (full -> full) -> 200 and no audit', async () => {
     const { res, audit } = await put({ commission_release_mode: 'full' })
     expect(res.status).toBe(200)

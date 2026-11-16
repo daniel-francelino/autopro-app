@@ -55,7 +55,8 @@ const schema = z.object({
   fiscal_regime: z.string().optional().nullable(),
   logo_url: z.string().optional().nullable(),
   initial_service_order_number: z.number().int().min(1).optional().nullable(),
-  commission_release_mode: z.enum(['proportional', 'full']).optional()
+  commission_release_mode: z.enum(['proportional', 'full']).optional(),
+  auto_create_appointment: z.boolean().optional()
 })
 
 const commissionReleaseModeOptions = [
@@ -101,7 +102,8 @@ function fillForm(data: OrgData | null | undefined) {
     fiscal_regime: data.fiscal_regime ?? '',
     logo_url: data.logo_url ?? null,
     initial_service_order_number: data.initial_service_order_number ?? 1,
-    commission_release_mode: data.commission_release_mode === 'proportional' ? 'proportional' : 'full'
+    commission_release_mode: data.commission_release_mode === 'proportional' ? 'proportional' : 'full',
+    auto_create_appointment: data.auto_create_appointment === true
   })
 }
 
@@ -805,6 +807,32 @@ async function syncFiscalCompany(overrides: Record<string, unknown> = {}) {
             value-key="value"
             :disabled="!canUpdate"
             class="w-full sm:max-w-72"
+          />
+        </UFormField>
+
+        <UFormField
+          name="auto_create_appointment"
+          class="grid gap-2 mt-4"
+        >
+          <template #label>
+            <span class="inline-flex items-center gap-1.5">
+              Agendamento automático na OS
+              <UTooltip
+                :content="{ side: 'right' }"
+                :ui="{ content: 'h-auto max-w-xs whitespace-normal py-2' }"
+                text="Ao criar uma nova OS, pede data e horário e cria o agendamento automaticamente ao salvar."
+              >
+                <UIcon
+                  name="i-lucide-info"
+                  class="size-4 text-muted cursor-help"
+                  aria-label="Como funciona o agendamento automático"
+                />
+              </UTooltip>
+            </span>
+          </template>
+          <USwitch
+            v-model="form.auto_create_appointment"
+            :disabled="!canUpdate"
           />
         </UFormField>
       </UPageCard>
