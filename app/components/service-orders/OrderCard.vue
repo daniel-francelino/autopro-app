@@ -233,16 +233,6 @@ function initials(value: string | null | undefined) {
               />
             </UTooltip>
 
-            <UTooltip v-if="isEstimate" text="Orçamento">
-              <UButton
-                icon="i-lucide-file-text"
-                color="info"
-                variant="ghost"
-                size="sm"
-                @click="emit('quote', order)"
-              />
-            </UTooltip>
-
             <UTooltip v-if="canEdit" text="Editar OS">
               <UButton
                 icon="i-lucide-pencil"
@@ -265,13 +255,24 @@ function initials(value: string | null | undefined) {
               />
             </UTooltip>
 
-            <UTooltip v-if="!isEstimate" text="Exportar PDF">
+            <UTooltip v-if="!isEstimate" text="Exportar OS">
               <UButton
                 icon="i-lucide-file-down"
                 color="neutral"
                 variant="ghost"
                 size="sm"
                 @click="emit('pdf', order)"
+              />
+            </UTooltip>
+
+            <!-- Exportar orçamento (OS em orçamento) ou PDF da OS -->
+            <UTooltip v-if="isEstimate" text="Exportar orçamento">
+              <UButton
+                icon="i-lucide-file-down"
+                color="neutral"
+                variant="ghost"
+                size="sm"
+                @click="emit('quote', order)"
               />
             </UTooltip>
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { MasterProductItem } from '~/types/service-orders'
-import { PAYMENT_STATUS_COLOR, PAYMENT_STATUS_ICON, PAYMENT_STATUS_LABEL } from '~/utils/service-orders'
+import { PAYMENT_STATUS_COLOR, PAYMENT_STATUS_ICON, PAYMENT_STATUS_LABEL, STATUS_COLOR, STATUS_ICON, STATUS_LABEL } from '~/utils/service-orders'
 
 interface MasterProductDisplay { name: string, description?: string | null }
 interface ClientRecord { id: string, name: string }
@@ -46,15 +46,8 @@ function vehicleLabel(v: VehicleRecord) {
 
 const paymentStatusKey = computed(() => props.paymentStatus || 'pending')
 
-const statusOptions = [
-  { label: 'Orçamento', value: 'estimate' },
-  { label: 'Aberta', value: 'open' },
-  { label: 'Em andamento', value: 'in_progress' },
-  { label: 'Aguard. peça', value: 'waiting_for_part' },
-  { label: 'Concluída', value: 'completed' },
-  { label: 'Entregue', value: 'delivered' },
-  { label: 'Cancelada', value: 'cancelled' }
-]
+const statusOptions = ['estimate', 'open', 'in_progress', 'waiting_for_part', 'completed', 'delivered', 'cancelled']
+  .map(value => ({ value, label: STATUS_LABEL[value] ?? value }))
 </script>
 
 <template>
@@ -90,7 +83,24 @@ const statusOptions = [
             class="w-full"
             :search-input="false"
             @update:model-value="emit('update:status', String($event ?? ''))"
-          />
+          >
+            <template #default>
+              <UBadge
+                :color="STATUS_COLOR[status] ?? 'neutral'"
+                :label="STATUS_LABEL[status] ?? status"
+                :leading-icon="STATUS_ICON[status] ?? 'i-lucide-circle'"
+                variant="soft"
+              />
+            </template>
+            <template #item-label="{ item }">
+              <UBadge
+                :color="STATUS_COLOR[item.value] ?? 'neutral'"
+                :label="item.label"
+                :leading-icon="STATUS_ICON[item.value] ?? 'i-lucide-circle'"
+                variant="soft"
+              />
+            </template>
+          </USelectMenu>
         </UFormField>
 
         <!-- Somente leitura: não há como editar o status de pagamento por aqui -->
