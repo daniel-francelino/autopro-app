@@ -159,3 +159,134 @@ describe('D7: reconciliação ao concluir', () => {
     expect((r.body as { commissionsStale: boolean }).commissionsStale).toBe(false)
   })
 })
+
+describe('D7 (gates): recebido real, concorrência, salto de status, falha', () => {
+  const reversed = (amount: number) => ({ kind: 'down_payment', installment_number: 1, amount, status: 'pending' }) // adiantamento estornado
+  const warningsOf = (r: { body?: unknown }) => (r.body as { warnings: string[] }).warnings
+
+  it.each(['full', 'proportional'] as const)('F1: adiantamento estornado (linha pendente) + concluir (modo %s): sem flags, comissão nem evento', async (mode) => {
+    seed({}, [reversed(1000)])
+    fake.tables.organizations![0]!.commission_release_mode = mode
+    expect((await save({ status: 'completed' })).status).toBe(200)
+    expect(order().status).toBe('completed')
+    expect(Boolean(order().is_installment)).toBe(false)
+    expect(commission()).toBe(0)
+    expect(reconEvents()).toHaveLength(0)
+  })
+
+  it('F1: adiantamento parcialmente estornado (600 pago + extra 400 pendente; ou linha parcial): não reconcilia', async () => {
+    seed({}, [down(600), { kind: 'extra', installment_number: 2, amount: 400, status: 'pending' }])
+    await save({ status: 'completed' })
+    expect(Boolean(order().is_installment)).toBe(false)
+    expect(commission()).toBe(0)
+    expect(reconEvents()).toHaveLength(0)
+
+    seed({}, [{ kind: 'down_payment', installment_number: 1, amount: 1000, status: 'partial' }])
+    await save({ status: 'completed' })
+    expect(Boolean(order().is_installment)).toBe(false)
+    expect(commission()).toBe(0)
+    expect(reconEvents()).toHaveLength(0)
+  })
+
+  it('extra pago + down_payment pago somando o total: reconcilia (2 linhas)', async () => {
+    seed({}, [down(600), { kind: 'extra', installment_number: 2, amount: 400, status: 'paid' }])
+    await save({ status: 'completed' })
+    expect(order()).toMatchObject({ is_installment: true, installment_count: 2, payment_status: 'paid' })
+    expect(commission()).toBe(100)
+    expect(reconEvents()).toHaveLength(1)
+  })
+
+  it.each(['invoiced', 'delivered'] as const)('F4: salto in_progress -> %s com saldo zero reconcilia', async (status) => {
+    seed({}, [down(1000)])
+    expect((await save({ status })).status).toBe(200)
+    expect(order()).toMatchObject({ status, is_installment: true, payment_status: 'paid' })
+    expect(commission()).toBe(100)
+    expect(reconEvents()).toHaveLength(1)
+  })
+
+  it('F4: completed -> invoiced (já liberável) não reconcilia de novo', async () => {
+    seed({ status: 'completed' }, [down(1000)])
+    await save({ status: 'invoiced' })
+    expect(commission()).toBe(0)
+    expect(reconEvents()).toHaveLength(0)
+  })
+
+  it('F2: a conclusão grava a auditoria das comissões criadas (uma vez só, mesmo com D5 na requisição)', async () => {
+    seed({}, [down(1000)])
+    const calls: unknown[] = []
+    const mod = await import('../../../server/utils/audit/commission-changes')
+    const spy = vi.spyOn(mod, 'recordCommissionRecordChanges').mockImplementation((_e: unknown, changes: unknown) => { calls.push(changes) })
+    try {
+      await save({ status: 'completed', items: [{ ...item(1000), cost_price: 100 }] })
+    } finally { spy.mockRestore() }
+    expect(calls.filter(c => Array.isArray(c) && c.length > 0)).toHaveLength(1)
+  })
+
+  it('F5: falha em reconcilePaidOrder -> status muda, warning e nenhum evento conciliado', async () => {
+    seed({}, [down(1000)])
+    fake.failNext('organizations', 'org down')
+    const r = await save({ status: 'completed' })
+    expect(r.status).toBe(200)
+    expect(order().status).toBe('completed')
+    expect(warningsOf(r).join(' ')).toContain('Failed to reconcile payment on completion')
+    expect(reconEvents()).toHaveLength(0)
+    expect(commission()).toBe(0)
+  })
+
+  it('evento: chave inclui total e recebido; plano refeito com outros valores gera evento próprio', async () => {
+    seed({}, [down(1000)])
+    await save({ status: 'completed' })
+    await save({ status: 'in_progress' })
+    await save({ status: 'completed' })
+    expect(reconEvents()).toHaveLength(1)
+    expect(String(reconEvents()[0]!.idempotency_key)).toBe('payment_plan_reconciled_on_completion:o1:100000:100000')
+    await save({ status: 'in_progress' })
+    await save({ items: [item(1500)] })
+    fake.tables.service_order_installments!.push({ id: 'ix', organization_id: 'org-a', service_order_id: 'o1', kind: 'extra', installment_number: 2, amount: 500, status: 'paid', deleted_at: null })
+    await save({ status: 'completed' })
+    expect(reconEvents()).toHaveLength(2)
+  })
+
+  it('C: duas conclusões concorrentes: a segunda recebe 409 e há uma só comissão', async () => {
+    seed({ updated_at: 'u0' }, [down(1000)])
+    const real = fake.client.from.bind(fake.client)
+    let fired = false
+    ;(fake.client as unknown as { from: (t: string) => unknown }).from = (t: string) => {
+      const b = real(t) as { maybeSingle: () => Promise<unknown> }
+      if (t === 'service_orders' && !fired) {
+        const ms = b.maybeSingle.bind(b)
+        b.maybeSingle = async () => {
+          const res = await ms() // a requisição B leu a OS ainda em andamento
+          fired = true
+          expect((await save({ status: 'completed' })).status).toBe(200) // a requisição A conclui primeiro
+          order().updated_at = 'u1' // o trigger move updated_at
+          return res
+        }
+      }
+      return b
+    }
+    const second = await save({ status: 'completed' })
+    expect(second.status).toBe(409)
+    expect(second.error?.statusMessage).toContain('OS alterada')
+    expect(order().status).toBe('completed')
+    expect(fake.tables.employee_financial_records).toHaveLength(1)
+    expect(reconEvents()).toHaveLength(1)
+  })
+
+  it('reabrir + aumentar total + concluir: saldo > 0, flag órfã não bloqueia o process-payment do restante', async () => {
+    seed({}, [down(1000)])
+    await save({ status: 'completed' })
+    await save({ status: 'in_progress' })
+    await save({ items: [item(1500)] })
+    await save({ status: 'completed' })
+    expect(order()).toMatchObject({ status: 'completed', total_amount: 1500, payment_status: 'partial', is_installment: true, installment_count: 1 })
+    expect(reconEvents()).toHaveLength(1) // nada novo: saldo 500
+    expect(fake.tables.service_order_installments!.every(i => i.kind === 'down_payment')).toBe(true)
+    const r = await callHandler(PROCESS, fakeEvent({
+      method: 'POST', cookies, params: { id: 'o1' },
+      body: { paymentMethod: 'pix', bankAccountId: 'acc-a', installments: [{ kind: 'installment', amount: 500, status: 'paid', payment_method: 'pix' }] }
+    }))
+    expect(r.status).toBe(200)
+    expect(order().payment_status).toBe('paid')
+  })
+})

@@ -81,10 +81,21 @@ describe('D1 canReceiveRemaining (card, sem linhas)', () => {
     expect(canReceiveRemaining({ ...list, installmentsProgress: { paid: 1, total: 1 } })).toBe(true)
   })
 
-  it('parcela pendente ou flags de plano: esconde', () => {
+  it('parcela pendente: esconde (com ou sem flags)', () => {
     expect(canReceiveRemaining({ ...list, installmentsProgress: { paid: 1, total: 3 } })).toBe(false)
-    expect(canReceiveRemaining({ ...list, isInstallment: true })).toBe(false)
-    expect(canReceiveRemaining({ ...list, installmentCount: 2 })).toBe(false)
+    expect(canReceiveRemaining({ ...list, isInstallment: true, installmentCount: 3, installmentsProgress: { paid: 1, total: 3 } })).toBe(false)
+  })
+
+  it('flags de plano SEM parcela pendente (D7 seta com só o adiantamento pago; reabrir não zera): mostra', () => {
+    expect(canReceiveRemaining({ ...list, isInstallment: true, installmentCount: 1, installmentsProgress: { paid: 1, total: 1 } })).toBe(true)
+    expect(canReceiveRemaining({ ...list, isInstallment: true, installmentCount: 1 })).toBe(true)
+  })
+
+  it('reabrir + aumentar total + concluir: card e detalhe concordam (flag órfã, só down_payment pago)', () => {
+    const detail = { ...base, paymentStatus: 'partial', totalAmount: 1500, installments: [down(1000)], isInstallment: true, installmentCount: 1 }
+    const card = { ...base, paymentStatus: 'partial', totalAmount: 1500, installments: undefined, isInstallment: true, installmentCount: 1, installmentsProgress: { paid: 1, total: 1 } }
+    expect(canReceiveRemaining(detail)).toBe(true)
+    expect(canReceiveRemaining(card)).toBe(true)
   })
 
   it('totalAmount nulo ou 0: esconde', () => {
