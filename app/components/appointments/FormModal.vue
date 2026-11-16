@@ -319,15 +319,7 @@ async function remove() {
 
     <template #footer>
       <div class="flex items-center justify-between gap-2">
-        <UButton
-          v-if="isEditing && canDelete"
-          label="Excluir"
-          color="error"
-          variant="ghost"
-          :loading="isDeleting"
-          @click="remove"
-        />
-        <div class="ml-auto flex gap-2">
+        <div class="flex gap-2">
           <UButton
             label="Cancelar"
             color="neutral"
@@ -335,14 +327,22 @@ async function remove() {
             @click="emit('update:open', false)"
           />
           <UButton
-            v-if="!isEditing || canUpdate"
-            label="Salvar"
-            color="neutral"
-            :loading="isSaving"
-            :disabled="isSaving"
-            @click="save"
+            v-if="isEditing && canDelete"
+            label="Excluir"
+            color="error"
+            variant="ghost"
+            :loading="isDeleting"
+            @click="remove"
           />
         </div>
+        <UButton
+          v-if="!isEditing || canUpdate"
+          label="Salvar"
+          color="neutral"
+          :loading="isSaving"
+          :disabled="isSaving"
+          @click="save"
+        />
       </div>
     </template>
   </UModal>

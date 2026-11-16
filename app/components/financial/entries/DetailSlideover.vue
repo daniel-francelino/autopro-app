@@ -488,35 +488,37 @@ function linkedEntryStatus(status: string) {
 
     <!-- Footer -->
     <template #footer>
-      <div v-if="entry" class="flex justify-end gap-2">
+      <div v-if="entry" class="flex justify-between gap-2">
         <UButton
           label="Fechar"
           color="neutral"
           variant="ghost"
           @click="emit('update:open', false)"
         />
-        <UButton
-          v-if="hasRecurrence && futurePendingIds.length > 0"
-          label="Excluir esta e as futuras"
-          icon="i-lucide-calendar-x"
-          color="error"
-          variant="outline"
-          @click="emit('delete-future', futurePendingIds)"
-        />
-        <UButton
-          v-if="hasRecurrence"
-          label="Adicionar ocorrências"
-          icon="i-lucide-calendar-plus"
-          color="neutral"
-          variant="outline"
-          @click="emit('extend-recurrence', entry)"
-        />
-        <UButton
-          label="Editar lançamento"
-          icon="i-lucide-pencil"
-          color="neutral"
-          @click="emit('edit', entry)"
-        />
+        <div class="flex flex-wrap justify-end gap-2">
+          <UButton
+            v-if="hasRecurrence && futurePendingIds.length > 0"
+            label="Excluir esta e as futuras"
+            icon="i-lucide-calendar-x"
+            color="error"
+            variant="outline"
+            @click="emit('delete-future', futurePendingIds)"
+          />
+          <UButton
+            v-if="hasRecurrence"
+            label="Adicionar ocorrências"
+            icon="i-lucide-calendar-plus"
+            color="neutral"
+            variant="outline"
+            @click="emit('extend-recurrence', entry)"
+          />
+          <UButton
+            label="Editar lançamento"
+            icon="i-lucide-pencil"
+            color="neutral"
+            @click="emit('edit', entry)"
+          />
+        </div>
       </div>
     </template>
   </USlideover>

@@ -1097,7 +1097,7 @@ function formatCurrency(value: number) {
     </template>
 
     <template #footer>
-      <div class="flex justify-end gap-2">
+      <div class="flex justify-between gap-2 w-full">
         <UButton
           label="Cancelar"
           color="neutral"
@@ -1123,7 +1123,7 @@ function formatCurrency(value: number) {
     description="Deseja alterar somente este lançamento ou aplicar as alterações também para os próximos meses desta recorrência?"
   >
     <template #footer>
-      <div class="flex flex-col gap-2 w-full sm:flex-row sm:justify-end">
+      <div class="flex flex-col gap-2 w-full sm:flex-row sm:justify-between">
         <UButton
           label="Cancelar"
           color="neutral"
@@ -1131,19 +1131,21 @@ function formatCurrency(value: number) {
           :disabled="isSaving"
           @click="showRecurringDialog = false"
         />
-        <UButton
-          label="Somente este"
-          color="neutral"
-          variant="outline"
-          :loading="isSaving"
-          @click="confirmRecurringSingle"
-        />
-        <UButton
-          label="Este e os próximos"
-          color="neutral"
-          :loading="isSaving"
-          @click="confirmRecurringFuture"
-        />
+        <div class="flex flex-col gap-2 sm:flex-row">
+          <UButton
+            label="Somente este"
+            color="neutral"
+            variant="outline"
+            :loading="isSaving"
+            @click="confirmRecurringSingle"
+          />
+          <UButton
+            label="Este e os próximos"
+            color="neutral"
+            :loading="isSaving"
+            @click="confirmRecurringFuture"
+          />
+        </div>
       </div>
     </template>
   </UModal>

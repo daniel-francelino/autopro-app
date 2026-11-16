@@ -525,7 +525,7 @@ function certificateColor(val: string | null) {
     </template>
 
     <template #footer>
-      <div class="flex justify-end gap-2">
+      <div class="flex justify-between gap-2">
         <UButton variant="ghost" @click="showFormModal = false">
           Cancelar
         </UButton>
@@ -550,7 +550,7 @@ function certificateColor(val: string | null) {
       </p>
     </template>
     <template #footer>
-      <div class="flex justify-end gap-2">
+      <div class="flex justify-between gap-2">
         <UButton variant="ghost" @click="showDeleteModal = false">
           Cancelar
         </UButton>

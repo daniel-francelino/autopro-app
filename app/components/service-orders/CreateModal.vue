@@ -1128,9 +1128,9 @@ async function submit() {
 
     <template #footer>
       <div
-        class="flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-end lg:px-6"
+        class="flex w-full flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between lg:px-6"
       >
-        <div class="flex items-center justify-end gap-3">
+        <div class="flex w-full items-center justify-between gap-3">
           <UButton
             label="Cancelar"
             icon="i-lucide-x"

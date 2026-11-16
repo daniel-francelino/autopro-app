@@ -65,7 +65,7 @@ async function confirm() {
             class="w-full"
           />
         </UFormField>
-        <div class="flex justify-end gap-3">
+        <div class="flex justify-between gap-3 w-full">
           <UButton
             label="Voltar"
             color="neutral"

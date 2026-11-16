@@ -275,7 +275,7 @@ function formatCurrency(value: number | string | null | undefined) {
     </template>
 
     <template #footer>
-      <div class="flex w-full items-center justify-end gap-2">
+      <div class="flex w-full items-center justify-between gap-2">
         <UButton
           label="Cancelar"
           color="neutral"

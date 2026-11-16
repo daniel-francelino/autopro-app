@@ -48,7 +48,7 @@ function close() {
           </p>
         </slot>
 
-        <div class="flex justify-end gap-3">
+        <div class="flex justify-between gap-3 w-full">
           <UButton
             label="Cancelar"
             color="neutral"

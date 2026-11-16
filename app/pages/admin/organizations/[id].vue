@@ -566,7 +566,7 @@ const fiscal = computed(() => loaded.fiscal as { sync_status: AdminFiscalSyncSta
         </div>
       </template>
       <template #footer>
-        <div class="flex justify-end gap-2 w-full">
+        <div class="flex justify-between gap-2 w-full">
           <UButton
             color="neutral"
             variant="ghost"
@@ -596,7 +596,7 @@ const fiscal = computed(() => loaded.fiscal as { sync_status: AdminFiscalSyncSta
         />
       </template>
       <template #footer>
-        <div class="flex justify-end gap-2 w-full">
+        <div class="flex justify-between gap-2 w-full">
           <UButton
             color="neutral"
             variant="ghost"

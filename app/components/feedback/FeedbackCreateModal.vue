@@ -256,7 +256,7 @@ function onClose() {
           >
         </div>
 
-        <div class="flex justify-end gap-2 pt-2">
+        <div class="flex justify-between gap-2 pt-2 w-full">
           <UButton
             color="neutral"
             variant="ghost"

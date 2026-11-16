@@ -140,7 +140,7 @@ const dateStrategyOptions = computed(() => [
           <span class="text-base font-bold text-success">{{ formatCurrency(total) }}</span>
         </div>
 
-        <div class="flex justify-end gap-3">
+        <div class="flex justify-between gap-3 w-full">
           <UButton
             label="Cancelar"
             color="neutral"

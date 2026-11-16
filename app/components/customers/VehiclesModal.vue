@@ -358,7 +358,7 @@ function vehicleLabel(v: Vehicle): string {
       </div>
       <div
         v-else
-        class="flex w-full justify-end gap-2"
+        class="flex w-full justify-between gap-2"
       >
         <UButton
           label="Cancelar"
