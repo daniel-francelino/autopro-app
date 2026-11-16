@@ -82,29 +82,32 @@ describe('C1–C6: release proportional to amount received', () => {
     await run()
     expect(sum(records())).toBe(100)
   })
-  // Regra do dono (ajuste do C5 antigo "full libera tudo sem recebimento"): 'full' só libera 100% na criação do plano
-  // (process-payment) ou na conclusão com saldo zero (D7), que passam fullRelease; adiantamento/avulso/pagamento solto
-  // segue o recebido. Depois que o plano (linha installment) existe, o 100% permanece nas chamadas seguintes.
-  it('C5: "full" releases everything without receipt only for plan creation / zero-balance completion (fullRelease)', async () => {
+  // Regra do dono (ajuste do C5 antigo "full libera tudo sem recebimento"): em 'full' a comissão é ZERO até o plano
+  // existir; 100% quando existe linha `installment` ativa OU as linhas PAGAS cobrem o total. Adiantamento/avulso
+  // pagos antes do plano não geram comissão. O 100% depende só do estado lido na liberação (sem parâmetro do chamador).
+  it('C5: "full" without plan and without paid lines: zero commission', async () => {
     seed({ commission_release_mode: 'full' }, [{ status: 'pending', amount: 1000 }])
     await run()
     expect(sum(records())).toBe(0)
-    await run({ fullRelease: true })
-    expect(sum(records())).toBe(100)
   })
-  it('C5b: "full" with a paid down payment only (no plan, no fullRelease): proportional to what was received, not 100%', async () => {
+  it('C5b: "full" with a paid down payment only (no plan, not covering the total): zero, not 30 and not 100', async () => {
     seed({ commission_release_mode: 'full' }, [{ kind: 'down_payment', status: 'paid', amount: 300 }])
     await run()
-    expect(sum(records())).toBe(30)
+    expect(sum(records())).toBe(0)
+  })
+  it('C5e: "full" with PAID lines covering the total (zero-balance completion): 100%', async () => {
+    seed({ commission_release_mode: 'full' }, [{ kind: 'down_payment', status: 'paid', amount: 1000 }])
+    await run()
+    expect(sum(records())).toBe(100)
   })
   it('C5c: "full" with a plan already created (installment line) keeps 100% on later calls', async () => {
     seed({ commission_release_mode: 'full' }, [{ kind: 'installment', status: 'pending', amount: 1000 }])
     await run()
     expect(sum(records())).toBe(100)
   })
-  it('C5d: proportional mode ignores fullRelease', async () => {
+  it('C5d: proportional mode unchanged (300 of 1000 received = 30)', async () => {
     seed({ commission_release_mode: 'proportional' }, [{ kind: 'down_payment', status: 'paid', amount: 300 }])
-    await run({ fullRelease: true })
+    await run()
     expect(sum(records())).toBe(30)
   })
   it('C6: OS with total 0 generates no commission and no NaN', async () => {
@@ -130,9 +133,9 @@ describe('D4: comissão só é liberada com OS concluída', () => {
     await run()
     expect(records()).toHaveLength(0)
   })
-  it('modo "full" em OS concluída: libera o total (criação do plano / conclusão: fullRelease)', async () => {
-    seed({ commission_release_mode: 'full' }, [{ status: 'pending', amount: 1000 }])
-    await run({ fullRelease: true })
+  it('modo "full" em OS concluída: libera o total quando as linhas pagas cobrem o total (ou há plano)', async () => {
+    seed({ commission_release_mode: 'full' }, [{ status: 'paid', amount: 1000 }])
+    await run()
     expect(sum(records())).toBe(100)
   })
   it('OS concluída: libera normalmente (guard não bloqueia chamadas legítimas)', async () => {
@@ -516,5 +519,20 @@ describe('Known loose ends (KF-24 to KF-26) — the test describes the correct b
     seed({}, [{ status: 'paid', amount: 1000 }], [{ amount: 100, status: 'pending' }])
     await run()
     expect(sum(records())).toBe(0)
+  })
+})
+
+describe('DI-11-02: full sem plano não reduz comissão pendente em chamadas que só aumentam', () => {
+  it('pendente legada (100%) com só 300 pago: run automático mantém; allowReduction (estorno/exclusão) reduz', async () => {
+    seed({ commission_release_mode: 'full' }, [{ kind: 'down_payment', status: 'paid', amount: 300 }], [{ status: 'pending', amount: 100 }])
+    await run()
+    expect(sum(records())).toBe(100)
+    await run({ allowReduction: true })
+    expect(sum(records())).toBe(0)
+  })
+  it('proportional: o recálculo automático continua reduzindo (inalterado)', async () => {
+    seed({ commission_release_mode: 'proportional' }, [{ kind: 'down_payment', status: 'paid', amount: 300 }], [{ status: 'pending', amount: 100 }])
+    await run()
+    expect(sum(records())).toBe(30)
   })
 })

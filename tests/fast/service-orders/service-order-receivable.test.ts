@@ -5,6 +5,7 @@ import {
   type CanReceiveRemainingInput,
   type ReceivableInstallment
 } from '../../../app/utils/service-order-receivable'
+import { buildInstallmentsProgress } from '../../../server/utils/service-order-installments-progress'
 
 const base: CanReceiveRemainingInput = {
   canUpdate: true,
@@ -74,22 +75,21 @@ describe('D1 canReceiveRemaining (detalhe)', () => {
   })
 })
 
-describe('paridade card x detalhe (alocado = down_payment + extra de qualquer status)', () => {
-  const progressOf = (rows: Array<{ kind: string, status: string, amount: number }>) => {
-    const planPending = rows.filter(r => r.kind === 'installment' && r.status !== 'paid').length
-    const allocated = rows.filter(r => r.kind === 'down_payment' || r.kind === 'extra').reduce((s, r) => s + r.amount, 0)
-    return { paid: rows.filter(r => r.status === 'paid').length, total: rows.length, plan_pending: planPending, allocated }
-  }
-  const cases: Array<[string, Array<{ kind: string, status: string, amount: number }>, boolean]> = [
-    ['1000 pendente (estornado) = total: sem Receber', [{ kind: 'down_payment', status: 'pending', amount: 1000 }], false],
-    ['400 pago + 600 pendente = total: sem Receber', [{ kind: 'down_payment', status: 'paid', amount: 400 }, { kind: 'down_payment', status: 'pending', amount: 600 }], false],
-    ['300 pendente + total 1000: Receber (700)', [{ kind: 'down_payment', status: 'pending', amount: 300 }], true],
-    ['300 pago + total 1000: Receber', [{ kind: 'down_payment', status: 'paid', amount: 300 }], true],
-    ['plano pendente: sem Receber', [{ kind: 'down_payment', status: 'paid', amount: 300 }, { kind: 'installment', status: 'pending', amount: 700 }], false]
+describe('paridade card x detalhe (progresso gerado pela MESMA agregação do index.get.ts)', () => {
+  type R = { kind: string, status: string, amount: number }
+  const progressOf = (rows: R[]) => buildInstallmentsProgress(rows.map(r => ({ ...r, service_order_id: 'o1' }))).get('o1') ?? null
+  const cases: Array<[string, number, R[], boolean]> = [
+    ['1000 pendente (estornado) = total: sem Receber', 1000, [{ kind: 'down_payment', status: 'pending', amount: 1000 }], false],
+    ['400 pago + 600 pendente = total: sem Receber', 1000, [{ kind: 'down_payment', status: 'paid', amount: 400 }, { kind: 'down_payment', status: 'pending', amount: 600 }], false],
+    ['300 pendente + total 1000: Receber (700)', 1000, [{ kind: 'down_payment', status: 'pending', amount: 300 }], true],
+    ['300 pago + total 1000: Receber', 1000, [{ kind: 'down_payment', status: 'paid', amount: 300 }], true],
+    ['plano pendente: sem Receber', 1000, [{ kind: 'down_payment', status: 'paid', amount: 300 }, { kind: 'installment', status: 'pending', amount: 700 }], false],
+    ['[extra 300 pendente, installment 700 paga], partial: sem Receber (plano existe)', 1000, [{ kind: 'extra', status: 'pending', amount: 300 }, { kind: 'installment', status: 'paid', amount: 700 }], false],
+    ['plano todo pago + total aumentado: sem Receber (plano existe)', 1500, [{ kind: 'down_payment', status: 'paid', amount: 300 }, { kind: 'installment', status: 'paid', amount: 700 }], false]
   ]
-  it.each(cases)('%s', (_name, rows, expected) => {
-    const detail = { ...base, paymentStatus: 'partial', totalAmount: 1000, installments: rows }
-    const card = { ...base, paymentStatus: 'partial', totalAmount: 1000, installments: undefined, installmentsProgress: progressOf(rows) }
+  it.each(cases)('%s', (_name, total, rows, expected) => {
+    const detail = { ...base, paymentStatus: 'partial', totalAmount: total, installments: rows }
+    const card = { ...base, paymentStatus: 'partial', totalAmount: total, installments: undefined, installmentsProgress: progressOf(rows) }
     expect(canReceiveRemaining(detail)).toBe(expected)
     expect(canReceiveRemaining(card)).toBe(expected)
   })
@@ -138,6 +138,9 @@ function serverStateError(order: { status: string, total: number }, rows: Receiv
   const prior = Number(rows.filter(r => r.kind === 'down_payment' || r.kind === 'extra').reduce((s, r) => s + Number(r.amount || 0), 0).toFixed(2))
   const balanceDue = Number((order.total - prior).toFixed(2))
   if (balanceDue < -0.01) return 409
+  // Alocado cobre o total mas as linhas PAGAS não: 409 ("linha pendente ou parcial"); sem Receber nesse estado.
+  const paid = Number(rows.filter(r => (r.kind === 'down_payment' || r.kind === 'extra') && r.status === 'paid').reduce((s, r) => s + Number(r.amount || 0), 0).toFixed(2))
+  if (balanceDue <= 0.01 && Number((order.total - paid).toFixed(2)) > 0.01) return 409
   return null
 }
 

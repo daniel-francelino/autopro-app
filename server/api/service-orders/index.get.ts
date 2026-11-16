@@ -1,4 +1,5 @@
 import { defineEventHandler, getQuery } from 'h3'
+import { buildInstallmentsProgress } from '../../utils/service-order-installments-progress'
 import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
 import { requireOrgPermission } from '../../utils/require-org-permission'
@@ -75,21 +76,7 @@ export default defineEventHandler(async (event) => {
   const employeeNameById = new Map(employees.map(e => [e.id, e.name]))
   const masterProductNameById = new Map(masterProducts.map(p => [p.id, p.name]))
 
-  const installmentsByOrderId = new Map<string, { paid: number, total: number, plan_pending: number, allocated: number }>()
-  for (const inst of installments) {
-    const instOrderId = inst.service_order_id
-    if (!instOrderId) continue
-    const current = installmentsByOrderId.get(instOrderId) || { paid: 0, total: 0, plan_pending: 0, allocated: 0 }
-    current.total += 1
-    // Parcela de plano pendente (kind 'installment'; legado sem kind conta como plano). Adiantamento/avulso estornado não é plano.
-    // Alocado: adiantamento/avulso de qualquer status (mesma base de process-payment e do detalhe).
-    if (inst.kind === 'down_payment' || inst.kind === 'extra') current.allocated = Number((current.allocated + Number(inst.amount || 0)).toFixed(2))
-    if (String(inst.status).toLowerCase() !== 'paid' && (!inst.kind || inst.kind === 'installment')) current.plan_pending += 1
-    if (String(inst.status).toLowerCase() === 'paid') {
-      current.paid += 1
-    }
-    installmentsByOrderId.set(instOrderId, current)
-  }
+  const installmentsByOrderId = buildInstallmentsProgress(installments)
 
   const totalAll = orders.length
 

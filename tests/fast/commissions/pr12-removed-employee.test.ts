@@ -121,9 +121,9 @@ describe('PR-12: recolher pendente do funcionário removido da OS', () => {
   })
 
   describe('RM-08: recolhe nos três caminhos (geração full, liberação por recebimento, recálculo manual geral)', () => {
-    it('geração (modo full, sem recebimento; criação do plano = fullRelease)', async () => {
-      seed({ order: { commission_release_mode: 'full' }, paid: false, records: [{ amount: 100 }] })
-      await run({ fullRelease: true })
+    it('geração (modo full com linhas pagas cobrindo o total)', async () => {
+      seed({ order: { commission_release_mode: 'full' }, paid: true, records: [{ amount: 100 }] })
+      await run()
       expect(sum(live('e1'))).toBe(0)
       expect(sum(live('e2'))).toBe(50)
     })

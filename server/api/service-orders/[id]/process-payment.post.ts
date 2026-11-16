@@ -117,9 +117,12 @@ export default defineEventHandler(async (event) => {
     // pendente (ex.: adiantamento estornado), não há caixa: nada é reconciliado nem liberado.
     const paidDownPayments = sumPaidDownPayments(existingRows)
     if (roundMoney(totalAmount - paidDownPayments) > 0.01) {
+      const hasPartial = existingRows.some(row => (row.kind === 'down_payment' || row.kind === 'extra') && row.status === 'partial')
       throw createError({
         statusCode: 409,
-        statusMessage: 'O valor total já está lançado em uma linha pendente. Receba a linha pendente para concluir o pagamento.'
+        statusMessage: hasPartial
+          ? 'O valor total já está lançado em uma linha pendente ou parcial. Receba a linha pendente ou parcial para concluir o pagamento.'
+          : 'O valor total já está lançado em uma linha pendente. Receba a linha pendente para concluir o pagamento.'
       })
     }
     const commissionResult = await reconcilePaidOrder({ supabase, organizationId, orderId, currentMode: order.commission_release_mode ?? null, userEmail: authUser.email, history })
@@ -343,8 +346,7 @@ export default defineEventHandler(async (event) => {
     orderId,
     userEmail: authUser.email,
     triggeringInstallmentId: paidInstallmentIdsThisCall.length === 1 ? paidInstallmentIdsThisCall[0] : null,
-    history,
-    fullRelease: true
+    history
   })
 
   warnings.push(...commissionResult.warnings)

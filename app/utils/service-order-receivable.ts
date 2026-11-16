@@ -19,7 +19,7 @@ export type CanReceiveRemainingInput = {
   /** Sinais agregados (lista, que não traz kind nem valores das parcelas). */
   isInstallment?: boolean | null
   installmentCount?: number | null
-  installmentsProgress?: { paid: number, total: number, plan_pending?: number, allocated?: number } | null
+  installmentsProgress?: { paid: number, total: number, plan_count?: number, allocated?: number } | null
 }
 
 const EPSILON = 0.01
@@ -27,7 +27,7 @@ const EPSILON = 0.01
 /**
  * Existe plano quando há parcela kind==='installment' (extra e down_payment não são plano),
  * igual ao bloqueio 409 de process-payment. Com `installments` (detalhe) só as linhas decidem;
- * no card (lista sem linhas) vale só o progresso: existe parcela pendente (total > paid).
+ * no card (lista sem linhas) vale `installments_progress.plan_count > 0`.
  */
 export function hasInstallmentPlan(input: Pick<CanReceiveRemainingInput, 'installments' | 'isInstallment' | 'installmentCount' | 'installmentsProgress'>): boolean {
   if (input.installments) return input.installments.some(i => i.kind === 'installment')
@@ -35,8 +35,8 @@ export function hasInstallmentPlan(input: Pick<CanReceiveRemainingInput, 'instal
   // adiantamento pago, e reabrir não as zera). Um plano tem parcela pendente; adiantamento/avulso recebido vem pago.
   const progress = input.installmentsProgress
   if (!progress) return false
-  // O servidor informa as parcelas de plano pendentes (kind 'installment'); linha estornada de adiantamento/avulso não é plano.
-  if (typeof progress.plan_pending === 'number') return progress.plan_pending > 0
+  // O servidor informa a contagem de linhas 'installment' de qualquer status (plano existe se > 0), igual ao bloqueio de process-payment.
+  if (typeof progress.plan_count === 'number') return progress.plan_count > 0
   return progress.total > progress.paid
 }
 

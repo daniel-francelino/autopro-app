@@ -204,6 +204,7 @@ export default defineEventHandler(async (event) => {
   })
 
   const commissionResult = await releaseServiceOrderCommissions({
+    allowReduction: true,
     supabase,
     organizationId,
     orderId,

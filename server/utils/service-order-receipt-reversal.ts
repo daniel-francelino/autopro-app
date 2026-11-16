@@ -175,6 +175,7 @@ export async function reverseServiceOrderReceipt({
   })
 
   const commissionResult = await releaseServiceOrderCommissions({
+    allowReduction: true,
     supabase,
     organizationId,
     orderId,

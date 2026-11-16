@@ -102,8 +102,7 @@ export async function reconcilePaidOrder(params: {
   const { supabase, organizationId, orderId, currentMode, userEmail, history } = params
   await syncOrderReleaseModeFromOrg({ supabase, organizationId, orderId, currentMode, userEmail })
   await recalculateServiceOrderPaymentStatus({ supabase, organizationId, orderId, userEmail, history })
-  // fullRelease: criação do plano / conclusão com saldo zero é o único momento em que o modo 'full' libera 100%.
-  return releaseServiceOrderCommissions({ supabase, organizationId, orderId, userEmail, history, fullRelease: true })
+  return releaseServiceOrderCommissions({ supabase, organizationId, orderId, userEmail, history })
 }
 
 export type CompletionReconcileResult = {

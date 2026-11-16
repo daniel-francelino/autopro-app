@@ -655,12 +655,12 @@ describe('D2 complemento: teto, travas e erros de leitura', () => {
     expect((await extra('o1', { amount: 0.02, bankAccountId: 'acc-a' })).status).toBe(409)
     expect((await extra('o1', { amount: 0.01, bankAccountId: 'acc-a' })).status).toBe(200)
   })
-  // Ajuste (regra do dono): avulso em 'full' NÃO libera cheio; segue o recebido (100 de 1000 = 10). O 100% em 'full'
-  // só sai na criação do plano ou na conclusão com saldo zero (testes abaixo).
-  it('gate: extra with commission_release_mode full releases only the proportion received (not 100%)', async () => {
+  // Ajuste (regra do dono): em 'full', avulso/adiantamento pagos ANTES do plano não geram comissão (zero, nem 100% nem
+  // proporcional). O 100% só sai com o plano criado ou quando as linhas PAGAS cobrem o total (testes abaixo).
+  it('gate: extra with commission_release_mode full releases nothing before the plan (zero, not 100%)', async () => {
     seed({ commission_release_mode: 'full' }, 'full')
     expect((await extra('o1', { amount: 100, bankAccountId: 'acc-a' })).status).toBe(200)
-    expect(commission()).toBe(10)
+    expect(commission()).toBe(0)
   })
   it('regra full: down payment in full mode does not release 100%; creating the plan does', async () => {
     seed({ status: 'in_progress', commission_release_mode: 'full' }, 'full')
@@ -670,10 +670,10 @@ describe('D2 complemento: teto, travas e erros de leitura', () => {
     expect((await processPayment('o1', { paymentMethod: 'pix', bankAccountId: 'acc-a', installments: [{ amount: 700 }] })).status).toBe(200)
     expect(commission()).toBe(100) // criação do plano em full: 100%
   })
-  it('regra full: extra paid in full mode then plan creation releases the remaining up to 100%', async () => {
+  it('regra full: extra paid in full mode generates zero; plan creation then releases 100%', async () => {
     seed({ commission_release_mode: 'full' }, 'full')
     await extra('o1', { amount: 300, bankAccountId: 'acc-a' })
-    expect(commission()).toBe(30)
+    expect(commission()).toBe(0)
     expect((await processPayment('o1', { paymentMethod: 'pix', bankAccountId: 'acc-a', installments: [{ amount: 700 }] })).status).toBe(200)
     expect(commission()).toBe(100)
   })

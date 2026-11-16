@@ -64,4 +64,19 @@ describe('devedores: linha residual de OS com plano', () => {
     const items = await run()
     expect(items[0]!.totalOwed).toBe(1500)
   })
+
+  // DI-11-04: as linhas ativas são descontadas mesmo sem a flag is_installment.
+  it('adiantamento 1000 estornado (linha pendente) com is_installment=false: deve 1000, não 2000', async () => {
+    seed({ total_amount: 1000, is_installment: false, payment_status: 'pending' }, [{ kind: 'down_payment', amount: 1000, status: 'pending' }])
+    const items = await run()
+    expect(items).toHaveLength(1)
+    expect(items[0]!.totalOwed).toBe(1000)
+    expect(items[0]!.pendingItems.map(i => i.type)).toEqual(['installment'])
+  })
+
+  it('adiantamento pago sem plano (is_installment=false): desconta o recebido', async () => {
+    seed({ total_amount: 1000, is_installment: false, payment_status: 'partial' }, [{ kind: 'down_payment', amount: 300, status: 'paid' }])
+    const items = await run()
+    expect(items[0]!.totalOwed).toBe(700)
+  })
 })

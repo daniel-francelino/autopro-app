@@ -162,6 +162,7 @@ export default defineEventHandler(async (event) => {
     debtor.pendingItems.push(item)
   }
 
+  // Linhas ativas por OS (qualquer kind/status): descontadas do total, tenha ou não a flag is_installment.
   const installmentLinesByOrderId = new Map<string, number>()
   for (const line of installments) {
     const key = String(line?.service_order_id || '')
@@ -181,12 +182,11 @@ export default defineEventHandler(async (event) => {
     const dueInfo = getEligibleDueInfo(dueDate)
     if (!dueInfo) continue
 
-    // Com plano (is_installment) as parcelas pendentes já entram abaixo; só o que o plano não cobre
-    // (total - soma das linhas ativas, ex.: total aumentado depois do recebimento) entra aqui como residual.
+    // Linhas ativas (pagas ou pendentes) já são contadas: as pendentes entram abaixo, as pagas já foram recebidas.
+    // Aqui entra só o residual não coberto por elas (total - soma das linhas); sem linhas, o total.
     let amount = toNumber(order?.total_amount, 0)
-    if (order?.is_installment) {
-      const allocated = installmentLinesByOrderId.get(String(order.id)) || 0
-      amount = Number((amount - allocated).toFixed(2))
+    if (installmentLinesByOrderId.has(String(order.id))) {
+      amount = Number((amount - (installmentLinesByOrderId.get(String(order.id)) || 0)).toFixed(2))
       if (amount <= 0.01) continue
     }
     addPendingItem(clientId, {
