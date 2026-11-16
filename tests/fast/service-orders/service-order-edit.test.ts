@@ -61,7 +61,8 @@ function seed(over: Record<string, unknown> = {}) {
     financial_transactions: [],
     financial_categories: [],
     employee_financial_records: [],
-    appointments: []
+    appointments: [],
+    service_order_events: []
   })
 }
 
@@ -198,6 +199,28 @@ describe('COM-4 B4/B5/B6: totais, payment_status e status no servidor', () => {
     receive(300, 300)
     await save('o1', { discount: 1 })
     expect(order().payment_status).toBe('partial')
+  })
+  // P2a (plano recebimento OS, D7): sinal = total + conclusão pelo botão (POST só com status). Com D7 a conclusão
+  // reconcilia sozinha: flags do plano, comissão integral (modos full e proportional) e evento de histórico.
+  it.each(['full', 'proportional'] as const)('P2a: sinal 1000 = total 1000 + concluir (modo %s): paid, plano marcado, comissão liberada e evento gravado', async (mode) => {
+    seed({ status: 'in_progress', commission_release_mode: mode })
+    const r = await callHandler('server/api/service-orders/[id]/down-payment.post.ts', fakeEvent({
+      method: 'POST', cookies, params: { id: 'o1' }, body: { amount: 1000, bankAccountId: 'acc-a', paymentMethod: 'pix' }
+    }))
+    expect(r.status).toBe(200)
+    expect(order().payment_status).toBe('paid')
+    expect(commission()).toBe(0) // em OS aberta nada é liberado
+    expect((await save('o1', { status: 'completed' })).status).toBe(200)
+    expect(order().status).toBe('completed')
+    expect(order().payment_status).toBe('paid')
+    const insts = fake.tables.service_order_installments!.filter(i => !i.deleted_at)
+    expect(insts).toHaveLength(1) // nenhuma parcela nova: a linha down_payment paga já é o plano
+    expect(insts[0]).toMatchObject({ kind: 'down_payment', status: 'paid', amount: 1000 })
+    expect(order()).toMatchObject({ is_installment: true, installment_count: 1 })
+    expect(commission()).toBe(100) // 10% de 1000, integral nos dois modos
+    const ev = fake.tables.service_order_events!.filter(e => e.event_type === 'payment.plan_reconciled_on_completion')
+    expect(ev).toHaveLength(1)
+    expect(ev[0]).toMatchObject({ visibility: 'financial', category: 'payment' })
   })
   it('B5: transação excluída/estornada ou de outra org não conta; não mexe no plano de parcelas', async () => {
     receive(1000, 1000)

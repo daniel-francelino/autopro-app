@@ -62,6 +62,7 @@ const route = useRoute()
 const router = useRouter()
 
 const canRead = computed(() => workshop.can(ActionCode.CUSTOMERS_READ))
+const canReadOrders = computed(() => canShowOrderHistory(workshop.can(ActionCode.ORDERS_READ)))
 const canCreate = computed(() => workshop.can(ActionCode.CUSTOMERS_CREATE))
 const canUpdate = computed(() => workshop.can(ActionCode.CUSTOMERS_UPDATE))
 const canDelete = computed(() => workshop.can(ActionCode.CUSTOMERS_DELETE))
@@ -623,7 +624,7 @@ function openHistoryModal(client: Client) {
                     @click="openVehiclesModal(row.original as Client)"
                   />
                 </UTooltip>
-                <UTooltip text="Histórico financeiro">
+                <UTooltip v-if="canReadOrders" text="Histórico financeiro">
                   <UButton
                     icon="i-lucide-dollar-sign"
                     color="neutral"
@@ -692,7 +693,7 @@ function openHistoryModal(client: Client) {
                             @click="openVehiclesModal(client as Client)"
                           />
                         </UTooltip>
-                        <UTooltip text="Histórico financeiro">
+                        <UTooltip v-if="canReadOrders" text="Histórico financeiro">
                           <UButton
                             icon="i-lucide-dollar-sign"
                             color="neutral"

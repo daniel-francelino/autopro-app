@@ -189,7 +189,7 @@ function onPaymentDone() {
   emit('updated')
 }
 
-// ─── Down payment (sinal) ───────────────────────────────────────────────────────
+// ─── Down payment (adiantamento) ───────────────────────────────────────────────────────
 
 const showDownPaymentModal = ref(false)
 
@@ -203,7 +203,7 @@ function onDownPaymentReceived() {
   emit('updated')
 }
 
-// ─── Extra payment (avulso) ─────────────────────────────────────────────────────
+// ─── Extra payment (fora do plano) ─────────────────────────────────────────────────────
 
 const showExtraPaymentModal = ref(false)
 
@@ -475,6 +475,7 @@ defineExpose({ refreshNfseCard })
       <ServiceOrdersDetailOSHeader
         v-else-if="detail"
         :order="detail.order"
+        :installments="detail.installments"
         :client="detail.client"
         :responsible-names="detail.responsibleNames"
         :employees="detail.employees"
@@ -625,14 +626,14 @@ defineExpose({ refreshNfseCard })
     @paid="onPaymentDone"
   />
 
-  <!-- Down Payment (sinal) Modal -->
+  <!-- Down Payment (adiantamento) Modal -->
   <ServiceOrdersDownPaymentModal
     v-model:open="showDownPaymentModal"
     :order="orderProxy"
     @received="onDownPaymentReceived"
   />
 
-  <!-- Extra Payment (avulso) Modal -->
+  <!-- Extra Payment (fora do plano) Modal -->
   <ServiceOrdersExtraPaymentModal
     v-model:open="showExtraPaymentModal"
     :order="orderProxy"

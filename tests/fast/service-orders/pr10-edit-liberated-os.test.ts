@@ -176,6 +176,64 @@ describe('P10-04/05: edição com comissão liberada', () => {
   })
 })
 
+// D5 (KF-38): edição com recebimento e OS em status liberável recalcula as comissões PENDENTES; pagas nunca mudam.
+describe('D5: recálculo automático das pendentes ao editar', () => {
+  const paidInstallment = (amount: number) => ({ id: 'i1', organization_id: 'org-a', service_order_id: 'o1', status: 'paid', amount, deleted_at: null })
+  const efr = () => (fake.tables[EFR] ?? []).filter(r => r.service_order_id === 'o1' && r.organization_id === 'org-a')
+  const byId = (id: string) => fake.tables[EFR]!.find(r => r.id === id)
+
+  it('D5-1: itens reduzidos (recebido 100%): pendente reduzida, paga intacta, sem aviso nem stale', async () => {
+    fake.tables.service_order_installments = [paidInstallment(1000)]
+    const r = await save('o1', { items: [item(500)], discount: 0 })
+    const body = r.body as Record<string, unknown>
+    expect(r.status).toBe(200)
+    expect(byId('c1')!.amount).toBe(10)
+    expect(byId('c2')).toMatchObject({ amount: 40, status: 'paid' })
+    expect(body.warnings).toEqual([])
+    expect(body.commissionsStale).toBe(false)
+  })
+  it('D5-2: redução abaixo do já pago: pendente recolhida, paga intacta, aviso de conciliação e stale=true (+ notificação)', async () => {
+    fake.tables.service_order_installments = [paidInstallment(1000)]
+    const r = await save('o1', { items: [item(200)] })
+    const body = r.body as Record<string, unknown>
+    expect(byId('c1')).toBeUndefined()
+    expect(byId('c2')).toMatchObject({ amount: 40, status: 'paid' })
+    expect((body.warnings as string[]).some(w => w.includes('Requer reconciliação manual'))).toBe(true)
+    expect(body.commissionsStale).toBe(true)
+    expect(notifs().length).toBeGreaterThan(0)
+  })
+  it('D5-3: aumento do total: gera pendente adicional para o delta; paga intacta', async () => {
+    fake.tables.service_order_installments = [paidInstallment(2000)]
+    await save('o1', { items: [item(2000)], discount: 0 })
+    expect(byId('c2')).toMatchObject({ amount: 40, status: 'paid' })
+    expect(byId('c1')!.amount).toBe(60)
+    expect(efr().filter(r => r.status === 'pending').reduce((a, r) => a + Number(r.amount), 0)).toBe(160)
+  })
+  it('D5-4: OS aberta com recebimento: nenhuma comissão criada ou alterada; stale como antes', async () => {
+    seed({ withCommissions: false })
+    order().status = 'open'
+    fake.tables.service_order_installments = [paidInstallment(1000)]
+    const r = await save('o1', { items: [item(2000)] })
+    expect(r.status).toBe(200)
+    expect(efr()).toHaveLength(0)
+  })
+  it('D5-5: OS concluída sem recebimento: comissões intactas (comportamento anterior)', async () => {
+    const before = JSON.stringify(fake.tables[EFR])
+    await save('o1', { items: [item(2000)] })
+    expect(JSON.stringify(fake.tables[EFR])).toBe(before)
+  })
+  it('D5-6: falha no recálculo não derruba a edição: 200, OS salva, warning, stale por fallback', async () => {
+    seed({ withCommissions: false })
+    fake.tables.service_order_installments = [paidInstallment(1000)]
+    fake.failNext(EFR, 'boom', { op: 'insert' })
+    const r = await save('o1', { items: [item(2000)], notes: 'salva' })
+    const body = r.body as Record<string, unknown>
+    expect(r.status).toBe(200)
+    expect(order().notes).toBe('salva')
+    expect((body.warnings as string[]).some(w => w.startsWith('Failed to recalculate commissions'))).toBe(true)
+  })
+})
+
 describe('P10-06..P10-12: notificação no sistema', () => {
   it('P10-06: atendente sem financial.* edita (200) e a notificação é criada', async () => {
     const r = await save('o1', { notes: 'nova' })

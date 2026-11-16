@@ -17,6 +17,10 @@ export enum ActionCode {
   ORDERS_CORRECT = 'orders.correct',
   ORDERS_PAY = 'orders.pay',
   ORDERS_HISTORY = 'orders.history',
+  ORDERS_RECEIVE = 'orders.receive',
+  ORDERS_REVERSE_PAYMENT = 'orders.reverse_payment',
+  ORDERS_DELETE_INSTALLMENT = 'orders.delete_installment',
+  ORDERS_VIEW_FINANCIALS = 'orders.view_financials',
 
   PRODUCTS_CREATE = 'products.create',
   PRODUCTS_READ = 'products.read',

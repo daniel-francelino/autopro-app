@@ -373,10 +373,14 @@ describe('comissão manual via rota generate-commissions (F1 coberta no util; aq
   // Cada chamada é uma requisição distinta (o fake agora respeita upsert ignoreDuplicates na chave idempotente).
   let genRid = 0
   const gen = (body: Row) => call(GEN, { id: 'oA', body, rid: `55555555-5555-4555-8555-55555555550${++genRid}` })
-  const seedManual = () => seed({
-    service_order_installments: [{ id: 'ip', organization_id: 'org-a', service_order_id: 'oA', amount: 500, status: 'paid', deleted_at: null }],
-    employee_financial_records: [pending(1, 20), pending(2, 10)]
-  })
+  const seedManual = () => {
+    seed({
+      service_order_installments: [{ id: 'ip', organization_id: 'org-a', service_order_id: 'oA', amount: 500, status: 'paid', deleted_at: null }],
+      employee_financial_records: [pending(1, 20), pending(2, 10)]
+    })
+    // D4: o recálculo manual de comissão só roda em OS concluída.
+    for (const o of fake.tables.service_orders as Row[]) if (o.id === 'oA') o.status = 'completed'
+  }
   it('employeeId+reason: 1 commission.recalculated (de→para, justificativa), visibilidade commission, sem released', async () => {
     seedManual()
     const r = await gen({ employeeId: 'e1', reason: 'ajuste do gerente' })

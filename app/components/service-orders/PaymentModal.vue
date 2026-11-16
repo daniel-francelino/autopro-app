@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ServiceOrder } from '~/types/service-orders'
 import type { BankAccountItem, PaymentMethod, PaymentTerminalItem } from '~/types/financial'
+import { canReceiveRemaining } from '~/utils/service-order-receivable'
 
 type PaymentMethodOption = { label: string, value: PaymentMethod, icon: string }
 type InstallmentStatus = 'paid' | 'pending'
@@ -26,7 +27,8 @@ const emit = defineEmits<{
   'paid': []
 }>()
 
-type DetailInstallment = { kind: string, amount: number | string | null }
+type DetailInstallment = { kind: string, status: string | null, amount: number | string | null }
+type DetailOrder = { status: string, payment_status: string | null, total_amount: number | string | null }
 
 const toast = useToast()
 const isSaving = ref(false)
@@ -34,6 +36,8 @@ const isLoadingOptions = ref(false)
 const bankAccounts = ref<BankAccountItem[]>([])
 const paymentTerminals = ref<PaymentTerminalItem[]>([])
 const priorDownPaymentsTotal = ref(0)
+// Estado atual vindo do GET /:id; false => a regra do servidor recusaria (sem chamar a API).
+const receivableStateOk = ref(true)
 
 const PAYMENT_METHOD_OPTIONS: PaymentMethodOption[] = [
   { label: 'Pix', value: 'pix', icon: 'i-lucide-qr-code' },
@@ -87,9 +91,9 @@ const commissionModeLabel = computed(() => {
 const rows = ref<PlanRow[]>([])
 
 const orderTotalAmount = computed(() => Number(props.order?.total_amount || 0))
-// Down payments (sinal) received before the order was completed are netted
+// Down payments (adiantamento) received before the order was completed are netted
 // out here. The total can still have changed since then, so this can be
-// zero (sinal already covers everything) or even negative (scope shrank —
+// zero (adiantamento already covers everything) or even negative (scope shrank —
 // handled as its own blocking state, see balanceDueIsNegative).
 const balanceDue = computed(() => Number((orderTotalAmount.value - priorDownPaymentsTotal.value).toFixed(2)))
 const balanceDueIsNegative = computed(() => balanceDue.value < -0.01)
@@ -241,14 +245,27 @@ async function loadPriorDownPayments() {
   if (!props.order) return
 
   try {
-    const res = await $fetch<{ data: { installments: DetailInstallment[], commissions?: unknown[] } }>(`/api/service-orders/${props.order.id}`)
+    const res = await $fetch<{ data: { order: DetailOrder, installments: DetailInstallment[], commissions?: unknown[] } }>(`/api/service-orders/${props.order.id}`)
     orderHasReleasedCommission.value = (res.data.commissions?.length ?? 0) > 0
-    priorDownPaymentsTotal.value = (res.data.installments || [])
-      .filter(installment => installment.kind === 'down_payment')
+    const installments = res.data.installments || []
+    // Mesma soma do servidor (down_payment + extra), sem filtrar por status.
+    priorDownPaymentsTotal.value = installments
+      .filter(installment => installment.kind === 'down_payment' || installment.kind === 'extra')
       .reduce((sum, installment) => sum + Number(installment.amount || 0), 0)
+    // Permissões já foram checadas por quem abriu o modal: aqui só o estado.
+    const o = res.data.order
+    receivableStateOk.value = canReceiveRemaining({
+      canUpdate: true,
+      canReceive: true,
+      status: o.status,
+      paymentStatus: o.payment_status,
+      totalAmount: o.total_amount,
+      installments
+    })
   } catch {
     priorDownPaymentsTotal.value = 0
     orderHasReleasedCommission.value = false
+    receivableStateOk.value = true
   }
 }
 
@@ -300,6 +317,7 @@ watch(() => props.open, async (open) => {
 
   resetForm()
   priorDownPaymentsTotal.value = 0
+  receivableStateOk.value = true
   await Promise.all([loadReferenceData(), loadPriorDownPayments()])
   rebuildRows()
 })
@@ -331,6 +349,11 @@ function formatCurrency(value: number | string | null | undefined) {
 
 async function save() {
   if (!props.order || isSaving.value) return
+
+  if (!receivableStateOk.value) {
+    toast.add({ title: 'Esta OS não tem mais saldo a receber por aqui', description: 'Atualize a tela e confira o estado do pagamento.', color: 'warning' })
+    return
+  }
 
   if (balanceDueIsNegative.value) {
     toast.add({ title: 'O adiantamento recebido é maior que o valor final da OS', description: 'Cancele o pagamento registrado e devolva a diferença ao cliente antes de continuar.', color: 'error' })
@@ -428,7 +451,7 @@ async function save() {
               </div>
               <div class="rounded-xl border border-default bg-default px-3 py-2">
                 <p class="text-[11px] uppercase tracking-wide text-muted">
-                  {{ priorDownPaymentsTotal > 0 ? 'Saldo a receber' : 'Condição' }}
+                  {{ priorDownPaymentsTotal > 0 ? 'Restante a receber' : 'Condição' }}
                 </p>
                 <p class="mt-1 font-medium text-highlighted">
                   {{ priorDownPaymentsTotal > 0 ? formatCurrency(balanceDue) : conditionLabel }}
@@ -436,6 +459,10 @@ async function save() {
               </div>
             </div>
           </div>
+        </div>
+
+        <div v-if="!receivableStateOk && !balanceDueIsNegative" class="rounded-xl border border-warning/30 bg-warning/5 p-4 text-sm text-warning">
+          Esta OS não tem saldo a receber por aqui (já quitada, com plano de parcelas ou fora do estado de recebimento). Feche e atualize a tela.
         </div>
 
         <div v-if="balanceDueIsNegative" class="rounded-xl border border-error/30 bg-error/5 p-4 text-sm text-error">
@@ -455,7 +482,7 @@ async function save() {
             </div>
           </div>
 
-          <div v-if="balanceDueIsSettled" class="rounded-xl border border-success/30 bg-success/5 p-4 text-sm text-success">
+          <div v-if="balanceDueIsSettled && receivableStateOk" class="rounded-xl border border-success/30 bg-success/5 p-4 text-sm text-success">
             O adiantamento já recebido cobre o valor total da OS. Confirme para concluir o pagamento — nenhum valor adicional será cobrado.
           </div>
 
@@ -556,7 +583,7 @@ async function save() {
                 :class="rowsMatch ? 'border-success/30 bg-success/5' : 'border-error/30 bg-error/5'"
               >
                 <div class="flex flex-wrap items-center gap-4">
-                  <span class="text-muted">Saldo a receber: <strong class="text-highlighted">{{ formatCurrency(balanceDue) }}</strong></span>
+                  <span class="text-muted">Restante a receber: <strong class="text-highlighted">{{ formatCurrency(balanceDue) }}</strong></span>
                   <span class="text-muted">Total das linhas: <strong :class="rowsMatch ? 'text-success' : 'text-error'">{{ formatCurrency(rowsTotal) }}</strong></span>
                   <span class="text-muted">Pago agora: <strong class="text-highlighted">{{ paidRowsCount }}</strong></span>
                 </div>
@@ -645,7 +672,7 @@ async function save() {
           :label="balanceDueIsSettled ? 'Confirmar' : 'Registrar pagamento'"
           color="success"
           :loading="isSaving"
-          :disabled="isSaving || isLoadingOptions || balanceDueIsNegative"
+          :disabled="isSaving || isLoadingOptions || balanceDueIsNegative || !receivableStateOk"
           @click="save"
         />
       </div>

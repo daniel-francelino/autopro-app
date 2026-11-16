@@ -300,7 +300,7 @@ Conta nova por teste; a invariante de caixa fecha todos eles (**P0**).
 | OS-G-01 | **Receber sinal** | OS aberta → *Receber sinal* → valor, conta, forma | Toast *Sinal registrado com sucesso*; parcela de sinal criada; saldo +sinal; OS `partial` | P0 | 🟡 |
 | OS-G-02 | Sinal sem valor ou sem conta | Valor 0 / sem conta | Toasts *Informe um valor de sinal maior que zero* / *Selecione a conta bancária* | P1 | ⬜ |
 | OS-G-03 | Sinal maior que o total | Sinal > total da OS | **Caracterizar** (recusa ou aceita); saldo nunca diverge | P0 | ⬜ |
-| OS-G-04 | Sinal e depois plano | Sinal 300 → concluir → *Receber* o restante | Plano considera o sinal; soma fecha o total; `paid` só ao quitar | P0 | ⬜ |
+| OS-G-04 | Sinal e depois plano | Sinal 300 → concluir → *Receber* o restante | Plano considera o sinal; soma fecha o total; `paid` só ao quitar | P0 | ⬜ (E2E **não executado**: 1ª tentativa estourou 300 s subindo o `nuxt dev`; execução adiada por decisão do dono. Ver `evidencia-p1-p2-recebimento-os.md`) |
 | OS-G-05 | **Receber avulso** | OS paga → *Receber avulso* | Toast *Recebimento registrado com sucesso*; parcela `extra` paga; saldo +valor | P1 | 🟡 |
 | OS-G-06 | Avulso sem valor / sem conta | Campos vazios | *Informe um valor maior que zero* / *Selecione a conta bancária* | P1 | ⬜ |
 | OS-G-07 | 🐞 Avulso menor que o total deixa a OS "paga" | Avulso de R$ 1 numa OS de 1.000 sem plano | OS **não** deve ficar quitada (hoje fica: KF-31) | P0 | ⬜ |

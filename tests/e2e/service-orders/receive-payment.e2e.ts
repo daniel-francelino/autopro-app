@@ -248,7 +248,7 @@ test.describe('OS-F: receiving payment', () => {
     await loginAs('admin')
     const { detail } = await openOrder(page, os.number)
     await expect(detail.button('Receber')).toHaveCount(0)
-    await expect(detail.button('Receber sinal')).toBeVisible()
+    await expect(detail.button('Receber adiantamento')).toBeVisible()
 
     const res = await page.request.post(`/api/service-orders/${os.id}/process-payment`, { data: { paymentMethod: 'pix', bankAccountId: acc.id, installments: [{ amount: 200, status: 'paid' }] } })
     expect(res.status()).toBe(409)

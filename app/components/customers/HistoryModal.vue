@@ -1,4 +1,5 @@
 <script setup lang='ts'>
+import { ActionCode } from '~/constants/action-codes'
 import type { Client } from '~/types/clients'
 import type { BadgeColor } from '~/types/ui'
 
@@ -22,6 +23,7 @@ const emit = defineEmits<{
 }>()
 
 const toast = useToast()
+const workshop = useWorkshopPermissions()
 
 const isOpen = computed({
   get: () => props.open,
@@ -34,13 +36,23 @@ const isLoadingHistory = ref(false)
 watch(() => props.open, async (val) => {
   if (val && props.client) {
     historyOrders.value = []
+    if (!canShowOrderHistory(workshop.can(ActionCode.ORDERS_READ))) {
+      emit('update:open', false)
+      return
+    }
     isLoadingHistory.value = true
     try {
       const result = await $fetch<{ data: { items: HistoryOrder[] } }>('/api/service-orders', {
         query: { clientId: props.client.id, limit: 50 }
       })
       historyOrders.value = result.data?.items ?? []
-    } catch {
+    } catch (err) {
+      historyOrders.value = []
+      if (!canShowOrderHistory(true, err)) {
+        // 403: sem permissão, não exibe totais/lista (evita zeros enganosos)
+        emit('update:open', false)
+        return
+      }
       toast.add({ title: 'Erro ao carregar histórico', color: 'error' })
     } finally {
       isLoadingHistory.value = false

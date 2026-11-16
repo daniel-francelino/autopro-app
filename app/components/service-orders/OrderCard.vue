@@ -7,6 +7,7 @@ import {
   PAYMENT_STATUS_ICON,
   PAYMENT_STATUS_LABEL
 } from '~/utils/service-orders'
+import { canReceiveRemaining } from '~/utils/service-order-receivable'
 import type { BadgeColor } from '~/types/ui'
 
 const props = defineProps<{
@@ -87,13 +88,18 @@ const isEstimate = computed(() => props.order.status === 'estimate')
 const canEdit = computed(() =>
   props.canUpdate && canEditServiceOrder(props.order.status, props.order.payment_status)
 )
-const canPay = computed(() =>
-  props.canUpdate
-  && props.canReceive
-  && props.order.payment_status === 'pending'
-  && props.order.status === 'completed'
-  && !props.order.installments_progress
-)
+// A lista não traz kind/valores das parcelas: o helper infere o plano por is_installment,
+// installment_count e parcelas pendentes. O modal de pagamento recalcula o saldo com o detalhe.
+const canPay = computed(() => canReceiveRemaining({
+  canUpdate: props.canUpdate,
+  canReceive: props.canReceive,
+  status: props.order.status,
+  paymentStatus: props.order.payment_status,
+  totalAmount: props.order.total_amount,
+  isInstallment: props.order.is_installment,
+  installmentCount: props.order.installment_count,
+  installmentsProgress: props.order.installments_progress
+}))
 
 const canReceiveDownPayment = computed(() =>
   props.canUpdate
@@ -199,8 +205,8 @@ function initials(value: string | null | undefined) {
               />
             </UTooltip>
 
-            <!-- Receber sinal -->
-            <UTooltip v-if="canReceiveDownPayment" text="Receber sinal">
+            <!-- Receber adiantamento -->
+            <UTooltip v-if="canReceiveDownPayment" text="Receber adiantamento">
               <UButton
                 icon="i-lucide-hand-coins"
                 color="info"

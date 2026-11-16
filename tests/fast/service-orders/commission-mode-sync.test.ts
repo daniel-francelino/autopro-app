@@ -114,6 +114,14 @@ describe('SYN: process-payment sincroniza o modo da OS com o da org', () => {
     expect(modeWrites()).toHaveLength(0)
     expect(commission()).toBe(100)
   })
+  it('SYN-19 (D4): org full, OS aberta -> process-payment 409 e nenhuma comissao liberada; concluida libera na criacao do plano', async () => {
+    seed({ orgA: 'full', osMode: 'full', orders: { status: 'in_progress' } })
+    expect((await pay(plan())).status).toBe(409)
+    expect(commission()).toBe(0)
+    os().status = 'completed'
+    expect((await pay(plan())).status).toBe(200)
+    expect(commission()).toBe(100)
+  })
   it('SYN-8: releaseCommissionsInFull no body e ignorado (org proportional)', async () => {
     seed({ orgA: 'proportional', osMode: 'proportional' })
     expect((await pay(plan(undefined, { releaseCommissionsInFull: true }))).status).toBe(200)

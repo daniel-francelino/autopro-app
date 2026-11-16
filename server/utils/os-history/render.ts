@@ -164,6 +164,11 @@ const F1_RENDERERS: Record<string, (p: Record<string, unknown>, actor: string) =
       details: []
     }
   },
+  'payment.plan_reconciled_on_completion': (p) => ({
+    title: 'Pagamento conciliado na conclusão',
+    description: `OS concluída com o valor já recebido (${formatBRL(p.received_total)} de ${formatBRL(p.total_amount)}); pagamento e comissão conciliados automaticamente.`,
+    details: []
+  }),
   'payment.deleted': (p, actor) => {
     const received = Number(p.received_total)
     const undone = Number.isFinite(received) && received > 0 ? ` Recebimentos desfeitos: ${formatBRL(received)}.` : ''

@@ -69,7 +69,7 @@ const numberedInstallmentsTotal = computed(() => {
 
 function installmentLabel(installment: ServiceOrderInstallment) {
   if (installment.kind === 'down_payment') return 'Entrada'
-  if (installment.kind === 'extra') return 'Avulso'
+  if (installment.kind === 'extra') return 'Fora do plano'
   if (!installment.installment_number) return 'Parcela'
   return `Parcela ${installment.installment_number} de ${numberedInstallmentsTotal.value}`
 }

@@ -37,8 +37,8 @@ function seed(records: Record<string, unknown>[] = [excluded]) {
     organizations: [{ id: 'org-a', commission_release_mode: 'full' }],
     user_profiles: [{ id: 'p1', user_id: 'u1', organization_id: 'org-a', role_id: 'r', is_owner: false, is_active: true, employee_id: null }],
     roles: [{ id: 'r', name: 'operador', is_system_role: false }],
-    actions: ['orders.pay', 'financial.update'].map((code, i) => ({ id: `a${i}`, code, deleted_at: null })),
-    role_actions: [0, 1].map(i => ({ role_id: 'r', action_id: `a${i}`, is_granted: true })),
+    actions: ['orders.pay', 'financial.update', 'orders.read'].map((code, i) => ({ id: `a${i}`, code, deleted_at: null })),
+    role_actions: [0, 1, 2].map(i => ({ role_id: 'r', action_id: `a${i}`, is_granted: true })),
     service_orders: [{
       id: 'o1', organization_id: 'org-a', number: '100', status: 'completed', entry_date: '2026-03-10', total_amount: 1000, discount: 0,
       total_taxes_amount: 0, payment_status: 'pending', deleted_at: null, commission_release_mode: 'proportional',

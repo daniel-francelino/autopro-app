@@ -7,6 +7,8 @@ import { recordAudit } from '../../utils/audit/record'
 import { createNotifications, getCommissionStaleRecipients } from '../../utils/notifications'
 import { normalizeOsNumber } from '../../utils/service-order-number'
 import { recalculateServiceOrderPaymentStatus } from '../../utils/service-order-payment-status'
+import { releaseServiceOrderCommissions, isCommissionReleasableStatus } from '../../utils/service-order-commissions'
+import { reconcileOrderOnCompletion } from '../../utils/service-order-reconcile'
 import { computeServiceOrderTotals } from '../../../lib/utils/service-order-totals'
 import { OS_SOURCE_POLICIES, historyContext, recordWithContext } from '../../utils/os-history/events'
 import { buildAppointmentCreatedWithOrderEvent } from '../../utils/os-history/appointment-events'
@@ -346,24 +348,87 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  // PR-10: edição de OS com comissão liberada deixa as comissões possivelmente desatualizadas.
-  // Não bloqueia nem recalcula; apenas sinaliza e notifica (falha ao notificar nunca falha a edição).
-  // F-1: só quando a edição muda entradas do cálculo (itens, desconto, impostos, responsáveis, data de entrada).
+  // D7: transição para `completed` com o recebido já cobrindo o total (ex.: sinal = total) reconcilia como o
+  // "só reconciliar" de process-payment: flags do plano, payment_status, comissão e evento. Saldo > 0: nada
+  // (usa-se "Receber"); saldo < 0: só aviso. Falha aqui nunca desfaz a mudança de status (vira warning).
+  // Quando roda, ela já liberou a comissão: o bloco D5 abaixo não repete a liberação nesta requisição.
+  let completionReleased = false
+  let completionReleaseWarnings: string[] = []
+  if (isUpdate && existingOrder!.status !== 'completed' && (savedOrder as unknown as Record<string, unknown>).status === 'completed') {
+    try {
+      const result = await reconcileOrderOnCompletion({
+        supabase,
+        organizationId,
+        order: savedOrder as unknown as Record<string, unknown>,
+        userEmail: authUser.email,
+        history
+      })
+      completionReleased = result.reconciled
+      completionReleaseWarnings = result.warnings
+      warnings.push(...result.warnings)
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err)
+      console.error('[service-orders] failed to reconcile payment on completion', err)
+      warnings.push(`Failed to reconcile payment on completion: ${message}`)
+    }
+  }
+
+  // PR-10 + D5 (KF-38): edição que muda entradas do cálculo (F-1: itens, desconto, impostos, responsáveis, data de entrada).
+  // D5: com recebimento e OS em status liberável, as comissões PENDENTES são recalculadas (pagas nunca mudam).
+  // `commissionsStale` fica true só quando resta divergência a conciliar (paga acima do novo direito) ou quando
+  // o recálculo não pôde rodar/falhou e há comissão registrada. Falha ao recalcular/notificar nunca falha a edição.
   let commissionsStale = false
   if (isUpdate && commissionInputsChanged(existingOrder!, { ...existingOrder!, ...orderPayload })) {
+    let recalculated = false
     try {
-      const { data: released, error: releasedError } = await supabase
-        .from('employee_financial_records')
-        .select('id')
-        .eq('organization_id', organizationId)
-        .eq('service_order_id', orderId)
-        .eq('record_type', 'commission')
-        .is('deleted_at', null)
-        .limit(1)
-      if (releasedError) throw new Error(releasedError.message)
-      commissionsStale = (released?.length ?? 0) > 0
+      if (completionReleased) {
+        recalculated = true
+        commissionsStale = completionReleaseWarnings.some(w => w.includes(COMMISSION_RECONCILIATION_MARKER))
+      } else if (isCommissionReleasableStatus((savedOrder as unknown as Record<string, unknown>).status)) {
+        const { data: paidInstallments, error: paidError } = await supabase
+          .from('service_order_installments')
+          .select('id')
+          .eq('organization_id', organizationId)
+          .eq('service_order_id', orderId)
+          .eq('status', 'paid')
+          .is('deleted_at', null)
+          .limit(1)
+        if (paidError) throw new Error(paidError.message)
+        if ((paidInstallments?.length ?? 0) > 0) {
+          const result = await releaseServiceOrderCommissions({
+            supabase,
+            organizationId,
+            orderId: String(orderId),
+            userEmail: authUser.email,
+            history
+          })
+          recalculated = true
+          const releaseWarnings = (result?.warnings ?? []) as string[]
+          warnings.push(...releaseWarnings)
+          commissionsStale = releaseWarnings.some(w => w.includes(COMMISSION_RECONCILIATION_MARKER))
+        }
+      }
     } catch (err: unknown) {
-      console.error('[service-orders] failed to check released commissions', err)
+      const message = err instanceof Error ? err.message : String(err)
+      console.error('[service-orders] failed to recalculate commissions after edit', err)
+      warnings.push(`Failed to recalculate commissions: ${message}`)
+    }
+
+    if (!recalculated) {
+      try {
+        const { data: released, error: releasedError } = await supabase
+          .from('employee_financial_records')
+          .select('id')
+          .eq('organization_id', organizationId)
+          .eq('service_order_id', orderId)
+          .eq('record_type', 'commission')
+          .is('deleted_at', null)
+          .limit(1)
+        if (releasedError) throw new Error(releasedError.message)
+        commissionsStale = (released?.length ?? 0) > 0
+      } catch (err: unknown) {
+        console.error('[service-orders] failed to check released commissions', err)
+      }
     }
 
     if (commissionsStale) {
@@ -387,6 +452,9 @@ export default defineEventHandler(async (event) => {
     ...(isUpdate ? { commissionsStale } : {})
   }
 })
+
+// Trecho fixo do aviso de conciliação emitido por releaseServiceOrderCommissions (comissão paga acima do novo direito).
+const COMMISSION_RECONCILIATION_MARKER = 'Requer reconciliação manual'
 
 // Campos de item lidos por computeServiceOrderItemsWithCommissionSnapshots (toCommissionOrderItemInput).
 const COMMISSION_ITEM_FIELDS = ['category_id', 'quantity', 'total_price', 'total_amount', 'unit_price', 'cost_price', 'cost_amount'] as const

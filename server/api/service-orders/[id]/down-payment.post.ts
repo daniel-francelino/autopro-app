@@ -6,14 +6,14 @@ import { resolveOrganizationId } from '../../../utils/organization'
 import { recordAudit } from '../../../utils/audit/record'
 import { createIncomeTransaction } from '../../../utils/financial-income'
 import { recalculateServiceOrderPaymentStatus } from '../../../utils/service-order-payment-status'
-import { getNextInstallmentNumber } from '../../../utils/service-order-installments'
+import { assertOrderUnchanged, assertWithinOpenBalance, getNextInstallmentNumber } from '../../../utils/service-order-installments'
 import { OS_SOURCE_POLICIES, OS_EVENT_KEYS, historyContext, loadBankAccountName, osEvent, recordWithContext, snapshotDate, snapshotMethod, snapshotMoney } from '../../../utils/os-history/events'
 
 const ORDER_STATUSES_THAT_CAN_RECEIVE_A_DOWN_PAYMENT = ['open', 'in_progress', 'waiting_for_part']
 
 /**
  * POST /api/service-orders/:id/down-payment
- * Registers a down payment (sinal) received before the order is completed
+ * Registers a down payment (adiantamento) received before the order is completed
  * — i.e. before its total is final. Money is recorded immediately (bank
  * balance, ledger) and payment_status is reclassified right away from what
  * was really received (COM-4, D2: the down payment counts as received), via
@@ -38,7 +38,7 @@ export default defineEventHandler(async (event) => {
 
   const parsedAmount = Number(amount)
   if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-    throw createError({ statusCode: 400, statusMessage: 'Informe um valor de sinal maior que zero' })
+    throw createError({ statusCode: 400, statusMessage: 'Informe um valor de adiantamento maior que zero' })
   }
 
   if (!bankAccountId) {
@@ -60,9 +60,12 @@ export default defineEventHandler(async (event) => {
   if (!ORDER_STATUSES_THAT_CAN_RECEIVE_A_DOWN_PAYMENT.includes(order.status)) {
     throw createError({
       statusCode: 409,
-      statusMessage: 'Só é possível receber sinal enquanto a OS está aberta ou em andamento. Para uma OS concluída, registre o pagamento normalmente.'
+      statusMessage: 'Só é possível receber adiantamento enquanto a OS está aberta ou em andamento. Para uma OS concluída, registre o pagamento normalmente.'
     })
   }
+
+  await assertWithinOpenBalance({ supabase, organizationId, orderId, totalAmount: order.total_amount, amount: parsedAmount })
+  await assertOrderUnchanged({ supabase, organizationId, orderId, readUpdatedAt: order.updated_at, userEmail: authUser.email })
 
   const installmentNumber = await getNextInstallmentNumber({ supabase, organizationId, orderId })
   const effectiveDate = paymentDate || new Date().toISOString().split('T')[0]
@@ -95,7 +98,7 @@ export default defineEventHandler(async (event) => {
     supabase,
     organizationId,
     orderId,
-    description: `Sinal recebido - #${order.number}`,
+    description: `Adiantamento recebido - #${order.number}`,
     amount: parsedAmount,
     dueDate: effectiveDate,
     status: 'paid',
@@ -103,7 +106,7 @@ export default defineEventHandler(async (event) => {
     paymentMethod: paymentMethod || null,
     paymentTerminalId: paymentTerminalId || null,
     serviceOrderInstallmentId: installmentRow.id,
-    notes: `Sinal/entrada recebido antecipadamente da ordem de serviço #${order.number}`,
+    notes: `Adiantamento recebido antecipadamente da ordem de serviço #${order.number}`,
     userEmail: authUser.email
   })
 

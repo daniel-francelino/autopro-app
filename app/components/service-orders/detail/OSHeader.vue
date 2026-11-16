@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ServiceOrderRaw, ServiceOrderDetailFull, ServiceOrderEmployee } from '~/types/service-orders'
+import type { ServiceOrderRaw, ServiceOrderDetailFull, ServiceOrderEmployee, ServiceOrderInstallment } from '~/types/service-orders'
 import {
   STATUS_COLOR,
   STATUS_LABEL,
@@ -8,9 +8,12 @@ import {
   canEditServiceOrder,
   getNextStatus
 } from '~/utils/service-orders'
+import { canReceiveRemaining } from '~/utils/service-order-receivable'
 
 const props = defineProps<{
   order: ServiceOrderRaw
+  /** parcelas do detalhe: necessárias para saber se há plano e qual o saldo (D1) */
+  installments?: ServiceOrderInstallment[]
   client?: ServiceOrderDetailFull['client']
   responsibleNames?: ServiceOrderDetailFull['responsibleNames']
   employees?: ServiceOrderEmployee[]
@@ -51,13 +54,16 @@ const advanceInfo = computed(() => nextStatus.value ? ADVANCE_STATUS_MAP[props.o
 const isCancelled = computed(() => props.order.status === 'cancelled')
 const isEstimate = computed(() => props.order.status === 'estimate')
 
-const canPay = computed(() =>
-  props.canUpdate
-  && props.canReceive
-  && props.order.payment_status === 'pending'
-  && props.order.status === 'completed'
-  && !props.order.installment_count
-)
+const canPay = computed(() => canReceiveRemaining({
+  canUpdate: props.canUpdate,
+  canReceive: props.canReceive,
+  status: props.order.status,
+  paymentStatus: props.order.payment_status,
+  totalAmount: props.order.total_amount,
+  installments: props.installments ?? [],
+  isInstallment: props.order.is_installment,
+  installmentCount: props.order.installment_count
+}))
 
 // Estornar pagamento exige orders.cancel (D5, V6): mesmo código do servidor.
 const canCancelPayment = computed(() =>
@@ -72,7 +78,7 @@ const canReceiveDownPayment = computed(() =>
   && ['open', 'in_progress', 'waiting_for_part'].includes(props.order.status)
 )
 
-// Avulso é um recebimento fora do plano: não faz sentido oferecê-lo quando a OS já está quitada.
+// Este recebimento é fora do plano: não faz sentido oferecê-lo quando a OS já está quitada.
 const canReceiveExtraPayment = computed(() =>
   props.canUpdate
   && props.canReceive
@@ -123,10 +129,10 @@ const canEdit = computed(() =>
             @click="emit('pay')"
           />
 
-          <!-- Receber sinal -->
+          <!-- Receber adiantamento -->
           <UButton
             v-if="canReceiveDownPayment"
-            label="Receber sinal"
+            label="Receber adiantamento"
             icon="i-lucide-hand-coins"
             color="info"
             variant="outline"
@@ -135,10 +141,10 @@ const canEdit = computed(() =>
             @click="emit('down-payment')"
           />
 
-          <!-- Receber avulso -->
+          <!-- Receber valor fora do plano -->
           <UButton
             v-if="canReceiveExtraPayment"
-            label="Receber avulso"
+            label="Receber valor fora do plano"
             icon="i-lucide-banknote"
             color="info"
             variant="outline"

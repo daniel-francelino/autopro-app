@@ -8,62 +8,9 @@ import { recordCommissionRecordChanges } from '../../../utils/audit/commission-c
 import { releaseServiceOrderCommissions } from '../../../utils/service-order-commissions'
 import { recalculateServiceOrderPaymentStatus } from '../../../utils/service-order-payment-status'
 import { createIncomeTransaction } from '../../../utils/financial-income'
-import { getNextInstallmentNumber } from '../../../utils/service-order-installments'
+import { reconcilePaidOrder, sumPriorDownPayments, syncOrderReleaseModeFromOrg } from '../../../utils/service-order-reconcile'
+import { assertOrderUnchanged, getNextInstallmentNumber } from '../../../utils/service-order-installments'
 import { OS_EVENT_KEYS, OS_SOURCE_POLICIES, historyContext, loadBankAccountName, planIsAfterRemoval, osEvent, recordWithContext, snapshotDate, snapshotMethod, snapshotMoney } from '../../../utils/os-history/events'
-
-/**
- * Aligns the order's commission release mode with the organization's setting,
- * only while the order has no released commission (any employee_financial_records
- * commission row counts, the same key the release engine uses). Once commission
- * was released the order keeps its own mode. Must run after all request
- * validations and before the first release call. No history event by design.
- */
-async function syncOrderReleaseModeFromOrg(params: {
-  supabase: ReturnType<typeof getSupabaseAdminClient>
-  organizationId: string
-  orderId: string
-  currentMode: string | null
-  userEmail: string | null
-}) {
-  const { supabase, organizationId, orderId, currentMode, userEmail } = params
-
-  const { data: org, error: orgError } = await supabase
-    .from('organizations')
-    .select('commission_release_mode')
-    .eq('id', organizationId)
-    .single()
-
-  if (orgError || !org?.commission_release_mode) {
-    throw createError({ statusCode: 500, statusMessage: 'Não foi possível ler o modo de liberação de comissão da organização' })
-  }
-
-  const orgMode = org.commission_release_mode as string
-  if (orgMode === currentMode) return
-
-  const { count, error: countError } = await supabase
-    .from('employee_financial_records')
-    .select('id', { count: 'exact', head: true })
-    .eq('organization_id', organizationId)
-    .eq('service_order_id', orderId)
-    .eq('record_type', 'commission')
-    .is('deleted_at', null)
-
-  if (countError) {
-    throw createError({ statusCode: 500, statusMessage: countError.message })
-  }
-  if ((count ?? 0) > 0) return
-
-  const { error: updateError } = await supabase
-    .from('service_orders')
-    .update({ commission_release_mode: orgMode, updated_by: userEmail })
-    .eq('id', orderId)
-    .eq('organization_id', organizationId)
-    .neq('commission_release_mode', orgMode)
-
-  if (updateError) {
-    throw createError({ statusCode: 500, statusMessage: updateError.message })
-  }
-}
 
 /**
  * POST /api/service-orders/:id/process-payment
@@ -129,22 +76,27 @@ export default defineEventHandler(async (event) => {
 
   // Existing plan rows for this order. A down payment (sinal) may already
   // exist from before the order was completed — that's expected and gets
-  // reconciled below, not blocked. Any other kind already existing means
-  // the remainder plan was already created.
-  const { data: existingInstallments } = await supabase
+  // reconciled below, not blocked; a one-off receipt (`extra`) already paid
+  // counts the same way (KF-28). An `installment` row means the remainder
+  // plan was already created.
+  const { data: existingInstallments, error: existingError } = await supabase
     .from('service_order_installments')
     .select('kind, amount')
     .eq('service_order_id', orderId)
     .eq('organization_id', organizationId)
     .is('deleted_at', null)
 
+  if (existingError) {
+    throw createError({ statusCode: 500, statusMessage: `Não foi possível ler as parcelas da OS: ${existingError.message}` })
+  }
+
   const existingRows = existingInstallments || []
 
-  if (existingRows.some(row => row.kind !== 'down_payment')) {
+  if (existingRows.some(row => row.kind === 'installment')) {
     throw createError({ statusCode: 409, statusMessage: 'Esta ordem de serviço já tem um plano de pagamento registrado' })
   }
 
-  const priorDownPayments = roundMoney(existingRows.reduce((sum, row) => sum + amountOf(row.amount), 0))
+  const priorDownPayments = sumPriorDownPayments(existingRows)
   const totalAmount = Number(order.total_amount || 0)
   const balanceDue = roundMoney(totalAmount - priorDownPayments)
   const effectiveDate = paymentDate || new Date().toISOString().split('T')[0]
@@ -159,11 +111,7 @@ export default defineEventHandler(async (event) => {
   // The down payment(s) already cover the full order — nothing left to
   // collect, just reconcile payment_status from what's already there.
   if (balanceDue <= 0.01) {
-    await syncOrderReleaseModeFromOrg({ supabase, organizationId, orderId, currentMode: order.commission_release_mode ?? null, userEmail: authUser.email })
-
-    await recalculateServiceOrderPaymentStatus({ supabase, organizationId, orderId, userEmail: authUser.email, history })
-
-    const commissionResult = await releaseServiceOrderCommissions({ supabase, organizationId, orderId, userEmail: authUser.email, history })
+    const commissionResult = await reconcilePaidOrder({ supabase, organizationId, orderId, currentMode: order.commission_release_mode ?? null, userEmail: authUser.email, history })
     warnings.push(...commissionResult.warnings)
 
     const { data: updatedOrder } = await supabase.from('service_orders').select('*').eq('id', orderId).single()
@@ -191,98 +139,131 @@ export default defineEventHandler(async (event) => {
   }
 
   // Last point before any write: all validations passed, no installment persisted yet.
-  await syncOrderReleaseModeFromOrg({ supabase, organizationId, orderId, currentMode: order.commission_release_mode ?? null, userEmail: authUser.email })
+  // Trava do plano (DI-01): is_installment false->true atômico; quem perde a corrida leva 409.
+  // OS legada com is_installment=true mas SEM linhas 'installment' (flag órfã, já verificado
+  // acima) não é bloqueada; nela a proteção é só a trava otimista por updated_at.
+  let planFlagClaimed = false
+  if (order.is_installment) {
+    await assertOrderUnchanged({ supabase, organizationId, orderId, readUpdatedAt: order.updated_at, userEmail: authUser.email })
+  } else {
+    // Também exige updated_at igual ao lido: avulso/adiantamento concorrente move updated_at e perde a corrida.
+    const claimBase = supabase
+      .from('service_orders')
+      .update({ is_installment: true, updated_by: authUser.email })
+      .eq('id', orderId)
+      .eq('organization_id', organizationId)
+      .or('is_installment.eq.false,is_installment.is.null')
+    const { data: claimed, error: claimError } = await (order.updated_at ? claimBase.eq('updated_at', order.updated_at) : claimBase.is('updated_at', null)).select('id')
+    if (claimError) {
+      throw createError({ statusCode: 500, statusMessage: claimError.message })
+    }
+    if (!claimed || claimed.length === 0) {
+      throw createError({ statusCode: 409, statusMessage: 'O plano de pagamento desta OS já está sendo criado/existe, ou a OS foi alterada. Recarregue e tente novamente.' })
+    }
+    planFlagClaimed = true
+  }
 
   let parentTransactionId: string | null = null
-  const installmentNumberOffset = (await getNextInstallmentNumber({ supabase, organizationId, orderId })) - 1
+  let installmentNumberOffset = 0
   const paidInstallmentIdsThisCall: string[] = []
   const paidReceiptsForHistory: Array<{ installmentId: string, transactionId: string, number: number, amount: number, method: string | null, bankAccountId: string | null }> = []
 
-  for (let i = 0; i < installmentsData.length; i++) {
-    const inst = installmentsData[i]
-    const installmentNumber = installmentNumberOffset + i + 1
-    const installmentAmount = amountOf(inst.amount)
-    const installmentDate = inst.due_date || effectiveDate
-    const installmentStatus = inst.status === 'paid' ? 'paid' : 'pending'
-    const installmentBankAccountId = inst.bank_account_id || bankAccountId || null
-    const installmentTerminalId = inst.payment_terminal_id || paymentTerminalId || null
-    const description = `Recebimento ${i + 1}/${installmentsData.length} - #${order.number}`
-    const notes = `Pagamento da ordem de serviço #${order.number}`
+  try {
+    await syncOrderReleaseModeFromOrg({ supabase, organizationId, orderId, currentMode: order.commission_release_mode ?? null, userEmail: authUser.email })
+    installmentNumberOffset = (await getNextInstallmentNumber({ supabase, organizationId, orderId })) - 1
 
-    // Create the installment record first. A pending installment gets no
-    // financial transaction yet — one is only created when it's actually
-    // paid (here, if it's already paid; otherwise later via the
-    // installment "pay" endpoint), so a plan never has placeholder
-    // transactions for money that hasn't arrived.
-    const { data: installmentRow, error: installmentError } = await supabase
-      .from('service_order_installments')
-      .insert({
-        organization_id: organizationId,
-        service_order_id: orderId,
-        installment_number: installmentNumber,
-        kind: kindOf(inst.kind),
-        amount: installmentAmount,
-        due_date: installmentDate,
-        payment_date: installmentStatus === 'paid' ? effectiveDate : null,
-        status: installmentStatus,
-        payment_method: inst.payment_method || paymentMethod,
-        bank_account_id: installmentBankAccountId,
-        payment_terminal_id: installmentTerminalId,
-        created_by: authUser.email,
-        updated_by: authUser.email
-      })
-      .select()
-      .single()
+    for (let i = 0; i < installmentsData.length; i++) {
+      const inst = installmentsData[i]
+      const installmentNumber = installmentNumberOffset + i + 1
+      const installmentAmount = amountOf(inst.amount)
+      const installmentDate = inst.due_date || effectiveDate
+      const installmentStatus = inst.status === 'paid' ? 'paid' : 'pending'
+      const installmentBankAccountId = inst.bank_account_id || bankAccountId || null
+      const installmentTerminalId = inst.payment_terminal_id || paymentTerminalId || null
+      const description = `Recebimento ${i + 1}/${installmentsData.length} - #${order.number}`
+      const notes = `Pagamento da ordem de serviço #${order.number}`
 
-    if (installmentError || !installmentRow) {
-      throw createError({ statusCode: 500, statusMessage: installmentError?.message || 'Failed to create installment' })
-    }
-
-    if (installmentStatus === 'paid') {
-      paidInstallmentIdsThisCall.push(installmentRow.id)
-
-      const transaction = await createIncomeTransaction({
-        supabase,
-        organizationId,
-        orderId,
-        description,
-        amount: installmentAmount,
-        dueDate: installmentDate,
-        status: installmentStatus,
-        bankAccountId: installmentBankAccountId,
-        paymentMethod: inst.payment_method || paymentMethod || null,
-        paymentTerminalId: installmentTerminalId,
-        isInstallment: installmentsData.length > 1,
-        installmentCount: installmentsData.length,
-        currentInstallment: i + 1,
-        parentTransactionId,
-        serviceOrderInstallmentId: installmentRow.id,
-        notes,
-        userEmail: authUser.email
-      })
-
-      if (!parentTransactionId) {
-        parentTransactionId = transaction.id
-      }
-
-      paidReceiptsForHistory.push({
-        installmentId: installmentRow.id,
-        transactionId: transaction.id,
-        number: installmentNumber,
-        amount: installmentAmount,
-        method: inst.payment_method || paymentMethod || null,
-        bankAccountId: installmentBankAccountId
-      })
-
-      const { error: linkError } = await supabase
+      // Create the installment record first. A pending installment gets no
+      // financial transaction yet — one is only created when it's actually
+      // paid (here, if it's already paid; otherwise later via the
+      // installment "pay" endpoint), so a plan never has placeholder
+      // transactions for money that hasn't arrived.
+      const { data: installmentRow, error: installmentError } = await supabase
         .from('service_order_installments')
-        .update({ financial_transaction_id: transaction.id })
-        .eq('id', installmentRow.id)
+        .insert({
+          organization_id: organizationId,
+          service_order_id: orderId,
+          installment_number: installmentNumber,
+          kind: kindOf(inst.kind),
+          amount: installmentAmount,
+          due_date: installmentDate,
+          payment_date: installmentStatus === 'paid' ? effectiveDate : null,
+          status: installmentStatus,
+          payment_method: inst.payment_method || paymentMethod,
+          bank_account_id: installmentBankAccountId,
+          payment_terminal_id: installmentTerminalId,
+          created_by: authUser.email,
+          updated_by: authUser.email
+        })
+        .select()
+        .single()
 
-      if (linkError) {
-        throw createError({ statusCode: 500, statusMessage: linkError.message })
+      if (installmentError || !installmentRow) {
+        throw createError({ statusCode: 500, statusMessage: installmentError?.message || 'Failed to create installment' })
+      }
+
+      if (installmentStatus === 'paid') {
+        paidInstallmentIdsThisCall.push(installmentRow.id)
+
+        const transaction = await createIncomeTransaction({
+          supabase,
+          organizationId,
+          orderId,
+          description,
+          amount: installmentAmount,
+          dueDate: installmentDate,
+          status: installmentStatus,
+          bankAccountId: installmentBankAccountId,
+          paymentMethod: inst.payment_method || paymentMethod || null,
+          paymentTerminalId: installmentTerminalId,
+          isInstallment: installmentsData.length > 1,
+          installmentCount: installmentsData.length,
+          currentInstallment: i + 1,
+          parentTransactionId,
+          serviceOrderInstallmentId: installmentRow.id,
+          notes,
+          userEmail: authUser.email
+        })
+
+        if (!parentTransactionId) {
+          parentTransactionId = transaction.id
+        }
+
+        paidReceiptsForHistory.push({
+          installmentId: installmentRow.id,
+          transactionId: transaction.id,
+          number: installmentNumber,
+          amount: installmentAmount,
+          method: inst.payment_method || paymentMethod || null,
+          bankAccountId: installmentBankAccountId
+        })
+
+        const { error: linkError } = await supabase
+          .from('service_order_installments')
+          .update({ financial_transaction_id: transaction.id })
+          .eq('id', installmentRow.id)
+
+        if (linkError) {
+          throw createError({ statusCode: 500, statusMessage: linkError.message })
+        }
       }
     }
+  } catch (error) {
+    // Falha antes do plano completo: solta a trava para permitir nova tentativa.
+    if (planFlagClaimed) {
+      await supabase.from('service_orders').update({ is_installment: false }).eq('id', orderId).eq('organization_id', organizationId)
+    }
+    throw error
   }
 
   // Update order fields; payment_status is recalculated from the

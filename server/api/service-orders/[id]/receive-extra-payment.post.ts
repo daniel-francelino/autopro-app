@@ -7,7 +7,7 @@ import { recordAudit } from '../../../utils/audit/record'
 import { createIncomeTransaction } from '../../../utils/financial-income'
 import { recalculateServiceOrderPaymentStatus } from '../../../utils/service-order-payment-status'
 import { releaseServiceOrderCommissions } from '../../../utils/service-order-commissions'
-import { getNextInstallmentNumber } from '../../../utils/service-order-installments'
+import { assertOrderUnchanged, assertWithinOpenBalance, getNextInstallmentNumber } from '../../../utils/service-order-installments'
 import { OS_SOURCE_POLICIES, OS_EVENT_KEYS, historyContext, loadBankAccountName, osEvent, recordWithContext, snapshotDate, snapshotMethod, snapshotMoney } from '../../../utils/os-history/events'
 
 /**
@@ -18,11 +18,9 @@ import { OS_SOURCE_POLICIES, OS_EVENT_KEYS, historyContext, loadBankAccountName,
  * installment row in the same amount (already settled), so the plan and
  * what's actually been received stay reconcilable for reporting.
  *
- * Restricted to `completed` orders: before that, a down payment (sinal) via
- * /down-payment is the equivalent — `process-payment.post.ts`'s
- * reconciliation at completion time only expects `down_payment` rows to
- * exist ahead of it, so an `extra` row appearing earlier would be
- * misread as "a plan already exists" and block that reconciliation.
+ * Restricted to `completed` orders (before that, use /down-payment) and capped
+ * at the open balance (total - received). An `extra` row received before the
+ * plan is reconciled by `process-payment.post.ts` like a down payment.
  */
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
@@ -62,8 +60,11 @@ export default defineEventHandler(async (event) => {
   }
 
   if (order.status !== 'completed') {
-    throw createError({ statusCode: 409, statusMessage: 'Só é possível registrar um recebimento avulso em uma OS concluída' })
+    throw createError({ statusCode: 409, statusMessage: 'Só é possível registrar um recebimento fora do plano em uma OS concluída' })
   }
+
+  await assertWithinOpenBalance({ supabase, organizationId, orderId, totalAmount: order.total_amount, amount: parsedAmount })
+  await assertOrderUnchanged({ supabase, organizationId, orderId, readUpdatedAt: order.updated_at, userEmail: authUser.email })
 
   const installmentNumber = await getNextInstallmentNumber({ supabase, organizationId, orderId })
   const effectiveDate = paymentDate || new Date().toISOString().split('T')[0]
@@ -96,7 +97,7 @@ export default defineEventHandler(async (event) => {
     supabase,
     organizationId,
     orderId,
-    description: `Recebimento avulso - #${order.number}`,
+    description: `Recebimento fora do plano - #${order.number}`,
     amount: parsedAmount,
     dueDate: effectiveDate,
     status: 'paid',
@@ -104,7 +105,7 @@ export default defineEventHandler(async (event) => {
     paymentMethod: paymentMethod || null,
     paymentTerminalId: paymentTerminalId || null,
     serviceOrderInstallmentId: installmentRow.id,
-    notes: `Recebimento avulso da ordem de serviço #${order.number}`,
+    notes: `Recebimento fora do plano da ordem de serviço #${order.number}`,
     userEmail: authUser.email
   })
 
@@ -112,7 +113,6 @@ export default defineEventHandler(async (event) => {
     .from('service_order_installments')
     .update({ financial_transaction_id: transaction.id })
     .eq('id', installmentRow.id)
-
 
   // Histórico da OS: depois do último passo de negócio; falha aqui nunca derruba o recebimento.
   await recordWithContext(history, supabase, async () => [osEvent('payment.extra_received', {

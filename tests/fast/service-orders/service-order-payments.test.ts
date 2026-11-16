@@ -142,6 +142,19 @@ describe('P1–P8: down payment', () => {
     expect(inst().map(i => i.installment_number)).toEqual([1, 2])
     expect(balance()).toBe(1250)
   })
+  it('D2: down payment above the current total is refused (409) and nothing is written', async () => {
+    const r = await down('o-open', { ...body, amount: 500.01 })
+    expect(r.status).toBe(409)
+    expect(inst()).toHaveLength(0)
+    expect(balance()).toBe(1000)
+  })
+  it('D2b: second down payment is capped by total minus already received', async () => {
+    await down('o-open', { ...body, amount: 300 })
+    expect((await down('o-open', { ...body, amount: 200.01 })).status).toBe(409)
+    expect((await down('o-open', { ...body, amount: 200 })).status).toBe(200)
+    expect(order('o-open').payment_status).toBe('paid')
+    expectMoneyConsistent()
+  })
   it('P8: down payment + completion: the plan covers only the remainder and the received sum closes at the OS total', async () => {
     await down('o-open', body) // sinal de 200 em OS aberta (total 500)
     order('o-open').status = 'completed' // conclusão da OS
@@ -149,6 +162,20 @@ describe('P1–P8: down payment', () => {
     expect(r.status).toBe(200)
     expect(paidIncome()).toBe(300) // sinal 200 + 1ª parcela 100; faltam 200
     expect(order('o-open').payment_status).toBe('partial')
+    expectMoneyConsistent()
+  })
+  it('P8b: sinal 300 + total 1000: plano de 700 sem duplicar o sinal; recebido 1000/1000 e comissão proporcional final de 100%', async () => {
+    order().status = 'in_progress'
+    expect((await down('o1', { ...body, amount: 300 })).status).toBe(200)
+    order().status = 'completed'
+    const r = await processPayment('o1', { paymentMethod: 'pix', bankAccountId: 'acc-a', installments: [{ amount: 700, status: 'paid' }] })
+    expect(r.status).toBe(200)
+    expect(inst().filter(i => i.kind === 'down_payment')).toHaveLength(1) // sinal não vira parcela duplicada
+    expect(inst().filter(i => i.kind === 'down_payment')[0]).toMatchObject({ amount: 300 })
+    expect(inst().reduce((s, i) => s + Number(i.amount), 0)).toBe(1000) // 300 + 700
+    expect(paidIncome()).toBe(1000)
+    expect(order().payment_status).toBe('paid')
+    expect(commission()).toBe(100) // 10% de 1000, proporção 1000/1000
     expectMoneyConsistent()
   })
 })
@@ -325,16 +352,57 @@ describe('P29–P34: one-off receipt (extra)', () => {
   it('P31: OS from another organization → 404', async () => {
     expect((await extra('o-b', body)).status).toBe(404)
   })
-  // KF-27: o avulso não é limitado ao saldo da OS: dá para "receber" mais do que a OS vale.
-  it.fails('KF-27: one-off receipt above the open balance is refused', async () => {
+  // KF-27 (corrigido, D2): o avulso é limitado ao saldo em aberto: total - max(recebido, alocado).
+  it('KF-27: one-off receipt above the open balance is refused', async () => {
     const r = await extra('o1', { ...body, amount: 5000 })
-    expect(r.status).toBe(400)
+    expect(r.status).toBe(409)
+    expect(inst()).toHaveLength(0)
+    expect(balance()).toBe(1000)
   })
-  // KF-28: avulso antes do plano bloqueia process-payment ("já tem plano"), embora nenhum plano exista.
-  it.fails('KF-28: one-off receipt before the plan does not prevent generating the plan for the remainder', async () => {
+  it('KF-27b: one-off receipt above total minus already received is refused; exactly the balance is accepted', async () => {
+    await extra('o1', { ...body, amount: 900 })
+    expect((await extra('o1', { ...body, amount: 100.01 })).status).toBe(409)
+    expect(inst()).toHaveLength(1)
+    expect((await extra('o1', { ...body, amount: 100 })).status).toBe(200)
+    expect(order().payment_status).toBe('paid')
+    expect(paidIncome()).toBe(1000)
+  })
+  // KF-28 (corrigido, D2): o avulso pago antes do plano é reconciliado como o sinal.
+  it('KF-28: one-off receipt before the plan does not prevent generating the plan for the remainder', async () => {
     await extra('o1', body)
     const r = await processPayment('o1', { paymentMethod: 'pix', bankAccountId: 'acc-a', installments: [{ amount: 900, status: 'paid' }] })
     expect(r.status).toBe(200)
+  })
+  it('KF-28b: extra 100 + plan of the remainder: lines sum to 900, no duplicate row, received 1000, proportional commission 100', async () => {
+    await extra('o1', body)
+    const r = await processPayment('o1', { paymentMethod: 'pix', bankAccountId: 'acc-a', installments: [{ amount: 400, status: 'paid' }, { amount: 500 }] })
+    expect(r.status).toBe(200)
+    expect(inst().filter(i => i.kind === 'extra')).toHaveLength(1)
+    const planLines = inst().filter(i => i.kind === 'installment')
+    expect(planLines.reduce((s, i) => s + Number(i.amount), 0)).toBe(900)
+    expect(paidIncome()).toBe(500) // 100 avulso + 400 da 1ª linha
+    expect(order().payment_status).toBe('partial')
+    expect(commission()).toBe(50) // 10% de 1000 x 500/1000
+    expectMoneyConsistent()
+  })
+  it('KF-28c: plan whose lines do not sum to the remainder (total - extra) is refused (400)', async () => {
+    await extra('o1', body)
+    const r = await processPayment('o1', { paymentMethod: 'pix', bankAccountId: 'acc-a', installments: [{ amount: 1000, status: 'paid' }] })
+    expect(r.status).toBe(400)
+    expect(inst()).toHaveLength(1)
+  })
+  it('KF-28d: after the plan exists (installment rows), process-payment is still blocked (409)', async () => {
+    await extra('o1', body)
+    await processPayment('o1', { paymentMethod: 'pix', bankAccountId: 'acc-a', installments: [{ amount: 900 }] })
+    expect((await processPayment('o1', { paymentMethod: 'pix', bankAccountId: 'acc-a', installments: [{ amount: 900 }] })).status).toBe(409)
+  })
+  it('KF-28e: extra covering the whole total reconciles only (no plan lines), status paid, full commission', async () => {
+    await extra('o1', { ...body, amount: 1000 })
+    const r = await processPayment('o1', { paymentMethod: 'pix', bankAccountId: 'acc-a' })
+    expect(r.status).toBe(200)
+    expect(inst()).toHaveLength(1)
+    expect(order().payment_status).toBe('paid')
+    expect(commission()).toBe(100)
   })
 })
 
@@ -410,5 +478,186 @@ describe('Known loose ends (KF-27 to KF-30) — the test describes the correct b
     fake.tables.service_orders![0]!.items = [{ id: 'it1', total_price: 1, quantity: 1 }]
     await processPayment('o1', { paymentMethod: 'pix', bankAccountId: 'acc-a', installments: Array.from({ length: 10 }, () => ({ amount: 0.1, status: 'paid' })) })
     expect(balance()).toBe(1)
+  })
+})
+
+// D2 complemento: travas leves (DI-01/02/05/06), teto max(recebido, alocado) (DI-03/04) e lacunas do gate financeiro.
+describe('D2 complemento: teto, travas e erros de leitura', () => {
+  const dpBody = { amount: 600, bankAccountId: 'acc-a', paymentMethod: 'pix' }
+  const planBody = (installments: unknown[]) => ({ paymentMethod: 'pix', bankAccountId: 'acc-a', installments })
+  const moneyWrites = () => fake.writes.filter(w => w.table === 'service_order_installments' || w.table === 'financial_transactions')
+  const reverse = () => {
+    Object.assign(inst()[0]!, { status: 'pending', financial_transaction_id: null })
+    fake.tables.financial_transactions!.forEach((t) => { t.deleted_at = '2026-01-01' })
+  }
+
+  /** Dispara `fn` na primeira consulta da tabela, depois de a OS já ter sido lida (simula outra requisição). */
+  function onFirstAccess(table: string, fn: () => void) {
+    const original = fake.client.from.bind(fake.client)
+    let done = false
+    ;(fake.client as unknown as { from: (t: string) => unknown }).from = (t: string) => {
+      if (t === table && !done) {
+        done = true
+        fn()
+      }
+      return original(t)
+    }
+  }
+
+  it('DI-05: read error while computing received (extra) -> 500 and nothing is written', async () => {
+    fake.failNext('service_order_installments', 'boom', { op: 'select' })
+    expect((await extra('o1', { amount: 100, bankAccountId: 'acc-a' })).status).toBe(500)
+    expect(moneyWrites()).toHaveLength(0)
+    expect(balance()).toBe(1000)
+  })
+  it('DI-05: read error on the transactions sum (down payment) -> 500 and nothing new is written', async () => {
+    await down('o-open', { amount: 100, bankAccountId: 'acc-a' })
+    const before = fake.writes.length
+    fake.failNext('financial_transactions', 'boom', { op: 'select' })
+    expect((await down('o-open', { amount: 100, bankAccountId: 'acc-a' })).status).toBe(500)
+    expect(fake.writes.length).toBe(before)
+  })
+  it('DI-05: read error on the allocated sum -> 500 and nothing is written', async () => {
+    fake.failNext('service_order_installments', 'boom', { op: 'select', skip: 1 })
+    expect((await extra('o1', { amount: 100, bankAccountId: 'acc-a' })).status).toBe(500)
+    expect(moneyWrites()).toHaveLength(0)
+  })
+  it('DI-05: read error on existing installments in process-payment -> 500 and nothing is written', async () => {
+    fake.failNext('service_order_installments', 'boom', { op: 'select' })
+    expect((await processPayment('o1', planBody([{ amount: 1000, status: 'paid' }]))).status).toBe(500)
+    expect(fake.writes).toHaveLength(0)
+    expect(balance()).toBe(1000)
+  })
+
+  it('DI-01: plan flag taken by another request after the read -> 409 and nothing is written', async () => {
+    onFirstAccess('service_order_installments', () => { order().is_installment = true })
+    expect((await processPayment('o1', planBody([{ amount: 1000, status: 'paid' }]))).status).toBe(409)
+    expect(inst()).toHaveLength(0)
+    expect(balance()).toBe(1000)
+  })
+  it('DI-01: order changed (updated_at) between the read and the plan claim -> 409 and nothing is written', async () => {
+    order().updated_at = '2026-01-01T00:00:00.000Z'
+    onFirstAccess('service_order_installments', () => { order().updated_at = '2026-01-01T00:00:05.000Z' })
+    expect((await processPayment('o1', planBody([{ amount: 1000, status: 'paid' }]))).status).toBe(409)
+    expect(inst()).toHaveLength(0)
+    expect(order().is_installment).toBeFalsy()
+    expect(balance()).toBe(1000)
+  })
+  it('DI-01: normal plan with updated_at set goes through', async () => {
+    order().updated_at = '2026-01-01T00:00:00.000Z'
+    expect((await processPayment('o1', planBody([{ amount: 1000, status: 'paid' }]))).status).toBe(200)
+  })
+  it('DI-01: second process-payment with the flag already true and plan rows -> 409', async () => {
+    expect((await processPayment('o1', planBody([{ amount: 1000 }]))).status).toBe(200)
+    expect(order().is_installment).toBe(true)
+    expect((await processPayment('o1', planBody([{ amount: 1000 }]))).status).toBe(409)
+    expect(inst()).toHaveLength(1)
+  })
+  it('DI-01: legacy order with an orphan is_installment=true (no installment rows) still gets its plan', async () => {
+    order().is_installment = true
+    expect((await processPayment('o1', planBody([{ amount: 1000, status: 'paid' }]))).status).toBe(200)
+    expect(order().payment_status).toBe('paid')
+  })
+  it('DI-01: failure while creating the plan releases the flag again', async () => {
+    fake.failNext('service_order_installments', 'boom', { op: 'insert' })
+    expect((await processPayment('o1', planBody([{ amount: 1000 }]))).status).toBe(500)
+    expect(order().is_installment).toBe(false)
+  })
+
+  it('DI-02: order changed after the read (extra) -> 409 and nothing is written', async () => {
+    order().updated_at = '2026-01-01T00:00:00.000Z'
+    onFirstAccess('service_order_installments', () => { order().updated_at = '2026-01-01T00:00:05.000Z' })
+    expect((await extra('o1', { amount: 100, bankAccountId: 'acc-a' })).status).toBe(409)
+    expect(moneyWrites()).toHaveLength(0)
+    expect(balance()).toBe(1000)
+  })
+  it('DI-02: order changed after the read (down payment) -> 409 and nothing is written', async () => {
+    order('o-open').updated_at = '2026-01-01T00:00:00.000Z'
+    onFirstAccess('service_order_installments', () => { order('o-open').updated_at = '2026-01-01T00:00:05.000Z' })
+    expect((await down('o-open', dpBody)).status).toBe(409)
+    expect(moneyWrites()).toHaveLength(0)
+  })
+  it('DI-02: unchanged order with updated_at set goes through', async () => {
+    order().updated_at = '2026-01-01T00:00:00.000Z'
+    expect((await extra('o1', { amount: 100, bankAccountId: 'acc-a' })).status).toBe(200)
+  })
+
+  it('DI-06: next installment number is max+1 even with a gap', async () => {
+    await down('o-open', { amount: 100, bankAccountId: 'acc-a' })
+    await down('o-open', { amount: 100, bankAccountId: 'acc-a' })
+    fake.tables.service_order_installments![0]!.deleted_at = '2026-01-01'
+    await down('o-open', { amount: 100, bankAccountId: 'acc-a' })
+    expect(inst().map(i => i.installment_number)).toEqual([2, 3])
+  })
+
+  it('DI-03: pending plan of 1000 + extra 1000 -> 409 (allocated ceiling)', async () => {
+    await processPayment('o1', planBody([{ amount: 500 }, { amount: 500 }]))
+    expect((await extra('o1', { amount: 1000, bankAccountId: 'acc-a' })).status).toBe(409)
+    expect(inst()).toHaveLength(2)
+    expect(balance()).toBe(1000)
+  })
+  it('DI-03: extra on an order with a fully allocated pending plan is refused even for 0,01', async () => {
+    await processPayment('o1', planBody([{ amount: 1000 }]))
+    expect((await extra('o1', { amount: 0.01, bankAccountId: 'acc-a' })).status).toBe(409)
+  })
+  it('DI-04: reversed down payment of 600 (pending line) + new down payment of 1000 -> 409, 400 accepted', async () => {
+    seed({ status: 'in_progress' })
+    await down('o1', dpBody)
+    reverse()
+    expect((await down('o1', { ...dpBody, amount: 1000 })).status).toBe(409)
+    expect((await down('o1', { ...dpBody, amount: 400 })).status).toBe(200)
+  })
+
+  it('gate: down payment reversed before the plan -> plan = total - line, reversed line stays pending and payable, lines sum to the total', async () => {
+    seed({ status: 'in_progress' })
+    await down('o1', dpBody)
+    reverse()
+    const reversedId = String(inst()[0]!.id)
+    order().status = 'completed'
+    expect((await processPayment('o1', planBody([{ amount: 400, status: 'paid' }]))).status).toBe(200)
+    expect(inst().reduce((s, i) => s + Number(i.amount), 0)).toBe(1000)
+    expect(inst().filter(i => i.kind === 'installment')[0]).toMatchObject({ amount: 400 })
+    expect(inst().find(i => String(i.id) === reversedId)).toMatchObject({ status: 'pending' })
+    expect((await payInst('o1', reversedId)).status).toBe(200)
+    expect(order().payment_status).toBe('paid')
+  })
+  it('gate: extra reversed before the plan behaves the same', async () => {
+    await extra('o1', { amount: 300, bankAccountId: 'acc-a' })
+    reverse()
+    expect((await processPayment('o1', planBody([{ amount: 700 }]))).status).toBe(200)
+    expect(inst().reduce((s, i) => s + Number(i.amount), 0)).toBe(1000)
+  })
+  it('gate: total reduced below the down payment already received -> new down payment 409 and process-payment 409', async () => {
+    await down('o-open', { amount: 400, bankAccountId: 'acc-a' })
+    order('o-open').total_amount = 300
+    expect((await down('o-open', { amount: 1, bankAccountId: 'acc-a' })).status).toBe(409)
+    order('o-open').status = 'completed'
+    const before = fake.writes.length
+    expect((await processPayment('o-open', planBody([{ amount: 100 }]))).status).toBe(409)
+    expect(fake.writes.length).toBe(before)
+  })
+  it('gate: down payment on an open order with total_amount 0 -> 409 and nothing is written', async () => {
+    order('o-open').total_amount = 0
+    expect((await down('o-open', { amount: 10, bankAccountId: 'acc-a' })).status).toBe(409)
+    expect(fake.writes).toHaveLength(0)
+  })
+  it('gate: down payment + extra before the plan: prior amounts sum both', async () => {
+    seed({ status: 'in_progress' })
+    await down('o1', { ...dpBody, amount: 200 })
+    order().status = 'completed'
+    await extra('o1', { amount: 100, bankAccountId: 'acc-a' })
+    expect((await processPayment('o1', planBody([{ amount: 700 }]))).status).toBe(200)
+    expect(inst().filter(i => i.kind === 'installment')[0]).toMatchObject({ amount: 700 })
+    expect(inst().reduce((s, i) => s + Number(i.amount), 0)).toBe(1000)
+  })
+  it('gate: cents edge (3 x 333,33 received of 1000): 0,02 refused, 0,01 accepted', async () => {
+    for (let i = 0; i < 3; i++) await extra('o1', { amount: 333.33, bankAccountId: 'acc-a' })
+    expect((await extra('o1', { amount: 0.02, bankAccountId: 'acc-a' })).status).toBe(409)
+    expect((await extra('o1', { amount: 0.01, bankAccountId: 'acc-a' })).status).toBe(200)
+  })
+  it('gate: extra with commission_release_mode full releases the whole commission', async () => {
+    seed({ commission_release_mode: 'full' }, 'full')
+    expect((await extra('o1', { amount: 100, bankAccountId: 'acc-a' })).status).toBe(200)
+    expect(commission()).toBe(100)
   })
 })

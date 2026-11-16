@@ -179,14 +179,14 @@ async function save() {
 <template>
   <UModal
     :open="open"
-    title="Receber valor avulso"
+    title="Receber valor fora do plano"
     :description="order ? `#${order.number}` : ''"
     @update:open="emit('update:open', $event)"
   >
     <template #body>
       <div class="space-y-4">
         <p class="text-sm text-muted">
-          Registra um recebimento que não precisa bater com nenhuma parcela prevista — vira automaticamente uma linha "Avulso" no plano de pagamento desta OS.
+          Registra um recebimento que não precisa bater com nenhuma parcela prevista — vira automaticamente uma linha "Fora do plano" no plano de pagamento desta OS.
         </p>
 
         <!-- Texto só para leitores de tela/testes; visualmente o carregamento é o skeleton dos campos. -->

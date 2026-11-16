@@ -74,11 +74,11 @@ describe('L0: enum ActionCode (Fase 2.3)', () => {
   it.each(['bank_accounts.read', 'roles.view', 'members.remove', 'orders.finish', 'inventory.adjust', 'purchases.authorize'])(
     'does not contain %s', (code) => { expect(values).not.toContain(code) })
 
-  it('every enum code that is not in the 103 production rows is seeded by 104, 107 or 109', () => {
+  it('every enum code that is not in the 103 production rows is seeded by 104, 107, 109 or 113', () => {
     const prod = new Set(expected.map(r => r.code))
     const extra = values.filter(c => !prod.has(c)).sort()
-    expect(extra).toEqual(['bank_accounts.create', 'bank_accounts.delete', 'orders.history', 'roles.manage_members', 'roles.manage_permissions'])
-    const seed = read(`${MIG}20240101000104_seed_missing_action_codes.sql`) + read(`${MIG}20240101000107_seed_roles_manage_codes.sql`) + read(`${MIG}20240101000109_seed_orders_history_action.sql`)
+    expect(extra).toEqual(['bank_accounts.create', 'bank_accounts.delete', 'orders.delete_installment', 'orders.history', 'orders.receive', 'orders.reverse_payment', 'orders.view_financials', 'roles.manage_members', 'roles.manage_permissions'])
+    const seed = read(`${MIG}20240101000104_seed_missing_action_codes.sql`) + read(`${MIG}20240101000107_seed_roles_manage_codes.sql`) + read(`${MIG}20240101000109_seed_orders_history_action.sql`) + read(`${MIG}20240101000113_seed_orders_receive_permissions.sql`)
     for (const c of extra) expect(seed).toContain(`'${c}'`)
   })
 })
@@ -123,5 +123,26 @@ describe('L0: migração 109 (orders.history)', () => {
     expect(code(sql)).toMatch(/ON CONFLICT \(code\) DO NOTHING/)
     expect(code(sql)).not.toMatch(/role_actions/i)
     noWrites(sql)
+  })
+})
+
+describe('L0: migração 113 (permissões de recebimento da OS)', () => {
+  const sql = read(`${MIG}20240101000113_seed_orders_receive_permissions.sql`)
+  it('seeds the 4 new codes, idempotent, no destructive statements', () => {
+    expect(parseValues(sql.slice(0, sql.indexOf('INSERT INTO public.role_actions'))).map(r => r[0]))
+      .toEqual(['orders.receive', 'orders.reverse_payment', 'orders.delete_installment', 'orders.view_financials'])
+    expect(code(sql).match(/ON CONFLICT \(code\) DO NOTHING/g)).toHaveLength(1)
+    noWrites(sql)
+  })
+  it('grants by equivalence only from active grants of live roles, with marker', () => {
+    expect(sql).toMatch(/\('orders\.pay', 'orders\.receive'\)/)
+    expect(sql).toMatch(/\('orders\.cancel', 'orders\.reverse_payment'\)/)
+    expect(sql).toMatch(/\('financial\.delete', 'orders\.delete_installment'\)/)
+    expect(sql).toMatch(/\('financial\.read', 'orders\.view_financials'\)/)
+    expect(sql).toMatch(/r\.deleted_at IS NULL/)
+    expect(sql).toMatch(/ra\.is_granted = true/)
+    expect(sql).toMatch(/ra\.deleted_at IS NULL/)
+    expect(sql).toMatch(/'migration-113'/)
+    expect(sql).toMatch(/ON CONFLICT \(role_id, action_id\) DO NOTHING/)
   })
 })

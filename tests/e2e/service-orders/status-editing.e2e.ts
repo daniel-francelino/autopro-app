@@ -376,6 +376,6 @@ test.describe('OS-D: delete and cancel', () => {
     expect(await advanceCount(orders, os.number)).toBe(0)
     const detail = await orders.openDetail(os.number)
     await detailLoaded(detail)
-    for (const name of ['Editar', 'Receber', 'Receber sinal', 'Receber avulso']) await expect(detail.button(name), name).toHaveCount(0)
+    for (const name of ['Editar', 'Receber', 'Receber adiantamento', 'Receber valor fora do plano']) await expect(detail.button(name), name).toHaveCount(0)
   })
 })

@@ -95,6 +95,108 @@ describe('C1–C6: release proportional to amount received', () => {
   })
 })
 
+describe('D4: comissão só é liberada com OS concluída', () => {
+  it.each(['open', 'in_progress'])('automático em OS %s: nada liberado, estimada segue em commission_amount', async (status) => {
+    seed({ status }, [{ status: 'paid', amount: 1000 }])
+    const r = await run()
+    expect(r.commissions).toHaveLength(0)
+    expect(records()).toHaveLength(0)
+    expect(r.totalCommission).toBe(100)
+    expect(r.warnings.join(' ')).toMatch(/não está concluída/)
+    expect(fake.tables.service_orders![0]!.commission_amount).toBe(100)
+  })
+  it('modo "full" em OS aberta: nada liberado', async () => {
+    seed({ status: 'in_progress', commission_release_mode: 'full' }, [{ status: 'pending', amount: 1000 }])
+    await run()
+    expect(records()).toHaveLength(0)
+  })
+  it('modo "full" em OS concluída: libera o total', async () => {
+    seed({ commission_release_mode: 'full' }, [{ status: 'pending', amount: 1000 }])
+    await run()
+    expect(sum(records())).toBe(100)
+  })
+  it('OS concluída: libera normalmente (guard não bloqueia chamadas legítimas)', async () => {
+    seed({}, [{ status: 'paid', amount: 1000 }])
+    await run({ triggeringInstallmentId: 'i0' })
+    expect(sum(records())).toBe(100)
+  })
+  it('OS aberta: comissão já liberada (paga) não é alterada; estorno de pendente segue permitido', async () => {
+    seed({ status: 'open' }, [{ status: 'paid', amount: 500 }, { status: 'pending', amount: 500 }], [{ status: 'paid', amount: 50 }, { status: 'pending', amount: 20 }])
+    await run()
+    expect(records().map(r => [r.status, r.amount])).toEqual([['paid', 50]])
+  })
+  it.each(['invoiced', 'delivered'])('OS %s: pagar parcela libera a comissão proporcional', async (status) => {
+    seed({ status }, [{ status: 'paid', amount: 500 }, { status: 'pending', amount: 500 }])
+    const r = await run({ triggeringInstallmentId: 'i0' })
+    expect(sum(records())).toBe(50)
+    expect(r.warnings.join(' ')).not.toMatch(/não está concluída/)
+  })
+  it.each(['invoiced', 'delivered'])('recálculo manual e preview em OS %s: ok', async (status) => {
+    seed({ status }, [{ status: 'paid', amount: 1000 }])
+    await expect(previewCommissionRecalculation({ supabase: fake.client, organizationId: ORG, orderId: 'o1' })).resolves.toBeTruthy()
+    await run({ recalculateAll: true, reason: 'conferir' })
+    expect(sum(records())).toBe(100)
+  })
+  it('OS cancelled: automático não libera; manual e preview 409', async () => {
+    seed({ status: 'cancelled' }, [{ status: 'paid', amount: 1000 }])
+    await run()
+    expect(records()).toHaveLength(0)
+    await expect(run({ recalculateAll: true, reason: 'x' })).rejects.toMatchObject({ statusCode: 409 })
+    await expect(previewCommissionRecalculation({ supabase: fake.client, organizationId: ORG, orderId: 'o1' })).rejects.toMatchObject({ statusCode: 409 })
+  })
+  it('P2: OS reaberta (completed -> open) com pendente e delta > 0: pendente inalterada e warning', async () => {
+    seed({ status: 'open' }, [{ status: 'paid', amount: 1000 }], [{ status: 'pending', amount: 40 }])
+    const r = await run()
+    expect(records().map(x => [x.status, x.amount])).toEqual([['pending', 40]])
+    expect(r.commissions).toHaveLength(0)
+    expect(r.warnings.join(' ')).toMatch(/não está concluída/)
+  })
+  it('OS aberta: sem recebimento, registros existentes intactos', async () => {
+    seed({ status: 'in_progress' }, [{ status: 'paid', amount: 1000 }], [{ status: 'paid', amount: 100 }])
+    await run()
+    expect(records().map(r => [r.status, r.amount])).toEqual([['paid', 100]])
+  })
+  it.each(['open', 'in_progress'])('recálculo manual (generate-commissions) em OS %s: 409 sem escrever', async (status) => {
+    seed({ status }, [{ status: 'paid', amount: 1000 }])
+    await expect(run({ recalculateAll: true, reason: 'conferir' })).rejects.toMatchObject({ statusCode: 409 })
+    await expect(run({ employeeId: 'e1', reason: 'conferir' })).rejects.toMatchObject({ statusCode: 409 })
+    expect(records()).toHaveLength(0)
+    expect(fake.writes.filter(w => w.op !== 'select')).toHaveLength(0)
+  })
+  it('recálculo manual em OS concluída: ok', async () => {
+    seed({}, [{ status: 'paid', amount: 1000 }])
+    await run({ recalculateAll: true, reason: 'conferir' })
+    expect(sum(records())).toBe(100)
+  })
+  it.each(['open', 'in_progress'])('preview em OS %s: 409', async (status) => {
+    seed({ status }, [{ status: 'paid', amount: 1000 }])
+    await expect(previewCommissionRecalculation({ supabase: fake.client, organizationId: ORG, orderId: 'o1' })).rejects.toMatchObject({ statusCode: 409 })
+  })
+  it('preview em OS concluída: ok', async () => {
+    seed({}, [{ status: 'paid', amount: 1000 }])
+    await expect(previewCommissionRecalculation({ supabase: fake.client, organizationId: ORG, orderId: 'o1' })).resolves.toBeTruthy()
+  })
+})
+
+describe('D5: recálculo automático após edição da OS (KF-38)', () => {
+  it('total reduzido: pendente reduzida, paga intacta, sem aviso', async () => {
+    seed({ total_amount: 250, items: [{ id: 'it1', total_price: 250, cost_price: 0, quantity: 1, category_id: null }] },
+      [{ status: 'paid', amount: 500 }], [{ status: 'pending', amount: 30 }, { status: 'paid', amount: 20 }])
+    const r = await run()
+    expect(r.warnings).toEqual([])
+    expect(records().find(x => x.status === 'paid')!.amount).toBe(20)
+    expect(sum(records().filter(x => x.status === 'pending'))).toBe(5)
+  })
+  it('total reduzido abaixo do já pago: pendente recolhida, paga intacta, aviso de reconciliação', async () => {
+    seed({ total_amount: 100, items: [{ id: 'it1', total_price: 100, cost_price: 0, quantity: 1, category_id: null }] },
+      [{ status: 'paid', amount: 500 }], [{ status: 'pending', amount: 30 }, { status: 'paid', amount: 20 }])
+    const r = await run()
+    expect(records()).toHaveLength(1)
+    expect(records()[0]).toMatchObject({ status: 'paid', amount: 20 })
+    expect(r.warnings.some((w: string) => w.includes('Requer reconciliação manual'))).toBe(true)
+  })
+})
+
 describe('C7–C12: top-ups, idempotence and rounding', () => {
   it('C7: second paid installment tops up only the difference (never duplicates)', async () => {
     seed({}, [{ status: 'paid', amount: 500 }, { status: 'pending', amount: 500 }])

@@ -53,6 +53,7 @@ const route = useRoute()
 const router = useRouter()
 
 const canRead = computed(() => workshop.can(ActionCode.VEHICLES_READ))
+const canReadOrders = computed(() => workshop.can(ActionCode.ORDERS_READ))
 const canCreate = computed(() => workshop.can(ActionCode.VEHICLES_CREATE))
 const canUpdate = computed(() => workshop.can(ActionCode.VEHICLES_UPDATE))
 const canDelete = computed(() => workshop.can(ActionCode.VEHICLES_DELETE))
@@ -385,11 +386,17 @@ const showDetails = ref(false)
 const selectedVehicle = ref<Vehicle | null>(null)
 const vehicleOrders = ref<ServiceOrder[]>([])
 const isLoadingOrders = ref(false)
+const ordersForbidden = ref(false)
+const showOrderHistory = computed(() =>
+  canShowOrderHistory(canReadOrders.value, ordersForbidden.value ? { statusCode: 403 } : null)
+)
 
 async function openDetails(v: Vehicle) {
   selectedVehicle.value = v
   showDetails.value = true
   vehicleOrders.value = []
+  ordersForbidden.value = false
+  if (!canReadOrders.value) return
   isLoadingOrders.value = true
   try {
     const result = await $fetch<{
@@ -398,8 +405,9 @@ async function openDetails(v: Vehicle) {
       query: { vehicleId: v.id, limit: 50 }
     })
     vehicleOrders.value = result.data.items
-  } catch {
+  } catch (err) {
     vehicleOrders.value = []
+    ordersForbidden.value = isForbiddenError(err)
   } finally {
     isLoadingOrders.value = false
   }
@@ -848,10 +856,10 @@ const lineColumns = [
           </div>
         </div>
 
-        <USeparator />
+        <USeparator v-if="showOrderHistory" />
 
         <!-- Histórico de Manutenção -->
-        <div>
+        <div v-if="showOrderHistory">
           <h3
             class="mb-4 flex items-center gap-2 font-semibold text-highlighted"
           >

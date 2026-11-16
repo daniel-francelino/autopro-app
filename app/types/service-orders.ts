@@ -6,6 +6,7 @@ export type ServiceOrder = {
   status: string
   payment_status: string | null
   is_installment: boolean
+  installment_count?: number | null
   client_id: string | null
   client_name: string | null
   vehicle_id: string | null

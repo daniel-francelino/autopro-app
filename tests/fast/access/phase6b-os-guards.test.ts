@@ -33,6 +33,8 @@ type Case = {
   sibling: string
   /** cancelar e excluir recusam OS com lançamento/parcela (409): usa tabelas sem eles */
   clean?: boolean
+  // D4: generate-commissions só roda em OS concluída; o caso de permissão precisa de uma OS 'completed' para chegar a 200.
+  orderStatus?: string
 }
 
 const TABLES = {
@@ -56,7 +58,7 @@ const CASES: Case[] = [
   { name: 'service-orders/:id/financial-transactions/:tid DELETE (desfazer recebimento)', file: api('service-orders/[id]/financial-transactions/[transactionId].delete.ts'), method: 'DELETE', params: { id: 'o1', transactionId: 't1' }, code: 'orders.cancel', sibling: 'orders.update' },
   { name: 'service-orders/:id/installments/:iid PATCH', file: api('service-orders/[id]/installments/[installmentId].patch.ts'), method: 'PATCH', params: { id: 'o1', installmentId: 'i1' }, body: { amount: 60 }, code: 'orders.update', sibling: 'orders.create' },
   { name: 'service-orders/:id/installments/:iid DELETE', file: api('service-orders/[id]/installments/[installmentId].delete.ts'), method: 'DELETE', params: { id: 'o1', installmentId: 'i1' }, body: { reason: 'erro' }, code: 'financial.delete', sibling: 'orders.delete' },
-  { name: 'service-orders/:id/generate-commissions POST', file: api('service-orders/[id]/generate-commissions.post.ts'), method: 'POST', params: { id: 'o1' }, body: { reason: 'teste' }, code: 'orders.update', sibling: 'orders.create' }
+  { name: 'service-orders/:id/generate-commissions POST', file: api('service-orders/[id]/generate-commissions.post.ts'), method: 'POST', params: { id: 'o1' }, body: { reason: 'teste' }, code: 'orders.update', sibling: 'orders.create', orderStatus: 'completed' }
 ]
 
 function login(persona: Persona) {
@@ -69,11 +71,15 @@ beforeEach(() => {
 })
 
 const run = (c: Case) => callHandler(c.file, fakeEvent({ method: c.method, cookies, params: c.params, body: c.body }))
-const tables = (clean = false) => ({ ...structuredClone(TABLES), ...(clean ? { financial_transactions: [], service_order_installments: [] } : {}) })
+const tables = (clean = false, orderStatus?: string) => {
+  const t = { ...structuredClone(TABLES), ...(clean ? { financial_transactions: [], service_order_installments: [] } : {}) }
+  if (orderStatus) t.service_orders = t.service_orders!.map(o => ({ ...o, status: orderStatus }))
+  return t
+}
 
 describe.each(CASES)('$name exige $code', (c) => {
   it('role sem o código -> 403 e nenhuma escrita', async () => {
-    fake = createFakeSupabase(guardSeed([c.code], tables(c.clean)))
+    fake = createFakeSupabase(guardSeed([c.code], tables(c.clean, c.orderStatus)))
     const before = structuredClone(fake.tables)
     login('sem')
     const res = await run(c)
@@ -84,7 +90,7 @@ describe.each(CASES)('$name exige $code', (c) => {
 
   it('role só com outro código irmão -> 403 e nenhuma escrita', async () => {
     // catálogo com os dois códigos, mas r-com recebe só o irmão (act-1)
-    fake = createFakeSupabase(guardSeed([c.code, c.sibling], tables(c.clean)))
+    fake = createFakeSupabase(guardSeed([c.code, c.sibling], tables(c.clean, c.orderStatus)))
     fake.tables.role_actions!.length = 0
     fake.tables.role_actions!.push({ role_id: 'r-com', action_id: 'act-1', is_granted: true })
     const before = structuredClone(fake.tables)
@@ -96,18 +102,29 @@ describe.each(CASES)('$name exige $code', (c) => {
   })
 
   it('role com o código -> sucesso', async () => {
-    fake = createFakeSupabase(guardSeed([c.code], tables(c.clean)))
+    fake = createFakeSupabase(guardSeed([c.code], tables(c.clean, c.orderStatus)))
     login('com')
     const res = await run(c)
     expect(res.status).toBe(200)
   })
 
   it.each(['admin', 'owner'] as const)('%s passa sem concessão em role_actions', async (persona) => {
-    fake = createFakeSupabase(guardSeed([c.code], tables(c.clean)))
+    fake = createFakeSupabase(guardSeed([c.code], tables(c.clean, c.orderStatus)))
     fake.tables.role_actions!.length = 0
     login(persona)
     const res = await run(c)
     expect(res.status).toBe(200)
+  })
+})
+
+describe('D4: generate-commissions em OS aberta', () => {
+  const gc = CASES.find(c => c.name.includes('generate-commissions'))!
+  it('role com permissão, OS aberta -> 409 e nenhuma escrita', async () => {
+    fake = createFakeSupabase(guardSeed([gc.code], tables(false)))
+    login('com')
+    const res = await run(gc)
+    expect(res.status).toBe(409)
+    expect(fake.writes).toHaveLength(0)
   })
 })
 

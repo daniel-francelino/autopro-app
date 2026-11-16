@@ -429,10 +429,27 @@ function buildCommissionRecalcDiff(calc: CommissionCalculation, state: Awaited<R
   }
 }
 
+/** D4: status de OS em que a comissão pode ser liberada/recalculada (concluída e seus estados posteriores). Reutilizar em D5/D7. */
+export const COMMISSION_RELEASABLE_STATUSES = ['completed', 'invoiced', 'delivered'] as const
+export function isCommissionReleasableStatus(status: unknown): boolean {
+  return (COMMISSION_RELEASABLE_STATUSES as readonly string[]).includes(String(status))
+}
+
+/** D4: recálculo/liberação manual de comissão só em OS concluída (completed/invoiced/delivered). 409 com o motivo. */
+export function assertOrderCompletedForCommissionRelease(order: Record<string, unknown>) {
+  if (!isCommissionReleasableStatus(order.status)) {
+    throw createError({
+      statusCode: 409,
+      statusMessage: 'A comissão só pode ser calculada/liberada em OS concluída. Conclua a OS primeiro; o valor estimado continua visível na OS.'
+    })
+  }
+}
+
 /** Preview do recálculo (PR-8). SOMENTE LEITURA: nenhuma escrita, nenhum evento. */
 export async function previewCommissionRecalculation({ supabase, organizationId, orderId, employeeId }: { supabase: SupabaseClient, organizationId: string, orderId: string, employeeId?: string | null }) {
   const calc = await calculateCommissionEntitlements({ supabase, organizationId, orderId, employeeId })
   assertEmployeeIsResponsible(calc, employeeId)
+  assertOrderCompletedForCommissionRelease(calc.order)
   const state = await loadCommissionRecalcState(supabase, organizationId, orderId, calc.order)
   return buildCommissionRecalcDiff(calc, state, employeeId)
 }
@@ -479,6 +496,10 @@ function resolveRecordReferenceDate(value: unknown, entryDate: unknown): string 
  * process-payment.post.ts only while no commission was released), the
  * received ratio is pinned at 1 regardless of what's actually been paid, so
  * the whole entitlement is released immediately instead of proportionally.
+ *
+ * D4: nenhuma comissão nova é liberada (automático) enquanto a OS não estiver
+ * 'completed', inclusive em modo 'full'. Estornos de pendentes continuam valendo.
+ * O recálculo manual é barrado com 409 no handler generate-commissions.
  */
 export async function releaseServiceOrderCommissions({
   supabase,
@@ -525,6 +546,8 @@ export async function releaseServiceOrderCommissions({
   const calc = await calculateCommissionEntitlements({ supabase, organizationId, orderId, employeeId, overrideAction, overridePlan })
   const { order, employeesById, existingLog, entitlements, totalCommission, itemsSnapshot } = calc
   assertEmployeeIsResponsible(calc, employeeId)
+  // D4: manual (generate-commissions) exige OS concluída; falha antes de qualquer escrita.
+  if (manualMode) assertOrderCompletedForCommissionRelease(order)
   const recordReferenceDate = resolveRecordReferenceDate(referenceDate, order.entry_date)
 
   // Manual (employeeId ou recalculateAll): diff calculado ANTES de qualquer escrita; pago => 409 sem tocar em nada.
@@ -605,6 +628,10 @@ export async function releaseServiceOrderCommissions({
   const historyEvents: OsEventInput[] = []
   const historyScope = history ? (history.scope ?? requestScope(history.event)) : ''
   const releaseMode = order.commission_release_mode === 'full' ? 'full' : 'proportional'
+  // D4: guard defensivo das chamadas automáticas. Só bloqueia NOVA liberação quando a OS não está em status liberável (completed/invoiced/delivered);
+  // chamadas legítimas pós-conclusão (pagar parcela, extra, excluir parcela, estorno) não são afetadas.
+  const releaseBlockedByStatus = !manualMode && !isCommissionReleasableStatus(order.status)
+  let blockedWarningAdded = false
   const eventBase = (entityId: string, key: string) => ({ organizationId, serviceOrderId: orderId, entityType: 'employee_financial_record', entityId, idempotencyKey: key })
   const recalculationLogEntries: CommissionManualAdjustmentLogEntry[] = []
   const recalcSummaries: { employee_id: string, employee_name: string | null, before: { amount: number | null }, after: { amount: number | null }, removed: { id: string, amount: number | null }[] }[] = []
@@ -734,7 +761,15 @@ export async function releaseServiceOrderCommissions({
           })
         }
       } else if (delta >= 0.01) {
-        await insertCommissionRecord(entitlement, delta)
+        // D4: sem liberar comissão em OS que não está concluída (nem em modo 'full'). Estorno (delta < 0) segue permitido.
+        if (releaseBlockedByStatus) {
+          if (!blockedWarningAdded) {
+            warnings.push('Comissão não liberada: a OS ainda não está concluída. O valor estimado segue na OS.')
+            blockedWarningAdded = true
+          }
+        } else {
+          await insertCommissionRecord(entitlement, delta)
+        }
       } else if (delta <= -0.01) {
       // Receipts were reversed since the last release — claw back from
       // pending records first (most recent first), never from ones already

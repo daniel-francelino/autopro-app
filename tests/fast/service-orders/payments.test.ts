@@ -62,14 +62,17 @@ describe('recalculateServiceOrderPaymentStatus', () => {
 describe('getNextInstallmentNumber', () => {
   const next = async (rows: Array<Record<string, unknown>>) => {
     const fake = createFakeSupabase({
-      service_order_installments: rows.map((r, n) => ({ id: `i${n}`, service_order_id: 'o1', organization_id: ORG, deleted_at: null, ...r }))
+      service_order_installments: rows.map((r, n) => ({ id: `i${n}`, service_order_id: 'o1', organization_id: ORG, installment_number: n + 1, deleted_at: null, ...r }))
     })
     return getNextInstallmentNumber({ supabase: fake.client, organizationId: ORG, orderId: 'o1' })
   }
   it('first installment = 1', async () => {
     expect(await next([])).toBe(1)
   })
-  it('counts only the active ones', async () => {
+  it('gap: max + 1, not count + 1 (DI-06)', async () => {
+    expect(await next([{ installment_number: 1 }, { installment_number: 3 }])).toBe(4)
+  })
+  it('max active number + 1 (ignores deleted)', async () => {
     expect(await next([{}, {}, { deleted_at: '2026-01-01' }])).toBe(3)
   })
   it('number is reused after soft delete', async () => {

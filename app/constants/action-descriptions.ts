@@ -26,6 +26,10 @@ export const ACTION_DESCRIPTIONS: Record<ActionCode, string> = {
   [ActionCode.ORDERS_CORRECT]: 'Corrigir uma ordem de serviço já registrada.',
   [ActionCode.ORDERS_PAY]: 'Registrar pagamentos e entradas nas ordens de serviço.',
   [ActionCode.ORDERS_HISTORY]: 'Ver o histórico (linha do tempo) da ordem de serviço.',
+  [ActionCode.ORDERS_RECEIVE]: 'Registrar recebimentos (adiantamento, pagamento e parcelas) nas ordens de serviço.',
+  [ActionCode.ORDERS_REVERSE_PAYMENT]: 'Estornar pagamentos recebidos nas ordens de serviço.',
+  [ActionCode.ORDERS_DELETE_INSTALLMENT]: 'Excluir parcelas do plano de pagamento das ordens de serviço.',
+  [ActionCode.ORDERS_VIEW_FINANCIALS]: 'Ver custos, margens e comissões nas ordens de serviço.',
 
   [ActionCode.PRODUCTS_CREATE]: 'Cadastrar novos produtos.',
   [ActionCode.PRODUCTS_READ]: 'Ver a lista e os dados dos produtos.',

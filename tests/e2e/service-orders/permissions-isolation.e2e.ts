@@ -53,8 +53,8 @@ test.describe('OS-K: permissions through the UI', () => {
     }
     await expect(orders.card(open.number).locator('button:has([class~="i-lucide:wrench"])')).toHaveCount(0) // "Iniciar"
     const detail = await orders.openDetail(done.number)
-    for (const name of ['Receber', 'Receber avulso', 'Editar']) await expect(detail.button(name)).toHaveCount(0)
-    await expect(detail.dialog.getByRole('button', { name: 'Receber sinal' })).toHaveCount(0)
+    for (const name of ['Receber', 'Receber valor fora do plano', 'Editar']) await expect(detail.button(name)).toHaveCount(0)
+    await expect(detail.dialog.getByRole('button', { name: 'Receber adiantamento' })).toHaveCount(0)
   })
 
   test('OS-K-03 without orders.cancel / orders.delete: no Cancelar OS or Excluir OS; with them they appear', async ({ page, loginAs, shop, staffPerms }) => {

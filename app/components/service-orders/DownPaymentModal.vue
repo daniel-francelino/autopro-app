@@ -144,7 +144,7 @@ async function save() {
     return
   }
   if (!form.amount || form.amount <= 0) {
-    toast.add({ title: 'Informe um valor de sinal maior que zero', color: 'warning' })
+    toast.add({ title: 'Informe um valor de adiantamento maior que zero', color: 'warning' })
     return
   }
 
@@ -160,13 +160,13 @@ async function save() {
         paymentTerminalId: form.paymentTerminalId || null
       }
     })
-    toast.add({ title: 'Sinal registrado com sucesso', color: 'success' })
+    toast.add({ title: 'Adiantamento registrado com sucesso', color: 'success' })
     emit('update:open', false)
     emit('received')
   } catch (error: unknown) {
     const err = error as { data?: { statusMessage?: string }, statusMessage?: string }
     toast.add({
-      title: 'Erro ao registrar sinal',
+      title: 'Erro ao registrar adiantamento',
       description: err?.data?.statusMessage || err?.statusMessage || 'Tente novamente.',
       color: 'error'
     })
@@ -179,7 +179,7 @@ async function save() {
 <template>
   <UModal
     :open="open"
-    title="Receber sinal"
+    title="Receber adiantamento"
     :description="order ? `#${order.number}` : ''"
     @update:open="emit('update:open', $event)"
   >
@@ -194,7 +194,7 @@ async function save() {
           Carregando contas e maquininhas...
         </div>
 
-        <UFormField label="Valor do sinal" required>
+        <UFormField label="Valor do adiantamento" required>
           <UiCurrencyInput v-model="form.amount" class="w-full" />
         </UFormField>
 
@@ -248,7 +248,7 @@ async function save() {
           @click="emit('update:open', false)"
         />
         <UButton
-          label="Registrar sinal"
+          label="Registrar adiantamento"
           color="success"
           :loading="isSaving"
           :disabled="isSaving || isLoadingOptions"

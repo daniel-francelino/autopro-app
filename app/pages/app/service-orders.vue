@@ -297,7 +297,7 @@ function onPaymentDone() {
   forceReload()
 }
 
-// ─── Down payment (sinal) ───────────────────────────────────────────────────────
+// ─── Down payment (adiantamento) ───────────────────────────────────────────────────────
 
 const showDownPaymentModal = ref(false)
 const downPaymentOrder = ref<ServiceOrder | null>(null)
@@ -691,7 +691,7 @@ function onNfseIssued() {
     @paid="onPaymentDone"
   />
 
-  <!-- ── Down Payment (sinal) Modal ───────────────────────────────────────────── -->
+  <!-- ── Down Payment (adiantamento) Modal ───────────────────────────────────────────── -->
   <ServiceOrdersDownPaymentModal
     v-model:open="showDownPaymentModal"
     :order="downPaymentOrder"

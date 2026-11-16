@@ -77,11 +77,11 @@ export class PayModal {
   async setRowMethod(n: number | 'entrada', label: MethodLabel) { await choose(this.page, this.rowPopups(n).nth(n === 'entrada' ? 0 : 1), label) }
   async setRowAccount(n: number | 'entrada', name: string) { await choose(this.page, this.rowPopups(n).nth(n === 'entrada' ? 1 : 2), name) }
 
-  /** "Total das linhas" and "Saldo a receber" shown on screen. */
+  /** "Total das linhas" and "Restante a receber" shown on screen. */
   async rowsTotal() { return parseBRL(await this.dialog.getByText('Total das linhas:').locator('strong').textContent({ timeout: 10_000 })) }
   /** Waits (retrying) until the total of the lines shows the expected value. */
   async expectRowsTotal(value: number) { await expect.poll(() => this.rowsTotal(), { timeout: 15_000 }).toBe(value) }
-  async balanceDue() { return parseBRL(await this.dialog.getByText('Saldo a receber:').locator('strong').textContent({ timeout: 10_000 })) }
+  async balanceDue() { return parseBRL(await this.dialog.getByText('Restante a receber:').locator('strong').textContent({ timeout: 10_000 })) }
 
   confirm() { return this.dialog.getByRole('button', { name: /^(Registrar pagamento|Confirmar)$/ }) }
   async submit() { await this.confirm().click() }
@@ -103,7 +103,7 @@ export const brl = (n: number) => n.toFixed(2).replace('.', ',')
 // ───────────────────────── installments card (detail) ─────────────────────────
 export class InstallmentsCard {
   constructor(readonly page: Page, readonly detail: OrderDetail) {}
-  /** Installment card by label: "Parcela 2" (title reads "Parcela 2 de N"), "Entrada", "Avulso". */
+  /** Installment card by label: "Parcela 2" (title reads "Parcela 2 de N"), "Entrada", "Fora do plano". */
   card(label: string) {
     const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     return this.detail.dialog.locator('article').filter({ has: this.page.getByText(new RegExp(`^${escaped}( de \\d+)?$`)) })
@@ -164,7 +164,7 @@ export class InstallmentsCard {
 }
 
 // ───────────────────────── down-payment and extra-payment modals ─────────────────────────
-export async function openHeaderModal(page: Page, detail: OrderDetail, button: 'Receber sinal' | 'Receber avulso', title: string) {
+export async function openHeaderModal(page: Page, detail: OrderDetail, button: 'Receber adiantamento' | 'Receber valor fora do plano', title: string) {
   const dlg = page.getByRole('dialog', { name: title })
   await openUntilVisible(() => detail.button(button).click(), dlg)
   await expect(dlg.getByText('Carregando')).toHaveCount(0, { timeout: 20_000 })
