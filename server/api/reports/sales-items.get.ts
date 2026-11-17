@@ -5,7 +5,7 @@ import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
 import type { SupabaseClientLike } from '../../utils/supabase-pagination'
-import { toNumber, roundMoney, paginate, sortFactor, normalizeReportStatus, formatStatusLabel, normalizeId } from '../../utils/report-helpers'
+import { assertValidDateRange, toNumber, roundMoney, paginate, sortFactor, normalizeReportStatus, formatStatusLabel, normalizeId } from '../../utils/report-helpers'
 import { enforceReportAccess } from '../../utils/license'
 import type { ClientNameRecord, EmployeeNameRecord, SalesItemsOrderRecord } from '../../types/reports'
 import {
@@ -171,6 +171,7 @@ export default defineEventHandler(async (event) => {
 
   const query = getQuery(event)
 
+  assertValidDateRange(query.dateFrom, query.dateTo)
   const dateFrom = parseDateStart(query.dateFrom as string)
   const dateTo = parseDateEnd(query.dateTo as string)
   const clientIds = mergeFilterLists(query.clientIds, query.clientId)

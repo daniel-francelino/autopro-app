@@ -8,6 +8,7 @@ import { recordCommissionRecordChanges } from '../../../utils/audit/commission-c
 import { releaseServiceOrderCommissions } from '../../../utils/service-order-commissions'
 import { recalculateServiceOrderPaymentStatus } from '../../../utils/service-order-payment-status'
 import { createIncomeTransaction } from '../../../utils/financial-income'
+import { dayKeyBRT, strictDayKeyBRT } from '../../../../lib/utils/brazil-time'
 import { reconcilePaidOrder, sumPaidDownPayments, sumPriorDownPayments, syncOrderReleaseModeFromOrg } from '../../../utils/service-order-reconcile'
 import { assertOrderUnchanged, getNextInstallmentNumber } from '../../../utils/service-order-installments'
 import { OS_EVENT_KEYS, OS_SOURCE_POLICIES, historyContext, loadBankAccountName, planIsAfterRemoval, osEvent, recordWithContext, snapshotDate, snapshotMethod, snapshotMoney } from '../../../utils/os-history/events'
@@ -101,7 +102,7 @@ export default defineEventHandler(async (event) => {
   const priorDownPayments = sumPriorDownPayments(existingRows)
   const totalAmount = Number(order.total_amount || 0)
   const balanceDue = roundMoney(totalAmount - priorDownPayments)
-  const effectiveDate = paymentDate || new Date().toISOString().split('T')[0]
+  const effectiveDate = strictDayKeyBRT(paymentDate) ?? dayKeyBRT(new Date())!
 
   if (balanceDue < -0.01) {
     throw createError({
@@ -235,7 +236,8 @@ export default defineEventHandler(async (event) => {
           orderId,
           description,
           amount: installmentAmount,
-          dueDate: installmentDate,
+          dueDate: installmentStatus === 'paid' ? effectiveDate : installmentDate,
+          paymentDate: effectiveDate,
           status: installmentStatus,
           bankAccountId: installmentBankAccountId,
           paymentMethod: inst.payment_method || paymentMethod || null,

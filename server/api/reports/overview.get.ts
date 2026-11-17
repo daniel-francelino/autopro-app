@@ -4,7 +4,8 @@ import { requireAuthUser } from '../../utils/require-auth'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
-import { parseDateRange, toNumber, formatDateKey, formatDayLabel, normalizeReportStatus } from '../../utils/report-helpers'
+import { parseDateRange, toNumber, formatDateKey, formatDayLabel, normalizeReportStatus, todayKeyBRT } from '../../utils/report-helpers'
+import { dayKeyBRT } from '../../../lib/utils/brazil-time'
 
 interface OverviewItem { description?: string, name?: string, quantity?: unknown }
 interface OverviewOrder { entry_date?: string | null, status?: string | null, total_amount?: unknown, total_cost_amount?: unknown, client_id?: string | null, items?: OverviewItem[] | null }
@@ -20,14 +21,23 @@ export default defineEventHandler(async (event) => {
   const query = getQuery(event)
 
   // Default to current month
-  const now = new Date()
-  const defaultFrom = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`
-  const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
-  const defaultTo = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`
+  // Mês corrente em Brasília (não no fuso do processo).
+  const todayKey = todayKeyBRT()
+  const [curYear, curMonth] = [Number(todayKey.slice(0, 4)), Number(todayKey.slice(5, 7))]
+  const lastDay = new Date(Date.UTC(curYear, curMonth, 0)).getUTCDate()
+  const defaultFrom = `${todayKey.slice(0, 7)}-01`
+  const defaultTo = `${todayKey.slice(0, 7)}-${String(lastDay).padStart(2, '0')}`
 
-  const fromStr = String(query.dateFrom || defaultFrom)
+  // Só dateTo anterior ao 1o dia do mês corrente: 'from' padrão = min(defaultFrom, dateTo) (evita 400 enganoso).
+  const toQuery = query.dateTo ? String(query.dateTo) : ''
+  const fallbackFrom = toQuery && /^\d{4}-\d{2}-\d{2}/.test(toQuery) && toQuery.slice(0, 10) < defaultFrom ? toQuery.slice(0, 10) : defaultFrom
+  const fromStr = String(query.dateFrom || fallbackFrom)
   const toStr = String(query.dateTo || (query.dateFrom ? query.dateFrom : defaultTo))
   const { dateFrom, dateTo } = parseDateRange(fromStr, toStr) as { dateFrom: Date, dateTo: Date }
+  // Comparações por dia civil 'YYYY-MM-DD'.
+  const fromKey = dayKeyBRT(fromStr)
+  const toKey = dayKeyBRT(toStr)
+  const inPeriod = (key: string | null) => !!key && !!fromKey && !!toKey && key >= fromKey && key <= toKey
 
   const [orders, clients, transactions] = await Promise.all([
     fetchAllOrganizationRows<OverviewOrder>(supabase, {
@@ -50,21 +60,15 @@ export default defineEventHandler(async (event) => {
     })
   ])
 
-  const ordersInPeriod = orders.filter((o) => {
-    const entryDate = o?.entry_date ? new Date(`${o.entry_date}T00:00:00`) : null
-    return entryDate && !Number.isNaN(entryDate.getTime()) && entryDate >= dateFrom && entryDate <= dateTo
-  })
+  const ordersInPeriod = orders.filter(o => inPeriod(dayKeyBRT(o?.entry_date)))
 
-  const newClientsCount = clients.filter((c) => {
-    const createdAt = c?.created_at ? new Date(c.created_at) : null
-    return createdAt && !Number.isNaN(createdAt.getTime()) && createdAt >= dateFrom && createdAt <= dateTo
-  }).length
+  // created_at é instante: converte para o dia civil de Brasília antes de comparar.
+  const newClientsCount = clients.filter(c => inPeriod(dayKeyBRT(c?.created_at))).length
 
   const completedOrders = ordersInPeriod.filter(o => o?.status === 'completed' || o?.status === 'invoiced' || o?.status === 'delivered')
 
   const costsInPeriod = transactions.filter((t) => {
-    const dueDate = t?.due_date ? new Date(`${t.due_date}T00:00:00`) : null
-    return dueDate && !Number.isNaN(dueDate.getTime()) && t?.type === 'expense' && normalizeReportStatus(t?.status) === 'paid' && dueDate >= dateFrom && dueDate <= dateTo
+    return t?.type === 'expense' && normalizeReportStatus(t?.status) === 'paid' && inPeriod(dayKeyBRT(t?.due_date))
   })
 
   const grossRevenue = completedOrders.reduce((sum: number, o) => sum + toNumber(o?.total_amount, 0), 0)

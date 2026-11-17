@@ -167,6 +167,7 @@ export default defineEventHandler(async (event) => {
         due_date: registroDataPagamento,
         type: 'expense',
         status: 'paid',
+        payment_date: registroDataPagamento,
         category: salariesCategory.name,
         category_id: salariesCategory.id,
         recurrence: 'non_recurring',

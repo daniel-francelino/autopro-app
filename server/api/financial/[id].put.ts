@@ -3,6 +3,7 @@ import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
+import { dayKeyBRT } from '../../../lib/utils/brazil-time'
 import { recordAudit } from '../../utils/audit/record'
 import { resolveFinancialCategory } from '../../utils/resolve-financial-category'
 import { assertNotInstallmentAndRecurring } from '../../utils/financial-mutual-exclusion'
@@ -44,6 +45,12 @@ export default defineEventHandler(async (event) => {
   const allowed = ['description', 'amount', 'due_date', 'type', 'status', 'recurrence', 'recurrence_end_date', 'is_installment', 'installment_count', 'current_installment', 'bank_account_id', 'notes']
   for (const key of allowed) {
     if (key in body) updates[key] = body[key]
+  }
+
+  // BL-57: virar 'paid' grava o dia efetivo (BRT); virar qualquer outro status limpa. Sem mudar status, não toca.
+  if ('status' in body && body.status !== existing.status) {
+    updates.payment_date = body.status === 'paid' ? (dayKeyBRT(body.payment_date) ?? dayKeyBRT(new Date())) : null
+    updates.payment_date_approx = false
   }
 
   if ('category_id' in body || 'category' in body) {

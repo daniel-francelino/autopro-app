@@ -5,6 +5,7 @@ import { requireOrgPermission } from '../../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../../utils/organization'
 import { recordAudit } from '../../../utils/audit/record'
 import { createIncomeTransaction } from '../../../utils/financial-income'
+import { dayKeyBRT, strictDayKeyBRT } from '../../../../lib/utils/brazil-time'
 import { recalculateServiceOrderPaymentStatus } from '../../../utils/service-order-payment-status'
 import { releaseServiceOrderCommissions } from '../../../utils/service-order-commissions'
 import { assertOrderUnchanged, assertWithinOpenBalance, getNextInstallmentNumber } from '../../../utils/service-order-installments'
@@ -67,7 +68,7 @@ export default defineEventHandler(async (event) => {
   await assertOrderUnchanged({ supabase, organizationId, orderId, readUpdatedAt: order.updated_at, userEmail: authUser.email })
 
   const installmentNumber = await getNextInstallmentNumber({ supabase, organizationId, orderId })
-  const effectiveDate = paymentDate || new Date().toISOString().split('T')[0]
+  const effectiveDate = strictDayKeyBRT(paymentDate) ?? dayKeyBRT(new Date())!
 
   const { data: installmentRow, error: installmentError } = await supabase
     .from('service_order_installments')
@@ -100,6 +101,7 @@ export default defineEventHandler(async (event) => {
     description: `Recebimento fora do plano - #${order.number}`,
     amount: parsedAmount,
     dueDate: effectiveDate,
+    paymentDate: effectiveDate,
     status: 'paid',
     bankAccountId,
     paymentMethod: paymentMethod || null,

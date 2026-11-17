@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ActionCode } from '~/constants/action-codes'
+
 interface EvolutionPoint {
   name: string
   revenue: number
@@ -56,7 +58,11 @@ interface ProfitReportResponse {
   }
 }
 
-definePageMeta({ layout: 'app' })
+definePageMeta({
+  layout: 'app',
+  middleware: 'workshop-permission',
+  requiredPermission: ActionCode.REPORTS_PROFIT
+})
 useSeoMeta({ title: 'Relatório de Lucro' })
 
 const requestFetch = useRequestFetch()
@@ -311,10 +317,10 @@ function variationColor(value?: VariationValue | null, invert = false) {
                 </p>
               </div>
               <p class="mt-1 text-sm font-bold text-info">
-                Atual: {{ formatPercent(current.profitMargin) }}
+                Atual: {{ current.revenue > 0 ? formatPercent(current.profitMargin) : '-' }}
               </p>
               <p class="mt-1 text-xs text-muted">
-                Anterior: {{ formatPercent(previous.profitMargin) }}
+                Anterior: {{ previous.revenue > 0 ? formatPercent(previous.profitMargin) : '-' }}
               </p>
               <div class="mt-2 flex items-center gap-1 text-xs">
                 <UIcon
@@ -410,7 +416,7 @@ function variationColor(value?: VariationValue | null, invert = false) {
                     variant="soft"
                     size="sm"
                   >
-                    {{ formatPercent(order.margin) }}
+                    {{ order.revenue > 0 ? formatPercent(order.margin) : '-' }}
                   </UBadge>
                 </div>
               </div>

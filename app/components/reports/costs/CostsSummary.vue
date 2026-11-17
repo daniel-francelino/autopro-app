@@ -25,7 +25,7 @@ function formatPercent(v: number | string) {
         { label: 'Receita bruta', value: formatCurrency(summary.totalRevenue ?? 0), icon: 'i-lucide-banknote-arrow-up', color: 'text-success', bg: 'bg-success/10', description: 'no período' },
         { label: 'Custos totais', value: formatCurrency(summary.totalCosts ?? 0), icon: 'i-lucide-arrow-down-wide-narrow', color: 'text-error', bg: 'bg-error/10', description: `${categoryCount ?? 0} categoria${(categoryCount ?? 0) !== 1 ? 's' : ''}` },
         { label: 'Lucro líquido', value: formatCurrency(summary.netProfit ?? 0), icon: 'i-lucide-calculator', color: 'text-primary', bg: 'bg-primary/10', description: 'resultado do período' },
-        { label: 'Margem', value: formatPercent(summary.profitMargin ?? 0), icon: 'i-lucide-percent', color: 'text-info', bg: 'bg-info/10', description: 'sobre a receita' }
+        { label: 'Margem', value: (summary.totalRevenue ?? 0) > 0 ? formatPercent(summary.profitMargin ?? 0) : '-', icon: 'i-lucide-percent', color: 'text-info', bg: 'bg-info/10', description: 'sobre a receita' }
       ]"
       :key="stat.label"
       :ui="{ body: 'p-3 sm:p-4' }"

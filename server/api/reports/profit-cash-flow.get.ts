@@ -5,7 +5,7 @@ import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
 import type { ProfitTransactionRecord } from '../../types/reports'
-import { parseDateStart, parseDateEnd, normalizeStatusFilters } from '../../utils/report-helpers'
+import { assertValidDateRange, parseDateStart, parseDateEnd, normalizeStatusFilters } from '../../utils/report-helpers'
 import { enforceReportAccess } from '../../utils/license'
 import { calculateCashFlowFromTransactions, buildCashFlowTransactionsEvolutionData, resolveComparison, buildVariations, toPublicPeriodData } from '../../utils/profit-report-helpers'
 
@@ -21,6 +21,7 @@ export default defineEventHandler(async (event) => {
 
   const query = getQuery(event)
 
+  assertValidDateRange(query.dateFrom, query.dateTo)
   const dateFrom = parseDateStart(query.dateFrom as string)
   const dateTo = parseDateEnd(query.dateTo as string)
   const statusFilters = normalizeStatusFilters(query.status)

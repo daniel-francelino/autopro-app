@@ -4,7 +4,7 @@ import { requireAuthUser } from '../../utils/require-auth'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
-import { parseDateRange, toNumber, qArr, paginate, sortFactor, normalizeReportStatus, roundMoney, matchesPaymentMethodFilter } from '../../utils/report-helpers'
+import { parseDateRange, toNumber, qArr, paginate, sortFactor, normalizeReportStatus, normalizeStatusFilters, roundMoney, matchesPaymentMethodFilter } from '../../utils/report-helpers'
 import { matchesCommissionDateField, normalizeCommissionDateField, commissionSortDate } from '../../utils/commission-date-filter'
 import type { EmployeeNameRecord, CommissionReportOrderRecord } from '../../types/reports'
 
@@ -32,6 +32,7 @@ interface EnrichedCommissionRecord extends NormalizedCommissionRecord {
   order_entry_date: string | null
   order_completion_date: string | null
   order_total_amount: number
+  undated_pending: boolean
 }
 
 interface CommissionSummary {
@@ -43,6 +44,7 @@ interface CommissionSummary {
   totalPaid: number
   totalPending: number
   employeeCount: number
+  pendingWithoutDate: { count: number, total: number }
 }
 
 export default defineEventHandler(async (event) => {
@@ -57,11 +59,12 @@ export default defineEventHandler(async (event) => {
   const dateField = normalizeCommissionDateField(query.dateField)
   const employeeIds = qArr(query.employeeIds as string | string[] | undefined)
   const employeeId = query.employeeId && query.employeeId !== 'all' ? String(query.employeeId) : null
-  const status = query.status && query.status !== 'all' ? normalizeReportStatus(query.status) : null
+  // BL-14: status/recordType aceitam multiplos valores (array ou lista separada por virgula).
+  const statusFilters = normalizeStatusFilters(qArr(query.status as string | string[] | undefined).flatMap(value => String(value).split(',')).filter(value => value.trim() && value.trim() !== 'all'))
   const orderStatusFilters = qArr(query.orderStatusFilters as string | string[] | undefined)
   const paymentStatusFilters = qArr(query.paymentStatusFilters as string | string[] | undefined)
   const paymentMethods = qArr(query.paymentMethods as string | string[] | undefined)
-  const recordType = query.recordType && query.recordType !== 'all' ? String(query.recordType) : null
+  const recordTypes = qArr(query.recordType as string | string[] | undefined).flatMap(value => String(value).split(',')).map(value => value.trim()).filter(value => value && value !== 'all')
   const searchTerm = String(query.searchTerm || '').trim().toLowerCase()
   const sortBy = ['employee', 'order', 'date', 'amount', 'status'].includes(query.sortBy as string) ? String(query.sortBy) : 'date'
   const sortOrder: 'asc' | 'desc' = query.sortOrder === 'asc' ? 'asc' : 'desc'
@@ -109,7 +112,7 @@ export default defineEventHandler(async (event) => {
     }
 
     const recordStatus = normalizeReportStatus(record?.status)
-    if (status && recordStatus !== status) return false
+    if (statusFilters.length > 0 && !statusFilters.includes(recordStatus)) return false
 
     if (orderStatusFilters.length > 0) {
       const orderStatus = String(order?.status || '')
@@ -120,7 +123,7 @@ export default defineEventHandler(async (event) => {
       if (!matchesPaymentMethodFilter(paymentMethods, order?.payment_method)) return false
     }
 
-    if (recordType && record?.record_type !== recordType) return false
+    if (recordTypes.length > 0 && !recordTypes.includes(String(record?.record_type || ''))) return false
 
     if (searchTerm) {
       const employeeName = String(employeesMap.get(String(record?.employee_id || ''))?.name || '').toLowerCase()
@@ -139,7 +142,14 @@ export default defineEventHandler(async (event) => {
   // "Todos") but the headline "Total de comissões" must never blend the two
   // — always sum commission-only here, independent of which record types
   // the active filter lets into the list/table.
-  const commissionOnlyRecords = normalizedRecords.filter(record => String(record?.record_type || '') === 'commission')
+  // BL-24 / D8 B: no modo "pagamento", pendentes sem payment_date formam o grupo
+  // "Pendentes sem data", fora dos totais do periodo (continuam na lista, sinalizados).
+  const isUndatedPending = (record: NormalizedCommissionRecord) =>
+    dateField === 'payment' && !record?.payment_date && record.status === 'pending'
+  const periodRecords = normalizedRecords.filter(record => !isUndatedPending(record))
+  const undatedPendingCommissions = normalizedRecords
+    .filter(record => isUndatedPending(record) && String(record?.record_type || '') === 'commission')
+  const commissionOnlyRecords = periodRecords.filter(record => String(record?.record_type || '') === 'commission')
   const paidCommissions = roundMoney(commissionOnlyRecords
     .filter(record => record.status === 'paid')
     .reduce((sum, record) => sum + toNumber(record?.amount, 0), 0))
@@ -153,11 +163,15 @@ export default defineEventHandler(async (event) => {
     total: totalCommissions,
     paid: paidCommissions,
     pending: pendingCommissions,
-    count: normalizedRecords.length,
+    count: periodRecords.length,
     totalCommissions,
     totalPaid: paidCommissions,
     totalPending: pendingCommissions,
-    employeeCount: 0
+    employeeCount: 0,
+    pendingWithoutDate: {
+      count: undatedPendingCommissions.length,
+      total: roundMoney(undatedPendingCommissions.reduce((sum, record) => sum + toNumber(record?.amount, 0), 0))
+    }
   }
 
   const byEmployeeMap: Record<string, { name: string, total: number, paid: number, pending: number }> = {}
@@ -195,6 +209,7 @@ export default defineEventHandler(async (event) => {
     const order = record?.service_order_id ? ordersMap.get(String(record.service_order_id)) : null
     return {
       ...record,
+      undated_pending: isUndatedPending(record),
       employee_name: String(employeesMap.get(String(record?.employee_id || ''))?.name || 'Unknown'),
       order_number: order?.number || 'N/A',
       order_status: order?.status || null,

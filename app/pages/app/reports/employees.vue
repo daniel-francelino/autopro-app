@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ActionCode } from '~/constants/action-codes'
+
 interface EmployeeRecord {
   id: string
   name?: string | null
@@ -8,7 +10,11 @@ interface EmployeesListResponse {
   items?: EmployeeRecord[]
 }
 
-definePageMeta({ layout: 'app' })
+definePageMeta({
+  layout: 'app',
+  middleware: 'workshop-permission',
+  requiredPermission: ActionCode.REPORTS_EMPLOYEES
+})
 useSeoMeta({ title: 'Relatório de Funcionários' })
 
 const requestFetch = useRequestFetch()

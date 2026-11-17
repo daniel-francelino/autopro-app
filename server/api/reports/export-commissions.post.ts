@@ -1,11 +1,11 @@
-import { defineEventHandler, readBody } from 'h3'
+import { readBody } from 'h3'
 import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
-import { buildReportDownloadData } from '../../utils/report-export'
+import { buildReportDownloadData, defineReportExportHandler } from '../../utils/report-export'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
-import { parseDateRange, formatCurrency, formatOptionalDate, formatStatusLabel, normalizeReportStatus, sortFactor, toNumber, matchesPaymentMethodFilter } from '../../utils/report-helpers'
+import { parseDateRange, formatCurrency, formatOptionalDate, formatStatusLabel, normalizeReportStatus, normalizeStatusFilters, qArr, sortFactor, toNumber, matchesPaymentMethodFilter } from '../../utils/report-helpers'
 import { matchesCommissionDateField, normalizeCommissionDateField, commissionSortDate } from '../../utils/commission-date-filter'
 import { BUSINESS_TIME_ZONE } from '../../../lib/utils/brazil-time'
 import type { EmployeeNameRecord, CommissionExportOrderRecord } from '../../types/reports'
@@ -44,7 +44,7 @@ function formatDateTime(value: Date) {
   }).format(value)
 }
 
-export default defineEventHandler(async (event) => {
+export default defineReportExportHandler('export-commissions', async (event) => {
   const authUser = await requireAuthUser(event)
   await requireOrgPermission(authUser.id, 'reports.commissions', event)
   const supabase = getSupabaseAdminClient()
@@ -59,7 +59,8 @@ export default defineEventHandler(async (event) => {
     ? body.employeeIds.map((value: unknown) => String(value)).filter(Boolean)
     : []
   const employeeId = body?.employeeId && body.employeeId !== 'all' ? String(body.employeeId) : null
-  const status = body?.status && body.status !== 'all' ? normalizeReportStatus(body.status) : null
+  // BL-14: status/recordType aceitam multiplos valores (array ou lista separada por virgula).
+  const statusFilters = normalizeStatusFilters(qArr(body?.status).flatMap(value => String(value).split(',')).filter(value => value.trim() && value.trim() !== 'all'))
   const orderStatusFilters = Array.isArray(body?.orderStatusFilters)
     ? body.orderStatusFilters.map((value: unknown) => String(value)).filter(Boolean)
     : []
@@ -69,7 +70,7 @@ export default defineEventHandler(async (event) => {
   const paymentMethods = Array.isArray(body?.paymentMethods)
     ? body.paymentMethods.map((value: unknown) => String(value)).filter(Boolean)
     : []
-  const recordType = body?.recordType && body.recordType !== 'all' ? String(body.recordType) : null
+  const recordTypes = qArr(body?.recordType).flatMap(value => String(value).split(',')).map(value => value.trim()).filter(value => value && value !== 'all')
   const searchTerm = String(body?.searchTerm || '').trim().toLowerCase()
   const sortBy = ['employee', 'date', 'amount', 'status'].includes(body?.sortBy) ? body.sortBy : 'date'
   const sortOrder: 'asc' | 'desc' = body?.sortOrder === 'asc' ? 'asc' : 'desc'
@@ -120,8 +121,8 @@ export default defineEventHandler(async (event) => {
       }
 
       const normalizedStatus = normalizeReportStatus(record.status)
-      if (status && normalizedStatus !== status) return false
-      if (recordType && record.record_type !== recordType) return false
+      if (statusFilters.length > 0 && !statusFilters.includes(normalizedStatus)) return false
+      if (recordTypes.length > 0 && !recordTypes.includes(String(record.record_type || ''))) return false
 
       if (paymentStatusFilters.length > 0) {
         const orderPaymentStatus = normalizeReportStatus(order?.payment_status)
@@ -174,9 +175,15 @@ export default defineEventHandler(async (event) => {
 
   const totalRows = items.length
   // COM-12 / D8: total = pago + pendente (canceladas fora), igual à tela.
+  // BL-24 / D8 B: em dateField=payment, pendentes sem payment_date ficam listados (marcados),
+  // mas fora do total do rodape (paridade com o KPI da tela).
+  const isUndatedPending = (record: ExportCommissionRecord) =>
+    dateField === 'payment' && !record.payment_date && record.status === 'pending'
+  const undatedPending = items.filter(record => isUndatedPending(record))
   const totalCommission = items
-    .filter(record => record.status === 'paid' || record.status === 'pending')
+    .filter(record => !isUndatedPending(record) && (record.status === 'paid' || record.status === 'pending'))
     .reduce((sum, record) => sum + toNumber(record.amount, 0), 0)
+  const undatedPendingTotal = undatedPending.reduce((sum, record) => sum + toNumber(record.amount, 0), 0)
   const generatedAt = formatDateTime(new Date())
   const columns = [
     { header: 'FUNC.', widthRatio: 0.17 },
@@ -199,7 +206,7 @@ export default defineEventHandler(async (event) => {
     formatCurrency(record.amount),
     formatStatusLabel(record.order_payment_status),
     formatStatusLabel(record.status),
-    formatOptionalDate(record.payment_date)
+    isUndatedPending(record) ? 'Pendente sem data' : formatOptionalDate(record.payment_date)
   ])
 
   const data = await buildReportDownloadData({
@@ -211,7 +218,10 @@ export default defineEventHandler(async (event) => {
     rows: dataRows,
     footerRows: [
       { label: 'Total de Linhas', value: String(totalRows) },
-      { label: 'Total da Comissão', value: formatCurrency(totalCommission) }
+      { label: 'Total da Comissão', value: formatCurrency(totalCommission) },
+      ...(undatedPending.length > 0
+        ? [{ label: 'Pendentes sem data (fora do total)', value: `${undatedPending.length} / ${formatCurrency(undatedPendingTotal)}` }]
+        : [])
     ],
     footerMetaRows: [
       {

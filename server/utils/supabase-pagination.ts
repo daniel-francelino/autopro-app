@@ -65,12 +65,20 @@ export async function fetchAllOrganizationRows<T extends SupabaseReportRow = Sup
       query = query.order(options.order.column, { ascending: options.order.ascending ?? false })
     }
 
+    // BL-36: desempate determinístico — sem ele, linhas com a mesma chave (ex.: created_at) ou sem
+    // ordem podem repetir/pular entre páginas do range.
+    if (options.order?.column !== 'id') {
+      query = query.order('id', { ascending: true })
+    }
+
     const { data, error } = await query.range(offset, offset + pageSize - 1)
 
     if (error) {
+      // Detalhe (tabela/mensagem do banco) fica só no log do servidor; o cliente recebe mensagem genérica.
+      console.error(`[reports] falha ao paginar ${options.table}: ${error.message}`)
       throw createError({
         statusCode: 500,
-        statusMessage: `Erro ao carregar dados de ${options.table}: ${error.message}`
+        statusMessage: 'Erro ao carregar dados do relatório.'
       })
     }
 

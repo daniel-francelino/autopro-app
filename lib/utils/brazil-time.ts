@@ -44,6 +44,16 @@ export function dayKeyBRT(value: string | Date | null | undefined): string | nul
   return `${p.year}-${p.month}-${p.day}`
 }
 
+const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T/
+
+/** Data vinda de corpo de requisição: aceita só 'YYYY-MM-DD' ou ISO com hora (T); outros formatos ambíguos ('05/03/2026') -> null. */
+export function strictDayKeyBRT(value: unknown): string | null {
+  if (typeof value !== 'string') return value instanceof Date ? dayKeyBRT(value) : null
+  const raw = value.trim()
+  if (!DAY_RE.test(raw) && !ISO_DATETIME_RE.test(raw)) return null
+  return dayKeyBRT(raw)
+}
+
 /** Instante ISO (UTC, com Z) do agora. */
 export function nowInstantIso(now: Date = new Date()): string {
   return now.toISOString()

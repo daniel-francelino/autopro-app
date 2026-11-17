@@ -2,9 +2,9 @@
 // `reports/export-employees` também é chamado do detalhe do funcionário (gate employees.read no front); o servidor segue a tela de relatórios (reports.employees, D12; o botão do detalhe é do agente B).
 // Para cada rota: (i) sem o código -> 403, nenhuma escrita e tabelas iguais; (ii) role só com um código irmão (não o exigido) -> 403;
 // (iii) com o código -> passa do guard e devolve o resultado do handler com o corpo mínimo abaixo; (iv) admin e owner (role_actions vazio) -> mesmo resultado.
-// Com tabelas vazias, 6 handlers respondem 'Não há dados para exportar.' (status 400/500/0 conforme o handler: 0 = Error simples, sem statusCode); só export-csv devolve 200.
+// Com tabelas vazias, 6 handlers respondem 'Não há dados para exportar.' (status 400, BL-07); só export-csv devolve 200.
 // Isso já prova que passaram do guard (o 403 do guard sai antes de qualquer leitura); a geração do arquivo em si é coberta pelos testes de cada domínio.
-// Usa o requireOrgPermission real. Nenhum dos 6 códigos tem gate de plano em ACTION_PLAN_REQUIREMENTS (só reports.customers/costs/debtors têm), então não há seed de plano.
+// Usa o requireOrgPermission real. Gate de plano: só reports/export-sales-items chama enforceReportAccess (BL-01, Pro/Fiscal); esse case semeia plano 'pro' (Case.plan) e há um describe próprio para starter/sem assinatura => 403. Os demais não têm gate de plano.
 // Plano: docs/engineering/access-control-rollout-plan.md, seção 8, Fase 7.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeEvent, installNitroGlobals, installServerUtilsGlobals, callHandler } from '../../support/handler-harness'
@@ -23,15 +23,15 @@ await installServerUtilsGlobals()
 
 const cookies = { 'sb-access-token': 'tok' }
 
-type Case = { name: string, file: string, params: Record<string, string>, body: unknown, code: string, sibling: string, status: number, message?: string }
+type Case = { name: string, file: string, params: Record<string, string>, body: unknown, code: string, sibling: string, status: number, message?: string, plan?: string }
 
 const CASES: Case[] = [
   { name: 'financial/export', file: 'server/api/financial/export.post.ts', params: {}, body: { format: 'csv' }, code: 'financial.read', status: 400, message: 'Não há dados para exportar.', sibling: 'financial.create' },
-  { name: 'reports/export-commissions', file: 'server/api/reports/export-commissions.post.ts', params: {}, body: { format: 'csv' }, code: 'reports.commissions', status: 0, message: 'Não há dados para exportar.', sibling: 'reports.sales' },
-  { name: 'reports/export-employees', file: 'server/api/reports/export-employees.post.ts', params: {}, body: { format: 'csv' }, code: 'reports.employees', status: 0, message: 'Não há dados para exportar.', sibling: 'employees.read' },
-  { name: 'employees/[id]/export-commissions', file: 'server/api/employees/[id]/export-commissions.post.ts', params: { id: 'e1' }, body: { format: 'csv' }, code: 'employees.read', status: 500, message: 'Não há dados para exportar.', sibling: 'employees.update' },
-  { name: 'reports/export-purchases', file: 'server/api/reports/export-purchases.post.ts', params: {}, body: { format: 'csv' }, code: 'reports.purchases', status: 0, message: 'Não há dados para exportar.', sibling: 'reports.commissions' },
-  { name: 'reports/export-sales-items', file: 'server/api/reports/export-sales-items.post.ts', params: {}, body: { format: 'csv' }, code: 'reports.sales', status: 0, message: 'Não há dados para exportar.', sibling: 'reports.purchases' },
+  { name: 'reports/export-commissions', file: 'server/api/reports/export-commissions.post.ts', params: {}, body: { format: 'csv' }, code: 'reports.commissions', status: 400, message: 'Não há dados para exportar.', sibling: 'reports.sales' },
+  { name: 'reports/export-employees', file: 'server/api/reports/export-employees.post.ts', params: {}, body: { format: 'csv' }, code: 'reports.employees', status: 400, message: 'Não há dados para exportar.', sibling: 'employees.read' },
+  { name: 'employees/[id]/export-commissions', file: 'server/api/employees/[id]/export-commissions.post.ts', params: { id: 'e1' }, body: { format: 'csv' }, code: 'employees.read', status: 400, message: 'Não há dados para exportar.', sibling: 'employees.update' },
+  { name: 'reports/export-purchases', file: 'server/api/reports/export-purchases.post.ts', params: {}, body: { format: 'csv' }, code: 'reports.purchases', status: 400, message: 'Não há dados para exportar.', sibling: 'reports.commissions' },
+  { name: 'reports/export-sales-items', file: 'server/api/reports/export-sales-items.post.ts', params: {}, body: { format: 'csv' }, code: 'reports.sales', status: 400, message: 'Não há dados para exportar.', sibling: 'reports.purchases', plan: 'pro' },
   { name: 'service-orders/export-csv', file: 'server/api/service-orders/export-csv.post.ts', params: {}, body: { filters: {} }, code: 'orders.read', status: 200, sibling: 'orders.update' }
 ]
 
@@ -59,7 +59,10 @@ beforeEach(() => {
 })
 
 const run = (c: Case) => callHandler(c.file, fakeEvent({ method: 'POST', cookies, params: c.params, body: c.body }))
-const seed = () => createFakeSupabase(guardSeed(ALL_CODES, structuredClone(TABLES)))
+const seed = (plan?: string | null) => createFakeSupabase(guardSeed(ALL_CODES, {
+  ...structuredClone(TABLES),
+  ...(plan ? { subscriptions: [{ organization_id: 'org-a', plan_key: plan, status: 'active', deleted_at: null }] } : {})
+}))
 const grantOnly = (code: string) => {
   const id = fake.tables.actions!.find(a => a.code === code)!.id
   fake.tables.role_actions = [{ role_id: 'r-com', action_id: id, is_granted: true }]
@@ -67,7 +70,7 @@ const grantOnly = (code: string) => {
 
 describe.each(CASES)('$name exige o código da tela', (c) => {
   it('role sem o código -> 403, nenhuma escrita e tabelas iguais', async () => {
-    fake = seed()
+    fake = seed(c.plan)
     fake.tables.role_actions!.length = 0
     const before = structuredClone(fake.tables)
     login('sem')
@@ -78,7 +81,7 @@ describe.each(CASES)('$name exige o código da tela', (c) => {
   })
 
   it('role só com um código irmão -> 403', async () => {
-    fake = seed()
+    fake = seed(c.plan)
     grantOnly(c.sibling)
     expect(c.sibling).not.toBe(c.code)
     login('com')
@@ -88,7 +91,7 @@ describe.each(CASES)('$name exige o código da tela', (c) => {
   })
 
   it('role com o código -> passa do guard (resultado do handler, não 403)', async () => {
-    fake = seed()
+    fake = seed(c.plan)
     grantOnly(c.code)
     login('com')
     const res = await run(c)
@@ -98,11 +101,30 @@ describe.each(CASES)('$name exige o código da tela', (c) => {
   })
 
   it.each(['admin', 'owner'] as const)('%s passa sem concessão em role_actions (mesmo resultado)', async (persona) => {
-    fake = seed()
+    fake = seed(c.plan)
     fake.tables.role_actions!.length = 0
     login(persona)
     const res = await run(c)
     expect(res.status).toBe(c.status)
     if (c.message) expect(res.error?.message ?? res.error?.statusMessage).toBe(c.message)
+  })
+})
+
+describe('reports/export-sales-items exige plano Pro ou Fiscal (BL-01)', () => {
+  const c = CASES.find(x => x.name === 'reports/export-sales-items')!
+  it.each([['starter', 'starter'], ['sem assinatura', null]] as const)('role com o código mas %s -> 403, sem escrita', async (_n, plan) => {
+    fake = seed(plan)
+    grantOnly(c.code)
+    login('com')
+    const res = await run(c)
+    expect(res.status).toBe(403)
+    expect(fake.writes).toHaveLength(0)
+  })
+  it.each(['pro', 'fiscal'])('plano %s com o código -> passa do guard (400 export vazio)', async (plan) => {
+    fake = seed(plan)
+    grantOnly(c.code)
+    login('com')
+    const res = await run(c)
+    expect(res.status).toBe(400)
   })
 })

@@ -1,11 +1,13 @@
-import { defineEventHandler, readBody } from 'h3'
+import { readBody } from 'h3'
 import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
-import { buildReportDownloadData } from '../../utils/report-export'
+import { buildReportDownloadData, defineReportExportHandler } from '../../utils/report-export'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
-import { parseDateRange, formatCurrency, formatOptionalDate, getPurchasePaymentStatus, sortFactor, toNumber } from '../../utils/report-helpers'
+import { BUSINESS_TIME_ZONE } from '../../../lib/utils/brazil-time'
+import { parseDateRange, formatCurrency, formatOptionalDate, getPurchasePaymentStatus, sortFactor, toNumber, roundMoney } from '../../utils/report-helpers'
+import { fetchReturnedByPurchase, returnedForPurchase } from '../../utils/purchase-returns-report'
 
 interface PurchaseRecord {
   supplier_id?: string | null
@@ -39,6 +41,7 @@ const paymentStatusLabelMap: Record<string, string> = {
 
 function formatDateTime(value: Date) {
   return new Intl.DateTimeFormat('pt-BR', {
+    timeZone: BUSINESS_TIME_ZONE,
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
@@ -47,7 +50,7 @@ function formatDateTime(value: Date) {
   }).format(value)
 }
 
-export default defineEventHandler(async (event) => {
+export default defineReportExportHandler('export-purchases', async (event) => {
   const authUser = await requireAuthUser(event)
   await requireOrgPermission(authUser.id, 'reports.purchases', event)
   const supabase = getSupabaseAdminClient()
@@ -63,7 +66,7 @@ export default defineEventHandler(async (event) => {
   const sortOrder: 'asc' | 'desc' = body?.sortOrder === 'asc' ? 'asc' : 'desc'
   const format = body?.format === 'pdf' ? 'pdf' : 'csv'
 
-  const [purchasesRaw, suppliers, organizationResult] = await Promise.all([
+  const [purchasesRaw, suppliers, returnedByPurchase, organizationResult] = await Promise.all([
     fetchAllOrganizationRows<PurchaseRecord>(supabase, {
       table: 'purchases',
       organizationId,
@@ -75,6 +78,7 @@ export default defineEventHandler(async (event) => {
       organizationId,
       nullColumns: ['deleted_at']
     }),
+    fetchReturnedByPurchase(supabase, organizationId),
     supabase
       .from('organizations')
       .select('name')
@@ -121,7 +125,8 @@ export default defineEventHandler(async (event) => {
   const totalPaid = items
     .filter(purchase => purchase.paymentStatus === 'paid')
     .reduce((sum: number, purchase) => sum + toNumber(purchase?.total_amount, 0), 0)
-  const generatedAt = formatDateTime(new Date())
+  const totalReturned = roundMoney(items.reduce((sum: number, purchase) => sum + returnedForPurchase(returnedByPurchase, purchase?.id), 0))
+  const generatedAt =formatDateTime(new Date())
 
   const data = await buildReportDownloadData({
     format,
@@ -147,6 +152,8 @@ export default defineEventHandler(async (event) => {
     footerRows: [
       { label: 'Total de Compras', value: String(items.length) },
       { label: 'Total Comprado', value: formatCurrency(totalPurchased) },
+      { label: 'Total Devolvido', value: formatCurrency(totalReturned) },
+      { label: 'Total Líquido', value: formatCurrency(roundMoney(totalPurchased - totalReturned)) },
       { label: 'Total Pago', value: formatCurrency(totalPaid) },
       { label: 'Total Pendente', value: formatCurrency(totalPurchased - totalPaid) }
     ],

@@ -98,7 +98,7 @@ function variationColor(value?: VariationValue, invert = false) {
         },
         {
           label: 'Margem de lucro',
-          value: formatPercent(currentData?.profitMargin ?? 0),
+          value: (currentData?.revenue ?? 0) > 0 ? formatPercent(currentData?.profitMargin ?? 0) : '-',
           icon: 'i-lucide-percent',
           color: 'text-info',
           bg: 'bg-info/10',

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ActionCode } from '~/constants/action-codes'
 import type { SortingState } from '@tanstack/vue-table'
 import type { CostCategoryDetailData } from '~/components/reports/costs/CostsCategoryDetailsSlideover.vue'
 import { DEFAULT_CATEGORY_COLOR, DEFAULT_CATEGORY_ICON, formatCategoryName } from '~/utils/financial-category-options'
@@ -53,7 +54,11 @@ interface CostsReportResponse {
   }
 }
 
-definePageMeta({ layout: 'app' })
+definePageMeta({
+  layout: 'app',
+  middleware: 'workshop-permission',
+  requiredPermission: ActionCode.REPORTS_COSTS
+})
 useSeoMeta({ title: 'Relatório de Custos' })
 
 const requestFetch = useRequestFetch()
@@ -62,6 +67,7 @@ const toast = useToast()
 
 const { dateFrom, dateTo } = useReportDateRange()
 const search = useReportQueryParam('q', '')
+const debouncedSearch = refDebounced(search, 400)
 const selectedCategories = useReportQueryParam('categories', [] as string[])
 const statusFilters = useReportQueryParam('status', [] as string[])
 const page = useReportQueryParam('page', 1)
@@ -91,12 +97,12 @@ const sortByMap: Record<string, string> = {
 const sortBy = computed(() => sortByMap[sortByParam.value] ?? 'amount')
 const sortOrder = computed(() => sortOrderParam.value)
 
-watch([dateFrom, dateTo, search, selectedCategories, statusFilters, sortBy, sortOrder], () => {
+watch([dateFrom, dateTo, debouncedSearch, selectedCategories, statusFilters, sortBy, sortOrder], () => {
   page.value = 1
 })
 
 const queryKey = computed(() =>
-  `report-costs-${dateFrom.value}-${dateTo.value}-${page.value}-${search.value}-${selectedCategories.value.join(',')}-${statusFilters.value.join(',')}-${sortBy.value}-${sortOrder.value}`
+  `report-costs-${dateFrom.value}-${dateTo.value}-${page.value}-${debouncedSearch.value}-${selectedCategories.value.join(',')}-${statusFilters.value.join(',')}-${sortBy.value}-${sortOrder.value}`
 )
 
 const { data, status } = await useAsyncData(
@@ -108,7 +114,7 @@ const { data, status } = await useAsyncData(
       dateTo: dateTo.value,
       categoryIds: selectedCategories.value.length ? selectedCategories.value : undefined,
       status: statusFilters.value.length ? statusFilters.value : undefined,
-      searchTerm: search.value || undefined,
+      searchTerm: debouncedSearch.value || undefined,
       sortBy: sortBy.value,
       sortOrder: sortOrder.value,
       page: page.value,
@@ -158,7 +164,7 @@ async function loadCategoryDetails() {
         dateTo: dateTo.value,
         categoryIds: selectedCategories.value.length ? selectedCategories.value : undefined,
         status: statusFilters.value.length ? statusFilters.value : undefined,
-        searchTerm: search.value || undefined,
+        searchTerm: debouncedSearch.value || undefined,
         includeCategoryDetails: 'true',
         selectedCategory: selectedCategory.value
       }
@@ -179,7 +185,7 @@ async function openCategoryDetails(categoryKey: string) {
   await loadCategoryDetails()
 }
 
-watch([dateFrom, dateTo, search, selectedCategories, statusFilters], async () => {
+watch([dateFrom, dateTo, debouncedSearch, selectedCategories, statusFilters], async () => {
   if (detailOpen.value && selectedCategory.value) {
     await loadCategoryDetails()
   }

@@ -10,6 +10,8 @@ type CreateIncomeTransactionParams = {
   description: string
   amount: number
   dueDate: string
+  /** Dia efetivo do recebimento (BRT). Gravado em payment_date e usado no extrato quando status 'paid'; padrão = dueDate. */
+  paymentDate?: string | null
   status: 'paid' | 'pending'
   bankAccountId: string | null
   paymentMethod: string | null
@@ -43,6 +45,7 @@ export async function createIncomeTransaction({
   description,
   amount,
   dueDate,
+  paymentDate = null,
   status,
   bankAccountId,
   paymentMethod,
@@ -55,6 +58,7 @@ export async function createIncomeTransaction({
   notes = null,
   userEmail
 }: CreateIncomeTransactionParams) {
+  const effectivePaymentDate = status === 'paid' ? (paymentDate || dueDate) : null
   const servicesCategory = await resolveDefaultCategoryId(supabase, organizationId, 'Serviços', 'income')
 
   const { data: transaction, error: transactionError } = await supabase
@@ -64,6 +68,7 @@ export async function createIncomeTransaction({
       description,
       amount,
       due_date: dueDate,
+      payment_date: effectivePaymentDate,
       type: 'income',
       status,
       category: servicesCategory.name,
@@ -136,7 +141,7 @@ export async function createIncomeTransaction({
         organization_id: organizationId,
         bank_account_id: bankAccountId,
         financial_transaction_id: transaction.id,
-        transaction_date: dueDate,
+        transaction_date: effectivePaymentDate,
         description,
         transaction_type: 'income',
         amount,

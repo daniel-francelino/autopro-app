@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ActionCode } from '~/constants/action-codes'
 import type { RowSelectionState, SortingState } from '@tanstack/vue-table'
 import type { DebtorDetailData, DebtorPendingItem } from '~/components/reports/debtors/DebtorsDetailSlideover.vue'
 import {
@@ -69,7 +70,11 @@ interface DebtorsReportResponse {
   }
 }
 
-definePageMeta({ layout: 'app' })
+definePageMeta({
+  layout: 'app',
+  middleware: 'workshop-permission',
+  requiredPermission: ActionCode.REPORTS_DEBTORS
+})
 useSeoMeta({ title: 'Relatório de Devedores' })
 
 const requestFetch = useRequestFetch()
@@ -77,6 +82,7 @@ const requestHeaders = import.meta.server ? useRequestHeaders(['cookie']) : unde
 
 const { dateFrom, dateTo, orderStatusFilters, paymentMethodFilters, clientIds } = useReportDateRange()
 const search = useReportQueryParam('q', '')
+const debouncedSearch = refDebounced(search, 400)
 const pageSize = 20
 const viewMode = useReportQueryParam('debtorsView', 'clients' as 'clients' | 'orders')
 
@@ -135,14 +141,14 @@ const sortByMap: Record<string, string> = {
 const sortBy = computed(() => sortByMap[sortByParam.value] ?? 'earliest_due')
 const sortOrder = computed(() => sortOrderParam.value)
 
-watch([dateFrom, dateTo, search, clientIds, statusFilters, paymentMethodFilters, orderStatusFilters, viewMode, sortBy, sortOrder], () => {
+watch([dateFrom, dateTo, debouncedSearch, clientIds, statusFilters, paymentMethodFilters, orderStatusFilters, viewMode, sortBy, sortOrder], () => {
   accumulatedItems.value = []
   page.value = 1
   rowSelection.value = {}
 })
 
 const queryKey = computed(() =>
-  `report-debtors-${viewMode.value}-${page.value}-${search.value}-${dateFrom.value}-${dateTo.value}-${clientIds.value.join(',')}-${statusFilters.value.join(',')}-${paymentMethodFilters.value.join(',')}-${orderStatusFilters.value.join(',')}-${sortBy.value}-${sortOrder.value}`
+  `report-debtors-${viewMode.value}-${page.value}-${debouncedSearch.value}-${dateFrom.value}-${dateTo.value}-${clientIds.value.join(',')}-${statusFilters.value.join(',')}-${paymentMethodFilters.value.join(',')}-${orderStatusFilters.value.join(',')}-${sortBy.value}-${sortOrder.value}`
 )
 
 const { data, status } = await useAsyncData(
@@ -153,7 +159,7 @@ const { data, status } = await useAsyncData(
       viewMode: viewMode.value,
       page: page.value,
       pageSize,
-      searchTerm: search.value || undefined,
+      searchTerm: debouncedSearch.value || undefined,
       dateFrom: dateFrom.value,
       dateTo: dateTo.value,
       clientIds: clientIds.value.length ? clientIds.value : undefined,

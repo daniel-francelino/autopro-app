@@ -88,7 +88,8 @@ export function createFakeSupabase(seed: Record<string, Row[]> = {}): FakeSupaba
     let head = false
     let wantCount = false
     let limitN: number | null = null
-    let orderBy: { col: string, asc: boolean } | null = null
+    let offsetN = 0
+    const orderBy: Array<{ col: string, asc: boolean }> = []
 
     const addFilter = (label: string, fn: Filter) => {
       filters.push(fn)
@@ -134,12 +135,17 @@ export function createFakeSupabase(seed: Record<string, Row[]> = {}): FakeSupaba
       }
 
       let rows = matching()
-      if (orderBy) {
-        const { col, asc } = orderBy
-        rows = [...rows].sort((a, b) => (a[col] > b[col] ? 1 : a[col] < b[col] ? -1 : 0) * (asc ? 1 : -1))
+      if (orderBy.length > 0) {
+        rows = [...rows].sort((a, b) => {
+          for (const { col, asc } of orderBy) {
+            const c = (a[col] > b[col] ? 1 : a[col] < b[col] ? -1 : 0) * (asc ? 1 : -1)
+            if (c !== 0) return c
+          }
+          return 0
+        })
       }
       const count = wantCount ? rows.length : null
-      if (limitN !== null) rows = rows.slice(0, limitN)
+      if (limitN !== null) rows = rows.slice(offsetN, offsetN + limitN)
       // Um banco real devolve cópias: quem lê uma linha antes de um update não pode vê-la mudar depois.
       return { data: head ? null : rows.map(r => ({ ...r })), error: null, count }
     }
@@ -175,9 +181,9 @@ export function createFakeSupabase(seed: Record<string, Row[]> = {}): FakeSupaba
         if (fn) addFilter(`or(${expr})`, fn)
         return builder
       },
-      order(col: string, opts?: { ascending?: boolean }) { orderBy = { col, asc: opts?.ascending !== false }; return builder },
+      order(col: string, opts?: { ascending?: boolean }) { orderBy.push({ col, asc: opts?.ascending !== false }); return builder },
       limit(n: number) { limitN = n; return builder },
-      range(from: number, to: number) { limitN = to - from + 1; return builder },
+      range(from: number, to: number) { offsetN = from; limitN = to - from + 1; return builder },
       returns() { return builder },
       maybeSingle() {
         const res = run()

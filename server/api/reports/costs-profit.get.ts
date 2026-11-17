@@ -5,7 +5,7 @@ import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
 import type { FinancialCategoryNameRecord, FinancialTransactionRecord, ProfitOrderRecord } from '../../types/reports'
-import { toNumber, qArr, normalizeStatusFilters, matchesStatusFilters, paginate, sortFactor, normalizeReportStatus } from '../../utils/report-helpers'
+import { assertValidDateRange, toNumber, qArr, normalizeStatusFilters, matchesStatusFilters, paginate, sortFactor, normalizeReportStatus } from '../../utils/report-helpers'
 import { enforceReportAccess } from '../../utils/license'
 
 const UNCATEGORIZED_KEY = 'uncategorized'
@@ -20,6 +20,7 @@ export default defineEventHandler(async (event) => {
 
   const query = getQuery(event)
 
+  assertValidDateRange(query.dateFrom, query.dateTo)
   const dateFrom = parseDateStart(query.dateFrom as string)
   const dateTo = parseDateEnd(query.dateTo as string)
   const categoryRaw = query.category && query.category !== 'all' ? String(query.category) : null
@@ -33,7 +34,6 @@ export default defineEventHandler(async (event) => {
   const sortOrder: 'asc' | 'desc' = query.sortOrder === 'asc' ? 'asc' : 'desc'
   const page = Math.max(1, Math.floor(toNumber(query.page, 1)))
   const pageSize = Math.min(100, Math.max(1, Math.floor(toNumber(query.pageSize, 10))))
-  const includeRawData = query.includeRawData === 'true'
   const includeCategoryDetails = query.includeCategoryDetails === 'true'
   const selectedCategory = String(query.selectedCategory || '').trim()
 
@@ -180,11 +180,6 @@ export default defineEventHandler(async (event) => {
         notes: t?.notes || null
       }))
     }
-  }
-
-  if (includeRawData) {
-    responseData.transactions = transactions
-    responseData.orders = orders
   }
 
   return { data: responseData }

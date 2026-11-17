@@ -44,7 +44,11 @@ interface CommissionDetailResponse {
   }
 }
 
-definePageMeta({ layout: 'app' })
+definePageMeta({
+  layout: 'app',
+  middleware: 'workshop-permission',
+  requiredPermission: ActionCode.REPORTS_COMMISSIONS
+})
 useSeoMeta({ title: 'Relatório de Comissões' })
 
 const { can } = useWorkshopPermissions()
@@ -453,8 +457,8 @@ async function exportReport(format: 'csv' | 'pdf') {
           dateTo: dateTo.value,
           dateField: dateField.value,
           employeeIds: selectedEmployees.value.length ? selectedEmployees.value : undefined,
-          status: commissionStatus.value.length === 1 ? commissionStatus.value[0] : undefined,
-          recordType: recordType.value.length === 1 ? recordType.value[0] : undefined,
+          status: commissionStatus.value.length ? commissionStatus.value : undefined,
+          recordType: recordType.value.length ? recordType.value : undefined,
           orderStatusFilters: orderStatusFilters.value.length ? orderStatusFilters.value : undefined,
           paymentStatusFilters: paymentStatusFilters.value.length ? paymentStatusFilters.value : undefined,
           paymentMethods: paymentMethods.value.length ? paymentMethods.value : undefined,

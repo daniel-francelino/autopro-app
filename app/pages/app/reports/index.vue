@@ -1,5 +1,11 @@
 <script setup lang="ts">
-definePageMeta({ layout: 'app' })
+import { ActionCode } from '~/constants/action-codes'
+
+definePageMeta({
+  layout: 'app',
+  middleware: 'workshop-permission',
+  requiredPermission: ActionCode.REPORTS_VIEW
+})
 useSeoMeta({ title: 'Relatórios - Visão Geral' })
 
 const requestFetch = useRequestFetch()
@@ -82,7 +88,7 @@ const kpis = computed(() => [
   },
   {
     label: 'Margem de lucro',
-    value: formatPercent(overview.value?.profitMargin ?? 0),
+    value: (overview.value?.grossRevenue ?? 0) > 0 ? formatPercent(overview.value?.profitMargin ?? 0) : '-',
     icon: 'i-lucide-percent',
     color: 'text-purple-600'
   },

@@ -311,7 +311,7 @@ describe('[OSH-286] STATIC: toda coluna de service_orders está classificada', (
     active_nfe_id: 'excluded', nfe_ids: 'generic', active_nfse_id: 'excluded', nfse_ids: 'generic', // generic = cairia em "Outro campo"
      notes: 'diff',
     created_at: 'excluded', created_by: 'excluded', updated_at: 'excluded', updated_by: 'excluded', deleted_at: 'excluded', deleted_by: 'excluded',
-    commission_release_mode: 'excluded', commission_manual_adjustments_log: 'excluded'
+    commission_release_mode: 'excluded', commission_manual_adjustments_log: 'excluded', completion_date_approx: 'excluded'
   }
   const cols = migrationColumns()
 

@@ -11,6 +11,7 @@ import { releaseServiceOrderCommissions, isCommissionReleasableStatus } from '..
 import { recordCommissionRecordChanges, type CommissionRecordChange } from '../../utils/audit/commission-changes'
 import { reconcileOrderOnCompletion } from '../../utils/service-order-reconcile'
 import { computeServiceOrderTotals } from '../../../lib/utils/service-order-totals'
+import { dayKeyBRT } from '../../../lib/utils/brazil-time'
 import { OS_SOURCE_POLICIES, historyContext, recordWithContext } from '../../utils/os-history/events'
 import { buildAppointmentCreatedWithOrderEvent } from '../../utils/os-history/appointment-events'
 import { buildOrderCreatedEvent, buildOrderUpdateEvents } from '../../utils/os-history/order-events'
@@ -31,6 +32,8 @@ import {
 const EDITABLE_STATUS_VALUES = ['estimate', 'open', 'in_progress', 'waiting_for_part', 'completed', 'invoiced', 'delivered']
 // COM-4 (B4): campos do corpo que disparam o recálculo dos totais.
 const TOTALS_INPUT_KEYS = ['items', 'discount', 'apply_taxes', 'selected_taxes']
+// BL-56 (decisão do PO): recuo de status (final -> anterior) MANTÉM completion_date. true limparia a data ao sair de completed/invoiced/delivered.
+const CLEAR_COMPLETION_ON_REOPEN = false
 
 /**
  * POST /api/service-orders
@@ -155,7 +158,7 @@ export default defineEventHandler(async (event) => {
     entry_date: keepExisting('entry_date', new Date().toISOString().split('T')[0]),
     expected_date: keepExisting('expected_date', null),
     expected_payment_date: keepExisting('expected_payment_date', null),
-    completion_date: keepExisting('completion_date', null),
+    // BL-56: completion_date é decidida só pelo servidor (valor do cliente ignorado); ver bloco após o payload.
     reported_defect: keepExisting('reported_defect', null),
     diagnosis: keepExisting('diagnosis', null),
     // COM-4: itens, desconto, impostos e totais NUNCA vêm do cliente como valor final; ver bloco do motor abaixo.
@@ -167,6 +170,20 @@ export default defineEventHandler(async (event) => {
     installment_count: keepExisting('installment_count', 0),
     notes: keepExisting('notes', null),
     updated_by: authUser.email
+  }
+
+  // BL-56: completion_date = dia (BRT) da PRIMEIRA entrada em completed/invoiced/delivered; nunca regravada.
+  // Vale na criação com status final e em edição. Vai no mesmo update/insert (e na mesma trava por updated_at do D7).
+  const enteringFinalStatus = isCommissionReleasableStatus(orderPayload.status) && !(isUpdate && isCommissionReleasableStatus(existingOrder!.status))
+  // Update parcial: a chave só entra no payload quando a regra grava; senão a coluna não é tocada
+  // (evita apagar a data numa escrita concorrente com valor lido antes). Na criação, mantém null/valor da regra.
+  const existingCompletionDate = existingOrder?.completion_date ?? null
+  if (enteringFinalStatus && !existingCompletionDate) {
+    orderPayload.completion_date = dayKeyBRT(new Date())
+  } else if (CLEAR_COMPLETION_ON_REOPEN && isUpdate && !isCommissionReleasableStatus(orderPayload.status)) {
+    orderPayload.completion_date = null
+  } else if (!isUpdate) {
+    orderPayload.completion_date = null
   }
 
   // COM-4 (B1/B4/B5): o servidor recalcula os totais quando a criação ou o corpo traz itens, desconto,

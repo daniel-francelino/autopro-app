@@ -77,7 +77,11 @@ interface SalesItemsReportResponse {
   }
 }
 
-definePageMeta({ layout: 'app' })
+definePageMeta({
+  layout: 'app',
+  middleware: 'workshop-permission',
+  requiredPermission: ActionCode.REPORTS_SALES
+})
 useSeoMeta({ title: 'Itens Vendidos' })
 
 const requestFetch = useRequestFetch()
@@ -88,6 +92,7 @@ const canExport = computed(() => workshop.can(ActionCode.REPORTS_SALES))
 
 const { dateFrom, dateTo, orderStatusFilters: statusFilters, paymentStatusFilters, paymentMethodFilters, clientIds, selectedEmployees: responsibleIds } = useReportDateRange()
 const search = useReportQueryParam('q', '')
+const debouncedSearch = refDebounced(search, 400)
 const pageSize = 20
 const viewMode = useReportQueryParam('view', 'item' as 'item' | 'os')
 
@@ -148,7 +153,7 @@ const sortOrder = computed(() => sortOrderParam.value)
 watch([
   dateFrom,
   dateTo,
-  search,
+  debouncedSearch,
   viewMode,
   clientIds,
   orderIds,
@@ -167,7 +172,7 @@ watch([
 })
 
 const queryKey = computed(() =>
-  `report-sales-items-${dateFrom.value}-${dateTo.value}-${search.value}-${page.value}-${viewMode.value}-${clientIds.value.join(',')}-${orderIds.value.join(',')}-${responsibleIds.value.join(',')}-${statusFilters.value.join(',')}-${paymentStatusFilters.value.join(',')}-${paymentMethodFilters.value.join(',')}-${categoryIds.value.join(',')}-${costFilters.value.join(',')}-${costSources.value.join(',')}-${sortBy.value}-${sortOrder.value}`
+  `report-sales-items-${dateFrom.value}-${dateTo.value}-${debouncedSearch.value}-${page.value}-${viewMode.value}-${clientIds.value.join(',')}-${orderIds.value.join(',')}-${responsibleIds.value.join(',')}-${statusFilters.value.join(',')}-${paymentStatusFilters.value.join(',')}-${paymentMethodFilters.value.join(',')}-${categoryIds.value.join(',')}-${costFilters.value.join(',')}-${costSources.value.join(',')}-${sortBy.value}-${sortOrder.value}`
 )
 
 const { data, status } = await useAsyncData(
@@ -177,7 +182,7 @@ const { data, status } = await useAsyncData(
     query: {
       dateFrom: dateFrom.value,
       dateTo: dateTo.value,
-      searchTerm: search.value || undefined,
+      searchTerm: debouncedSearch.value || undefined,
       page: page.value,
       pageSize,
       viewMode: viewMode.value,
@@ -279,7 +284,7 @@ async function openDetail(row: SalesItemRow | SalesOrderRow) {
       query: {
         dateFrom: dateFrom.value,
         dateTo: dateTo.value,
-        searchTerm: search.value || undefined,
+        searchTerm: debouncedSearch.value || undefined,
         viewMode: viewMode.value,
         clientIds: clientIds.value.length ? clientIds.value : undefined,
         orderIds: orderIds.value.length ? orderIds.value : undefined,

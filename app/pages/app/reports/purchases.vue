@@ -45,7 +45,11 @@ interface PurchaseReportResponse {
   }
 }
 
-definePageMeta({ layout: 'app' })
+definePageMeta({
+  layout: 'app',
+  middleware: 'workshop-permission',
+  requiredPermission: ActionCode.REPORTS_PURCHASES
+})
 useSeoMeta({ title: 'Relatório de Compras' })
 
 const requestFetch = useRequestFetch()
@@ -57,6 +61,7 @@ const canExport = computed(() => workshop.can(ActionCode.REPORTS_PURCHASES))
 const { dateFrom, dateTo } = useReportDateRange()
 
 const search = useReportQueryParam('q', '')
+const debouncedSearch = refDebounced(search, 400)
 const paymentStatus = useReportQueryParam('purchaseStatus', [] as string[])
 const supplierIds = useReportQueryParam('suppliers', [] as string[])
 const page = useReportQueryParam('page', 1)
@@ -99,12 +104,12 @@ const sortByMap: Record<string, string> = {
 const sortBy = computed(() => sortByMap[sortByParam.value] ?? 'purchase_date')
 const sortOrder = computed(() => sortOrderParam.value)
 
-watch([dateFrom, dateTo, search, paymentStatus, supplierIds, sortBy, sortOrder], () => {
+watch([dateFrom, dateTo, debouncedSearch, paymentStatus, supplierIds, sortBy, sortOrder], () => {
   page.value = 1
 })
 
 const queryKey = computed(() =>
-  `report-purchases-${dateFrom.value}-${dateTo.value}-${page.value}-${search.value}-${paymentStatus.value.join(',')}-${supplierIds.value.join(',')}-${sortBy.value}-${sortOrder.value}`
+  `report-purchases-${dateFrom.value}-${dateTo.value}-${page.value}-${debouncedSearch.value}-${paymentStatus.value.join(',')}-${supplierIds.value.join(',')}-${sortBy.value}-${sortOrder.value}`
 )
 
 const { data, status } = await useAsyncData(
@@ -116,7 +121,7 @@ const { data, status } = await useAsyncData(
       dateTo: dateTo.value,
       page: page.value,
       pageSize,
-      searchTerm: search.value || undefined,
+      searchTerm: debouncedSearch.value || undefined,
       supplierIds: supplierIds.value.length ? supplierIds.value : undefined,
       status: paymentStatus.value.length ? paymentStatus.value : undefined,
       sortBy: sortBy.value,

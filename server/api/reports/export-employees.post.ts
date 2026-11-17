@@ -1,15 +1,17 @@
-import { defineEventHandler, readBody } from 'h3'
+import { readBody } from 'h3'
 import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import type { SupabaseClientLike } from '../../utils/supabase-pagination'
-import { buildReportDownloadData } from '../../utils/report-export'
-import { formatCurrency, formatOptionalDate, formatStatusLabel } from '../../utils/report-helpers'
+import { buildReportDownloadData, defineReportExportHandler } from '../../utils/report-export'
+import { assertValidDateRange, formatCurrency, formatOptionalDate, formatStatusLabel } from '../../utils/report-helpers'
 import { getEmployeeReport } from '../../utils/employee-report'
+import { BUSINESS_TIME_ZONE } from '../../../lib/utils/brazil-time'
 
 function formatDateTime(value: Date) {
   return new Intl.DateTimeFormat('pt-BR', {
+    timeZone: BUSINESS_TIME_ZONE,
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
@@ -22,7 +24,7 @@ function toStringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.map(item => String(item)).filter(Boolean) : []
 }
 
-export default defineEventHandler(async (event) => {
+export default defineReportExportHandler('export-employees', async (event) => {
   const authUser = await requireAuthUser(event)
   await requireOrgPermission(authUser.id, 'reports.employees', event)
   const supabase = getSupabaseAdminClient()
@@ -31,6 +33,8 @@ export default defineEventHandler(async (event) => {
   const body = (await readBody(event)) || {}
   const format = body?.format === 'pdf' ? 'pdf' : 'csv'
   const view = ['orders', 'commissions', 'items'].includes(body?.view) ? body.view : 'orders'
+
+  assertValidDateRange(body?.dateFrom, body?.dateTo)
 
   const report = await getEmployeeReport(supabase as unknown as SupabaseClientLike, organizationId, {
     dateFrom: body?.dateFrom,

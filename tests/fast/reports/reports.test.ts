@@ -88,9 +88,10 @@ describe('report-helpers: dates', () => {
     expect(dateTo?.getDate()).toBe(10)
     expect(dateTo?.getHours()).toBe(23)
   })
-  it('parseDateRange: "to" before "from" is returned as is (not inverted)', () => {
-    const { dateFrom, dateTo } = parseDateRange('2026-03-10', '2026-03-01')
-    expect(dateFrom! > dateTo!).toBe(true)
+  it('BL-23: parseDateRange com "to" antes de "from" ou data invalida => 400', () => {
+    expect(() => parseDateRange('2026-03-10', '2026-03-01')).toThrow('A data inicial não pode ser maior que a data final.')
+    expect(() => parseDateRange('2026-02-30')).toThrow('Data inicial inválida')
+    try { parseDateRange('2026-03-10', '2026-03-01') } catch (e: any) { expect(e.statusCode).toBe(400) }
   })
   it('empty parseDateRange', () => {
     expect(parseDateRange()).toEqual({ dateFrom: null, dateTo: null })
@@ -288,9 +289,33 @@ describe('report-export (CSV and base64)', () => {
     expect(csvEscape(null)).toBe('""')
     expect(csvEscape(10)).toBe('"10"')
   })
-  // KF-04: sem proteção contra injeção de fórmula (CSV injection) em planilhas.
-  it.each(['=1+1', '+SUM(A1)', '-2+3', '@cmd'])('csvEscape neutraliza fórmula: %s', (value) => {
-    expect(csvEscape(value)).toMatch(/^"'/)
+  // KF-04 / BL-08: injeção de fórmula (CSV injection). [entrada, saída esperada]
+  it.each<[unknown, string]>([
+    ['=1+1', `"'=1+1"`],
+    ['+SUM(A1)', `"'+SUM(A1)"`],
+    ['-2+3', `"'-2+3"`],
+    ['@cmd', `"'@cmd"`],
+    ['\tcmd', `"'\tcmd"`],
+    ['\rcmd', `"'\rcmd"`],
+    [' =1+1', `"' =1+1"`],
+    ['"=1+1', `"'""=1+1"`],
+    [' "@SUM(1)', `"' ""@SUM(1)"`],
+    ['  	=cmd', `"'  	=cmd"`],
+    ['=cmd|calc', `"'=cmd|calc"`],
+    ['texto = normal', '"texto = normal"'],
+    ['a-b', '"a-b"'],
+    ['email@x.com', '"email@x.com"'],
+    ['', '""'],
+    [-10, '"-10"'],
+    [-1234.5, '"-1234.5"'],
+    ['-10', '"-10"'],
+    ['-1.234,50', '"-1.234,50"'],
+    ['-R$ 10,00', '"-R$ 10,00"'],
+    ['-R$ 10,00', '"-R$ 10,00"'],
+    ['+10', `"'+10"`],
+    ['-10+1', `"'-10+1"`]
+  ])('csvEscape(%j) => %s', (value, expected) => {
+    expect(csvEscape(value)).toBe(expected)
   })
   it('base64 and local date', () => {
     expect(textToBase64('olá')).toBe(Buffer.from('olá').toString('base64'))
@@ -327,9 +352,27 @@ describe('supabase-pagination: fetchAllOrganizationRows', () => {
     expect(rows).toEqual([1, 2, 3, 4, 5])
     expect(calls.filter(c => c.startsWith('range'))).toEqual(['range:0-1', 'range:2-3', 'range:4-5'])
   })
-  it('error becomes 500 with the table in the message', async () => {
+  it('BL-36: sempre desempata por id (depois da ordem pedida) antes do range', async () => {
+    const { calls, supabase } = client([[1]])
+    await fetchAllOrganizationRows(supabase, { table: 't', organizationId: 'o', order: { column: 'created_at' } })
+    const orders = calls.filter(c => c.startsWith('order'))
+    expect(orders).toEqual(['order:created_at,[object Object]', 'order:id,[object Object]'])
+    expect(calls.findIndex(c => c.startsWith('order:id'))).toBeLessThan(calls.findIndex(c => c.startsWith('range')))
+  })
+  it('BL-36: sem ordem pedida ordena só por id; com order por id não duplica', async () => {
+    const a = client([[1]])
+    await fetchAllOrganizationRows(a.supabase, { table: 't', organizationId: 'o' })
+    expect(a.calls.filter(c => c.startsWith('order'))).toHaveLength(1)
+    const b = client([[1]])
+    await fetchAllOrganizationRows(b.supabase, { table: 't', organizationId: 'o', order: { column: 'id' } })
+    expect(b.calls.filter(c => c.startsWith('order'))).toHaveLength(1)
+  })
+  it('error becomes 500 with a generic message (no table/db detail leaked)', async () => {
     const { supabase } = client([{ error: 'boom' }])
-    await expect(fetchAllOrganizationRows(supabase, { table: 'clients', organizationId: 'o' })).rejects.toMatchObject({ statusCode: 500, statusMessage: expect.stringContaining('clients') })
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(fetchAllOrganizationRows(supabase, { table: 'clients', organizationId: 'o' })).rejects.toMatchObject({ statusCode: 500, statusMessage: 'Erro ao carregar dados do relatório.' })
+    expect(spy.mock.calls.flat().join(' ')).toContain('clients')
+    spy.mockRestore()
   })
 })
 

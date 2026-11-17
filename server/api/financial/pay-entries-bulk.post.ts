@@ -113,7 +113,7 @@ export default defineEventHandler(async (event) => {
             const { data: newExtrato } = await supabase.from('bank_account_statements').insert({
               bank_account_id: contaId,
               financial_transaction_id: entryId,
-              transaction_date: dayKeyBRT(lancamento?.due_date as string | null) || today,
+              transaction_date: today,
               description: lancamento?.description || `Lançamento (${entryId})`,
               transaction_type: lancamento?.type || 'expense',
               amount: valor,
@@ -131,7 +131,7 @@ export default defineEventHandler(async (event) => {
         }
       }
 
-      const { error: statusError } = await supabase.from('financial_transactions').update({ status: 'paid', updated_by: authUser.email }).eq('id', entryId)
+      const { error: statusError } = await supabase.from('financial_transactions').update({ status: 'paid', payment_date: today, updated_by: authUser.email }).eq('id', entryId)
       // Histórico: só lê o erro já devolvido (não altera fluxo nem resposta).
       let recordSynced = true
 

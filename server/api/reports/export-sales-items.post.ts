@@ -1,11 +1,12 @@
-import { defineEventHandler, readBody } from 'h3'
+import { readBody } from 'h3'
 import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
-import { buildReportDownloadData } from '../../utils/report-export'
+import { buildReportDownloadData, defineReportExportHandler } from '../../utils/report-export'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
-import { toNumber, roundMoney, formatCurrency, formatOptionalDate, normalizeReportStatus } from '../../utils/report-helpers'
+import { enforceReportAccess } from '../../utils/license'
+import { assertValidDateRange, toNumber, roundMoney, formatCurrency, formatOptionalDate, normalizeReportStatus } from '../../utils/report-helpers'
 
 interface ItemCommission {
   employee_id?: unknown
@@ -311,14 +312,16 @@ function buildOrderRows(rows: ReportTableRow[]): ReportTableRow[] {
   return Array.from(grouped.values()).map(row => ({ ...row, responsible: Array.from(row.responsibleNames).join(', ') || 'No responsible' }))
 }
 
-export default defineEventHandler(async (event) => {
+export default defineReportExportHandler('export-sales-items', async (event) => {
   const authUser = await requireAuthUser(event)
   await requireOrgPermission(authUser.id, 'reports.sales', event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
+  await enforceReportAccess(organizationId, 'sales-items')
 
   const body = (await readBody(event)) || {}
 
+  assertValidDateRange(body?.dateFrom, body?.dateTo)
   const dateFrom = parseDateStart(body?.dateFrom)
   const dateTo = parseDateEnd(body?.dateTo)
   const clientIds = new Set(parseStringList(body?.clientIds).concat(parseStringList(body?.clientId)))
@@ -458,7 +461,7 @@ export default defineEventHandler(async (event) => {
       if (costSourceSet.size > 0 && costSourceSet.size < 3 && !costSourceSet.has(item.costSource)) continue
       rows.push({
         client: clientName, orderNumber,
-        itemDescription: String(item.rawItem?.description || 'No description'),
+        itemDescription: String(item.rawItem?.description || 'Item sem descrição'),
         totalCost: item.totalCost, commissionCost: normalizeNumber(commissionByItemKey.get(item.key)),
         totalValue: item.totalValue,
         responsible: itemResponsibles.length > 0 ? itemResponsibles.map(r => r.name).join(', ') : 'No responsible',

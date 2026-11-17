@@ -3,6 +3,7 @@ import { getSupabaseAdminClient } from '../../../utils/supabase'
 import { requireAuthUser } from '../../../utils/require-auth'
 import { requireOrgPermission } from '../../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../../utils/organization'
+import { dayKeyBRT } from '../../../../lib/utils/brazil-time'
 import { recordAudit } from '../../../utils/audit/record'
 import { OS_EVENT_KEYS, OS_SOURCE_POLICIES, buildCommissionPaidEvent, historyContext, osEvent, recordWithContext, resolveEntryOsLink, snapshotMoney } from '../../../utils/os-history/events'
 
@@ -18,6 +19,8 @@ export default defineEventHandler(async (event) => {
 
   const history = historyContext(event, OS_SOURCE_POLICIES.financialEntries)
   const id = getRouterParam(event, 'id')
+  // BL-57: dia efetivo do pagamento (BRT); o extrato usa esta data, não o vencimento.
+  const paymentDate = dayKeyBRT(new Date())!
 
   const { data: existing } = await supabase
     .from('financial_transactions')
@@ -61,7 +64,7 @@ export default defineEventHandler(async (event) => {
           organization_id: organizationId,
           bank_account_id: account.id,
           financial_transaction_id: existing.id,
-          transaction_date: existing.due_date || new Date().toISOString().slice(0, 10),
+          transaction_date: paymentDate,
           description: existing.description || `Lançamento (${existing.id})`,
           transaction_type: existing.type || 'expense',
           amount,
@@ -90,7 +93,7 @@ export default defineEventHandler(async (event) => {
 
   const { data: item, error } = await supabase
     .from('financial_transactions')
-    .update({ status: 'paid', updated_by: authUser.email })
+    .update({ status: 'paid', payment_date: paymentDate, updated_by: authUser.email })
     .eq('id', id!)
     .eq('organization_id', organizationId)
     .select()

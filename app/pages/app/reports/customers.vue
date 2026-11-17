@@ -1,8 +1,13 @@
 <script setup lang="ts">
+import { ActionCode } from '~/constants/action-codes'
 import type { SortingState } from '@tanstack/vue-table'
 import type { CustomerDetailData } from '~/components/reports/customers/CustomersDetailSlideover.vue'
 
-definePageMeta({ layout: 'app' })
+definePageMeta({
+  layout: 'app',
+  middleware: 'workshop-permission',
+  requiredPermission: ActionCode.REPORTS_CUSTOMERS
+})
 useSeoMeta({ title: 'Relatório de Clientes' })
 
 const requestFetch = useRequestFetch()
@@ -12,8 +17,10 @@ const requestHeaders = import.meta.server
 
 const { dateFrom, dateTo, orderStatusFilters, paymentStatusFilters } = useReportDateRange()
 const search = useReportQueryParam('q', '')
+const debouncedSearch = refDebounced(search, 400)
 const page = useReportQueryParam('page', 1)
 const pageSize = 20
+watch(debouncedSearch, () => { page.value = 1 })
 
 // Sorting
 const sortByParam = useReportQueryParam<string>('sortBy', 'totalSpent')
@@ -35,7 +42,7 @@ const detailData = ref<CustomerDetailData | null>(null)
 const toast = useToast()
 
 const { data, status } = await useAsyncData(
-  () => `report-customers-${dateFrom.value}-${dateTo.value}-${page.value}-${search.value}-${orderStatusFilters.value.join(',')}-${paymentStatusFilters.value.join(',')}-${sortBy.value}-${sortOrder.value}`,
+  () => `report-customers-${dateFrom.value}-${dateTo.value}-${page.value}-${debouncedSearch.value}-${orderStatusFilters.value.join(',')}-${paymentStatusFilters.value.join(',')}-${sortBy.value}-${sortOrder.value}`,
   () =>
     requestFetch<{ data: unknown }>('/api/reports/customers', {
       headers: requestHeaders,
@@ -44,7 +51,7 @@ const { data, status } = await useAsyncData(
         dateTo: dateTo.value,
         page: page.value,
         pageSize,
-        searchTerm: search.value || undefined,
+        searchTerm: debouncedSearch.value || undefined,
         orderStatusFilters: orderStatusFilters.value.length ? orderStatusFilters.value : undefined,
         paymentStatusFilters: paymentStatusFilters.value.length ? paymentStatusFilters.value : undefined,
         sortBy: sortBy.value,
@@ -52,7 +59,7 @@ const { data, status } = await useAsyncData(
       }
     }),
   {
-    watch: [dateFrom, dateTo, page, search, orderStatusFilters, paymentStatusFilters, sortBy, sortOrder]
+    watch: [dateFrom, dateTo, page, debouncedSearch, orderStatusFilters, paymentStatusFilters, sortBy, sortOrder]
   }
 )
 

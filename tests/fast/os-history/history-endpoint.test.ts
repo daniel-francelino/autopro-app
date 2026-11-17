@@ -1,5 +1,6 @@
 // Histórico da OS (F0): GET /api/service-orders/:id/history (tenant, visibilidade, paginação, origem)
 // e o evento de prova `installment.paid` gravado por installments/:id/pay.
+import { dayKeyBRT } from '../../../lib/utils/brazil-time'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeEvent, installNitroGlobals, installServerUtilsGlobals, callHandler } from '../../support/handler-harness'
 import { createFakeSupabase, type FakeSupabase } from '../../support/fake-supabase'
@@ -253,15 +254,17 @@ describe('evento de prova: installment.paid', () => {
     expect(events()[0]!.payload.payment_method).toBe(expected)
   })
 
-  it('payment_date: válida é gravada; inválida (31/02, formato) vira null; ausente usa hoje', async () => {
+  it('payment_date: válida é gravada; inválida (31/02, formato) cai em hoje BRT; ausente usa hoje', async () => {
     setup()
     await payWith({ payment_method: 'pix', payment_date: '2026-03-05' })
     expect(events()[0]!.payload.payment_date).toBe('2026-03-05')
 
+    // S1: data inválida do corpo não é mais gravada crua; cai no dia de hoje (BRT).
+    const todayBrt = dayKeyBRT(new Date())
     for (const bad of ['2026-02-31', '05/03/2026', '2026-3-5', 'ontem']) {
       setup()
       expect((await payWith({ payment_method: 'pix', payment_date: bad })).status).toBe(200)
-      expect(events()[0]!.payload.payment_date, bad).toBeNull()
+      expect(events()[0]!.payload.payment_date, bad).toBe(todayBrt)
     }
 
     vi.useFakeTimers({ toFake: ['Date'] })

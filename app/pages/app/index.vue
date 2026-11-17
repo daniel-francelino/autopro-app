@@ -11,7 +11,7 @@ const { firstReportPath } = useReportsAccess()
 const { data: dashStats, status } = await useAsyncData('dashboard-stats', () =>
   requestFetch<{
     openOrdersCount: number
-    grossRevenue: number
+    grossRevenue?: number
     totalClients: number
     todayAppointmentsCount: number
     lowStockCount: number
@@ -21,7 +21,7 @@ const { data: dashStats, status } = await useAsyncData('dashboard-stats', () =>
       status: string
       entry_date: string
       reported_defect: string | null
-      total_amount: number
+      total_amount?: number
       clientName: string
       vehicleLabel: string
     }[]
@@ -123,7 +123,12 @@ function getAppointmentStatusColor(status: string): 'success' | 'error' | 'neutr
             </div>
           </UPageCard>
 
-          <UPageCard :to="firstReportPath" variant="subtle" class="text-center">
+          <UPageCard
+            v-if="dashStats!.grossRevenue !== undefined"
+            :to="firstReportPath"
+            variant="subtle"
+            class="text-center"
+          >
             <div class="flex flex-col items-center gap-1">
               <div>
                 <UIcon
@@ -254,7 +259,7 @@ function getAppointmentStatusColor(status: string): 'success' | 'error' | 'neutr
                     </div>
                   </div>
                   <div class="text-right shrink-0">
-                    <p class="text-sm font-semibold text-highlighted">
+                    <p v-if="order.total_amount !== undefined" class="text-sm font-semibold text-highlighted">
                       {{ formatCurrency(order.total_amount) }}
                     </p>
                     <p class="text-xs text-muted">

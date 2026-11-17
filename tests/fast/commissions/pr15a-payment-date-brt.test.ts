@@ -197,9 +197,12 @@ describe.each(PROCESS_TIME_ZONES)('PR-15a escritores [TZ do processo=%s]', (tz) 
       expect(stmts()[0]!.transaction_date).toBe(NOW_DAY_BRT)
     })
 
-    it('P15A-22: due_date existente continua sendo a data do extrato (sem regressão)', async () => {
+    // BL-57 (L4): este teste fixava o defeito (extrato com o vencimento em vez do dia do pagamento). Agora o extrato
+    // usa o dia efetivo (hoje BRT) e due_date segue intacto como data de caixa/vencimento.
+    it('P15A-22 (BL-57): extrato usa o dia efetivo do pagamento; due_date do lançamento não muda', async () => {
       expect((await entries(['ftl1'])).status).toBe(200)
-      expect(stmts()[0]!.transaction_date).toBe('2026-03-10')
+      expect(stmts()[0]!.transaction_date).toBe(NOW_DAY_BRT)
+      expect(fake.tables.financial_transactions!.find(t => t.id === 'ftl1')!.due_date).toBe('2026-03-10')
     })
   })
 })

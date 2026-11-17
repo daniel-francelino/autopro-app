@@ -192,6 +192,8 @@ export async function getEmployeeCommissionReport({
       .filter(Boolean)
   ))
 
+  const serviceOrderIdSet = new Set(serviceOrderIds)
+
   const [ordersData, clientsData] = await Promise.all([
     serviceOrderIds.length > 0
       ? fetchAllOrganizationRows<EmployeeCommissionOrderRecord>(supabase as unknown as SupabaseClientLike, {
@@ -199,7 +201,7 @@ export async function getEmployeeCommissionReport({
           organizationId,
           columns: 'id, number, status, payment_status, entry_date, client_id',
           nullColumns: ['deleted_at']
-        }).then(orders => orders.filter(order => serviceOrderIds.includes(String(order.id))))
+        }).then(orders => orders.filter(order => serviceOrderIdSet.has(String(order.id))))
       : Promise.resolve([] as EmployeeCommissionOrderRecord[]),
     serviceOrderIds.length > 0
       ? fetchAllOrganizationRows<ClientNameRecord>(supabase as unknown as SupabaseClientLike, {
@@ -273,9 +275,10 @@ export async function getEmployeeCommissionReport({
     })
     .sort((itemA, itemB) => String(itemB.referenceDate || '').localeCompare(String(itemA.referenceDate || '')))
 
-  const totalCommissions = roundMoney(items.reduce((sum, item) => sum + item.amount, 0))
   const totalPaid = roundMoney(items.filter(item => item.status === 'paid').reduce((sum, item) => sum + item.amount, 0))
   const totalPending = roundMoney(items.filter(item => item.status === 'pending').reduce((sum, item) => sum + item.amount, 0))
+  // BL-10: total = pago + pendente (canceladas fora, mesma regra de Comissões).
+  const totalCommissions = roundMoney(totalPaid + totalPending)
   const orderCount = new Set(items.map(item => item.orderId).filter(Boolean)).size
 
   return {

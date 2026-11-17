@@ -4,7 +4,7 @@ import { requireAuthUser } from '../../utils/require-auth'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
-import { toNumber, qArr, paginate, sortFactor, normalizeReportStatus } from '../../utils/report-helpers'
+import { assertValidDateRange, toNumber, qArr, paginate, sortFactor, normalizeReportStatus } from '../../utils/report-helpers'
 import { enforceReportAccess } from '../../utils/license'
 
 interface CustomerClientRow { id: string | number, name?: string | null }
@@ -26,6 +26,7 @@ export default defineEventHandler(async (event) => {
   const searchTerm = String(query.searchTerm || '').trim().toLowerCase()
   const selectedClientId = query.selectedClientId ? String(query.selectedClientId) : null
   const skipList = query.skipList === 'true'
+  assertValidDateRange(query.dateFrom, query.dateTo)
   const dateFrom = parseDateStart(query.dateFrom as string)
   const dateTo = parseDateEnd(query.dateTo as string)
   const orderStatusFilters = qArr(query.orderStatusFilters as string | string[] | undefined)

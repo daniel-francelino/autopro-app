@@ -174,10 +174,10 @@ export default defineEventHandler(async (event) => {
   const [clientResult, vehicleResult, orderCommissionsResult] = order
     ? await Promise.all([
         order.client_id
-          ? supabase.from('clients').select('id, name, phone, email').eq('id', order.client_id).maybeSingle()
+          ? supabase.from('clients').select('id, name, phone, email').eq('id', order.client_id).eq('organization_id', organizationId).maybeSingle()
           : Promise.resolve({ data: null, error: null }),
         order.vehicle_id
-          ? supabase.from('vehicles').select('id, brand, model, license_plate').eq('id', order.vehicle_id).maybeSingle()
+          ? supabase.from('vehicles').select('id, brand, model, license_plate').eq('id', order.vehicle_id).eq('organization_id', organizationId).maybeSingle()
           : Promise.resolve({ data: null, error: null }),
         supabase
           .from('employee_financial_records')

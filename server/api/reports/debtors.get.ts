@@ -4,7 +4,8 @@ import { requireAuthUser } from '../../utils/require-auth'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
-import { parseDateRange, toNumber, qArr, paginate, sortFactor, normalizeReportStatus } from '../../utils/report-helpers'
+import { assertValidDateRange, toNumber, qArr, paginate, sortFactor, normalizeReportStatus, roundMoney, todayKeyBRT, diffDayKeys } from '../../utils/report-helpers'
+import { dayKeyBRT } from '../../../lib/utils/brazil-time'
 import { enforceReportAccess } from '../../utils/license'
 import type { ClientContactRecord, DebtorOrderRecord } from '../../types/reports'
 
@@ -52,6 +53,9 @@ interface DebtorClientRow extends DebtorAggregate {
   phone: string | null
   email: string | null
   status: 'overdue' | 'current'
+  overdueAmount: number
+  currentAmount: number
+  cancelledAmount: number
 }
 
 interface DebtorOrderRow {
@@ -67,6 +71,14 @@ interface DebtorOrderRow {
   daysOverdue: number
   earliestDue: string | null
   status: 'overdue' | 'current'
+  overdueAmount?: number
+  currentAmount?: number
+  cancelledAmount?: number
+}
+
+// "Hoje" do relatório: dia civil em Brasília ('YYYY-MM-DD'), independente do TZ do processo (BL-15).
+function getReportToday(): string {
+  return todayKeyBRT()
 }
 
 export default defineEventHandler(async (event) => {
@@ -89,7 +101,11 @@ export default defineEventHandler(async (event) => {
   const clientIds = qArr(query.clientIds as string | string[] | undefined)
   const orderStatusFilters = qArr(query.orderStatusFilters as string | string[] | undefined)
   const allowedOrderStatuses = orderStatusFilters.length > 0 ? orderStatusFilters : null
-  const { dateFrom, dateTo } = parseDateRange(query.dateFrom as string, query.dateTo as string)
+  // BL-23: data invalida ou "de" > "ate" => 400.
+  assertValidDateRange(query.dateFrom, query.dateTo)
+  // Período como dias civis 'YYYY-MM-DD' (sem Date local); só `from` => dia único.
+  const dateFromKey = dayKeyBRT(query.dateFrom as string)
+  const dateToKey = dayKeyBRT((query.dateTo || query.dateFrom) as string)
 
   const [orders, installments, clients, receivedTransactions] = await Promise.all([
     fetchAllOrganizationRows<DebtorOrderRecord>(supabase, {
@@ -134,33 +150,39 @@ export default defineEventHandler(async (event) => {
     return `P${installment.installment_number || '?'}`
   }
 
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
+  const today = getReportToday()
 
   const debtorsMap: Record<string, DebtorAggregate> = {}
 
   function getEligibleDueInfo(dueDate: string | null) {
-    const dueDateObj = dueDate ? new Date(`${dueDate}T00:00:00`) : null
-    if (!dueDateObj || Number.isNaN(dueDateObj.getTime())) return null
-    if (dateFrom && dueDateObj < dateFrom) return null
-    if (dateTo && dueDateObj > dateTo) return null
+    const dueKey = dayKeyBRT(dueDate)
+    if (!dueKey) return null
+    if (dateFromKey && dueKey < dateFromKey) return null
+    if (dateToKey && dueKey > dateToKey) return null
 
-    const daysOverdue = Math.max(0, Math.floor((today.getTime() - dueDateObj.getTime()) / (1000 * 60 * 60 * 24)))
-    const status = dueDateObj < today ? 'overdue' as const : 'current' as const
+    const daysOverdue = Math.max(0, diffDayKeys(dueKey, today))
+    const status = dueKey < today ? 'overdue' as const : 'current' as const
     return { daysOverdue, status }
   }
 
-  function addPendingItem(clientId: string, item: PendingItem) {
+  function addPendingItem(clientId: string, rawItem: PendingItem) {
+    const item: PendingItem = { ...rawItem, amount: roundMoney(rawItem.amount) }
     if (statusFilters.length > 0 && !statusFilters.includes(item.status)) return
     if (paymentMethodFilters.length > 0 && !paymentMethodFilters.includes(String(item.paymentMethod || 'no_payment'))) return
 
     if (!debtorsMap[clientId]) debtorsMap[clientId] = { clientId, totalOwed: 0, pendingItems: [], daysOverdue: 0, earliestDue: null }
     const debtor = debtorsMap[clientId]
-    debtor.totalOwed += item.amount
+    debtor.totalOwed = roundMoney(debtor.totalOwed + item.amount)
     if (item.daysOverdue > debtor.daysOverdue) debtor.daysOverdue = item.daysOverdue
     if (item.dueDate && (!debtor.earliestDue || item.dueDate < debtor.earliestDue)) debtor.earliestDue = item.dueDate
     debtor.pendingItems.push(item)
   }
+
+  // BL-17 / D5 A: parcela cancelada nao e divida, mas aparece em total "cancelado" a parte
+  // (por cliente, por OS e no resumo). Nao entra em totalOwed/totals.total.
+  const cancelledByClient = new Map<string, number>()
+  const cancelledByOrder = new Map<string, number>()
+  let cancelledTotal = 0
 
   // Linhas ativas por OS (qualquer kind/status): descontadas do total, tenha ou não a flag is_installment.
   const installmentLinesByOrderId = new Map<string, number>()
@@ -225,6 +247,34 @@ export default defineEventHandler(async (event) => {
     })
   }
 
+  for (const installment of installments) {
+    if (String(installment?.status || '').toLowerCase() !== 'cancelled') continue
+    const order = ordersMap.get(String(installment?.service_order_id || ''))
+    if (!order) continue
+    if (order?.status === 'cancelled' || order?.status === 'estimate') continue
+    if (allowedOrderStatuses && !allowedOrderStatuses.includes(String(order?.status || ''))) continue
+    const clientId = String(order?.client_id || '')
+    if (!clientId) continue
+    if (clientIds.length > 0 && !clientIds.includes(clientId)) continue
+    const dueInfo = getEligibleDueInfo(installment?.due_date || null)
+    if (!dueInfo) continue
+    if (statusFilters.length > 0 && !statusFilters.includes(dueInfo.status)) continue
+    if (paymentMethodFilters.length > 0 && !paymentMethodFilters.includes(String(installment?.payment_method || 'no_payment'))) continue
+    if (searchTerm) {
+      const c = clientsMap.get(clientId)
+      const hit = String(c?.name || 'Unknown').toLowerCase().includes(searchTerm)
+        || (c?.phone && c.phone.toLowerCase().includes(searchTerm))
+        || (c?.email && c.email.toLowerCase().includes(searchTerm))
+      if (!hit) continue
+    }
+    const received = installment.id ? (receivedByInstallmentId.get(String(installment.id)) || 0) : 0
+    const amount = roundMoney(toNumber(installment?.amount, 0) - received)
+    if (amount <= 0.01) continue
+    cancelledByClient.set(clientId, roundMoney((cancelledByClient.get(clientId) || 0) + amount))
+    cancelledByOrder.set(String(order.id), roundMoney((cancelledByOrder.get(String(order.id)) || 0) + amount))
+    cancelledTotal = roundMoney(cancelledTotal + amount)
+  }
+
   let debtors: DebtorClientRow[] = Object.values(debtorsMap).map((debtor) => {
     const client = clientsMap.get(debtor.clientId)
     return {
@@ -233,7 +283,10 @@ export default defineEventHandler(async (event) => {
       clientName: client?.name || 'Unknown',
       phone: client?.phone || null,
       email: client?.email || null,
-      status: debtor.daysOverdue > 0 ? 'overdue' : 'current'
+      status: debtor.daysOverdue > 0 ? 'overdue' : 'current',
+      overdueAmount: roundMoney(debtor.pendingItems.filter(i => i.status === 'overdue').reduce((s, i) => s + i.amount, 0)),
+      currentAmount: roundMoney(debtor.pendingItems.filter(i => i.status === 'current').reduce((s, i) => s + i.amount, 0)),
+      cancelledAmount: cancelledByClient.get(debtor.clientId) || 0
     }
   })
 
@@ -285,7 +338,7 @@ export default defineEventHandler(async (event) => {
         continue
       }
 
-      existing.totalOwed += item.amount
+      existing.totalOwed = roundMoney(existing.totalOwed + item.amount)
       existing.pendingItems.push(item)
       if (item.daysOverdue > existing.daysOverdue) existing.daysOverdue = item.daysOverdue
       if (item.dueDate && (!existing.earliestDue || item.dueDate < existing.earliestDue)) existing.earliestDue = item.dueDate
@@ -294,6 +347,13 @@ export default defineEventHandler(async (event) => {
   }
 
   const orderRows = Array.from(orderRowsMap.values())
+  const amountByStatus = (items: PendingItem[], status: 'overdue' | 'current') =>
+    roundMoney(items.filter(item => item.status === status).reduce((s, item) => s + item.amount, 0))
+  for (const row of orderRows) {
+    row.overdueAmount = amountByStatus(row.pendingItems, 'overdue')
+    row.currentAmount = amountByStatus(row.pendingItems, 'current')
+    row.cancelledAmount = row.orderId ? (cancelledByOrder.get(row.orderId) || 0) : 0
+  }
 
   orderRows.sort((a, b) => {
     if (sortBy === 'order_number') return String(a.orderNumber || '').localeCompare(String(b.orderNumber || ''), 'pt-BR', { sensitivity: 'base' }) * factor
@@ -304,10 +364,19 @@ export default defineEventHandler(async (event) => {
     return a.clientName.localeCompare(b.clientName, 'pt-BR', { sensitivity: 'base' }) * factor
   })
 
+  // BL-12: vencido/em dia por PARCELA (item), não pelo pior item do cliente.
+  const sumByStatus = (status: 'overdue' | 'current') => debtors
+    .flatMap(d => d.pendingItems)
+    .filter(item => item.status === status)
+    .reduce((s, item) => s + item.amount, 0)
+  const overdueTotal = roundMoney(sumByStatus('overdue'))
+  const currentTotal = roundMoney(sumByStatus('current'))
   const totals = {
-    total: debtors.reduce((s, d) => s + d.totalOwed, 0),
-    overdue: debtors.filter(d => d.status === 'overdue').reduce((s, d) => s + d.totalOwed, 0),
-    current: debtors.filter(d => d.status === 'current').reduce((s, d) => s + d.totalOwed, 0)
+    total: roundMoney(overdueTotal + currentTotal),
+    overdue: overdueTotal,
+    current: currentTotal,
+    // BL-17 / D5 A: informativo, fora de total/overdue/current.
+    cancelled: cancelledTotal
   }
 
   const sourceItems = viewMode === 'orders' ? orderRows : debtors

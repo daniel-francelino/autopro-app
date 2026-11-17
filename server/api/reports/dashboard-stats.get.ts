@@ -1,6 +1,7 @@
 import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
 import { resolveOrganizationId } from '../../utils/organization'
+import { requireOrgPermission } from '../../utils/require-org-permission'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
 import type { ClientNameRecord, ServiceOrderRecord } from '../../types/reports'
 
@@ -29,7 +30,8 @@ export interface RecentOrder {
   status: string
   entry_date: string
   reported_defect: string | null
-  total_amount: number
+  /** Omitido para quem não tem reports.view nem financial.read (BL-02 / D4). */
+  total_amount?: number
   clientName: string
   vehicleLabel: string
 }
@@ -60,8 +62,27 @@ function formatDateKeyInTimeZone(date: Date, timeZone = DASHBOARD_TIME_ZONE) {
   return `${year}-${month}-${day}`
 }
 
+// BL-02 / D4: valores financeiros só para quem tem reports.view ou financial.read.
+// 403 vira "sem permissão"; outros erros degradam para "sem acesso financeiro" (log no servidor)
+// em vez de derrubar o painel.
+async function hasFinancialAccess(userId: string, event: Parameters<typeof requireAuthUser>[0]) {
+  for (const code of ['reports.view', 'financial.read']) {
+    try {
+      await requireOrgPermission(userId, code, event)
+      return true
+    } catch (error) {
+      if ((error as { statusCode?: number })?.statusCode !== 403) {
+        console.error('[dashboard-stats] financial access check failed; omitting financial values', error)
+        return false
+      }
+    }
+  }
+  return false
+}
+
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
+  const canSeeFinancial = await hasFinancialAccess(authUser.id, event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
 
@@ -151,7 +172,7 @@ export default defineEventHandler(async (event) => {
       status: String(order.status || ''),
       entry_date: String(order.entry_date || ''),
       reported_defect: order.reported_defect ? String(order.reported_defect) : null,
-      total_amount: Number(order.total_amount) || 0,
+      ...(canSeeFinancial ? { total_amount: Number(order.total_amount) || 0 } : {}),
       clientName: clientNameById.get(String(order.client_id || '')) || '—',
       vehicleLabel: vehicleLabel || '—'
     }
@@ -159,7 +180,7 @@ export default defineEventHandler(async (event) => {
 
   return {
     openOrdersCount,
-    grossRevenue,
+    ...(canSeeFinancial ? { grossRevenue } : {}),
     totalClients,
     todayAppointmentsCount,
     lowStockCount: 0, // stock tracking not yet implemented

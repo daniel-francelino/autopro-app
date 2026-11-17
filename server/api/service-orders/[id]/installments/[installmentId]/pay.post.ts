@@ -6,6 +6,7 @@ import { recordAudit } from '../../../../../utils/audit/record'
 import { recordCommissionRecordChanges } from '../../../../../utils/audit/commission-changes'
 import { recalculateServiceOrderPaymentStatus } from '../../../../../utils/service-order-payment-status'
 import { createIncomeTransaction } from '../../../../../utils/financial-income'
+import { dayKeyBRT, strictDayKeyBRT } from '../../../../../../lib/utils/brazil-time'
 import { releaseServiceOrderCommissions } from '../../../../../utils/service-order-commissions'
 import { recordOsEvents } from '../../../../../utils/os-history/record'
 import { OS_EVENT_KEYS, OS_SOURCE_POLICIES, historyContext } from '../../../../../utils/os-history/events'
@@ -47,7 +48,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const body = await readBody(event)
-  const paymentDate: string = body?.payment_date || new Date().toISOString().split('T')[0]
+  const paymentDate: string = strictDayKeyBRT(body?.payment_date) ?? dayKeyBRT(new Date())!
   const requestedAmountRaw = body?.amount
   const requestedBankAccountId: string | null = body?.bank_account_id || null
   const requestedPaymentMethod: string | null = body?.payment_method || null
@@ -91,7 +92,10 @@ export default defineEventHandler(async (event) => {
       .from('financial_transactions')
       .update({
         status: 'paid',
+        // Os relatórios financeiros ainda leem due_date como data de caixa; mantém o
+        // comportamento anterior (due_date = dia efetivo) até migrarem para payment_date.
         due_date: paymentDate,
+        payment_date: paymentDate,
         service_order_installment_id: installmentId,
         updated_by: authUser.email
       })
@@ -214,6 +218,7 @@ export default defineEventHandler(async (event) => {
       description: `Recebimento parcela ${installment.installment_number ?? ''} - #${order?.number ?? ''}`,
       amount: requestedAmount,
       dueDate: paymentDate,
+      paymentDate,
       status: 'paid',
       bankAccountId: requestedBankAccountId || installment.bank_account_id,
       paymentMethod: requestedPaymentMethod || installment.payment_method,

@@ -2,8 +2,9 @@
 // Usado pela listagem/KPI/gráfico (reports/commissions.get.ts) e pela exportação geral.
 //  - entry: data de entrada da OS (bônus sem OS: reference_date, como antes). Padrão.
 //  - generation: reference_date do registro (todos: comissões com/sem OS e bônus).
-//  - payment: payment_date; só registros SEM payment_date com status 'pending' NÃO são excluídos
-//    (cancelados e pagos legados sem data deixam de aparecer; P6-F1).
+//  - payment: payment_date; registros SEM payment_date com status 'pending' continuam na LISTA
+//    (cancelados e pagos legados sem data deixam de aparecer; P6-F1), mas BL-24 / D8 B os trata como
+//    "pendentes sem data": ficam fora dos totais/KPI (tela e exportação) e sao sinalizados.
 import { dayKeyBRT } from '../../lib/utils/brazil-time'
 
 export type CommissionDateField = 'entry' | 'generation' | 'payment'

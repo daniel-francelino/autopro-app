@@ -5,7 +5,7 @@ import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
 import type { ProfitOrderRecord } from '../../types/reports'
-import { parseDateStart, parseDateEnd, qArr, normalizeStatusFilters } from '../../utils/report-helpers'
+import { assertValidDateRange, parseDateStart, parseDateEnd, qArr, normalizeStatusFilters } from '../../utils/report-helpers'
 import { enforceReportAccess } from '../../utils/license'
 import { calculateByOrderPeriodData, buildByOrderEvolutionData, buildTopProfitableOrders, resolveComparison, buildVariations, toPublicPeriodData } from '../../utils/profit-report-helpers'
 
@@ -23,6 +23,7 @@ export default defineEventHandler(async (event) => {
 
   const query = getQuery(event)
 
+  assertValidDateRange(query.dateFrom, query.dateTo)
   const dateFrom = parseDateStart(query.dateFrom as string)
   const dateTo = parseDateEnd(query.dateTo as string)
   const orderStatusFilters = qArr(query.orderStatus as string | string[] | undefined)
@@ -34,12 +35,15 @@ export default defineEventHandler(async (event) => {
     return { data: { profitReport: { currentData: null, previousData: null, variations: null, comparisonMeta: null, evolutionData: [], topProfitableOrders: [] } } }
   }
 
-  const orders = await fetchAllOrganizationRows<ProfitOrderRecord>(supabase, {
+  const allOrders = await fetchAllOrganizationRows<ProfitOrderRecord>(supabase, {
     table: 'service_orders',
     organizationId,
     nullColumns: ['deleted_at'],
     order: { column: 'created_at' }
   })
+  // BL-18: OS cancelada nunca entra na receita/lucro (nem com filtro explícito de status).
+  // Orçamento (estimate) segue como antes; decisão adiada para a Fase 7.
+  const orders = allOrders.filter(o => o?.status !== 'cancelled')
 
   const currentData = calculateByOrderPeriodData(orders, dateFrom, dateTo, orderStatusFilters, paymentStatusFilters)
   const { previousData, comparisonMeta } = resolveComparison(

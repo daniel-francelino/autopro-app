@@ -177,16 +177,25 @@ describe('DF-09: KPI, gráfico e itens sobre o MESMO conjunto', () => {
   it.each(['entry', 'generation', 'payment'])('%s: soma dos itens = KPI = gráfico = totalItems', async (dateField) => {
     const d = await get({ dateField, pageSize: 1 })
     const all = await get({ dateField, pageSize: 100 })
+    // BL-24/D8 B: itens "undated_pending" ficam na lista mas fora dos totais do periodo.
+    const inPeriod = all.items.filter((i: any) => !i.undated_pending)
     expect(d.pagination.totalItems).toBe(all.items.length)
-    expect(d.summary.count).toBe(all.items.length)
-    expect(sum(all.items, 'amount')).toBe(d.summary.total)
+    expect(d.summary.count).toBe(inPeriod.length)
+    expect(sum(inPeriod, 'amount')).toBe(d.summary.total)
     expect(sum(d.charts.byEmployee, 'total')).toBe(d.summary.total)
     expect(sum(d.charts.byEmployee, 'paid')).toBe(d.summary.paid)
     expect(sum(d.charts.byEmployee, 'pending')).toBe(d.summary.pending)
   })
-  it('payment/nov: KPI cobre rA+rB+rC (170 = 100 pago + 70 pendente)', async () => {
+  it('BL-24/D8 B: payment/nov: total do periodo so com o pago (100); pendentes sem data (rB+rC=70) em grupo separado', async () => {
     const d = await get({ dateField: 'payment' })
-    expect(d.summary).toMatchObject({ total: 170, paid: 100, pending: 70, count: 3 })
+    expect(d.summary).toMatchObject({ total: 100, paid: 100, pending: 0, count: 1, pendingWithoutDate: { count: 2, total: 70 } })
+    const all = await get({ dateField: 'payment', pageSize: 100 })
+    expect(all.items.filter((i: any) => i.undated_pending).map((i: any) => i.id).sort()).toEqual(['rB', 'rC'])
+    expect(all.items.map((i: any) => i.id).sort()).toEqual(['rA', 'rB', 'rC'])
+  })
+  it('BL-24/D8 B: fora do modo pagamento nao ha grupo (entry/nov: pendingWithoutDate zerado)', async () => {
+    const d = await get({ dateField: 'entry', ...NOV })
+    expect(d.summary.pendingWithoutDate).toEqual({ count: 0, total: 0 })
   })
 })
 

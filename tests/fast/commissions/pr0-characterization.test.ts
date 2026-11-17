@@ -193,7 +193,7 @@ describe('CHAR precedência do override (P2-2, motor puro)', () => {
 })
 
 describe('CHAR paginação fetchAllOrganizationRows (P2-11)', () => {
-  it('CHAR-60: as consultas do relatório de comissões usam order por UMA coluna (reference_date), sem desempate por id', async () => {
+  it('CHAR-60 (atualizado BL-36): as consultas do relatório de comissões ordenam por reference_date e desempatam por id (ascending)', async () => {
     const orders: unknown[] = []
     const rows = [{ id: 'a', reference_date: '2026-03-01' }]
     const b: any = {
@@ -202,7 +202,8 @@ describe('CHAR paginação fetchAllOrganizationRows (P2-11)', () => {
       range: async () => ({ data: rows, error: null })
     }
     await fetchAllOrganizationRows({ from: () => b } as never, { table: 'employee_financial_records', organizationId: 'org-a', order: { column: 'reference_date' } })
-    expect(orders).toEqual([['reference_date', { ascending: false }]])
+    // BL-36: fetchAllOrganizationRows agora acrescenta .order('id', asc) como desempate determinístico entre páginas do range.
+    expect(orders).toEqual([['reference_date', { ascending: false }], ['id', { ascending: true }]])
     const { readFileSync } = await import('node:fs')
     const { join } = await import('node:path')
     const { ROOT } = await import('../../support/source-scan')

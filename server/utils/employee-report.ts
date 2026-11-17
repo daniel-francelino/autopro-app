@@ -7,7 +7,7 @@
 
 import { fetchAllOrganizationRows } from './supabase-pagination'
 import type { SupabaseClientLike } from './supabase-pagination'
-import { parseDateStart, parseDateEnd, normalizeReportStatus, normalizeId, roundMoney, toNumber } from './report-helpers'
+import { parseDateStart, parseDateEnd, normalizeReportStatus, normalizeId, roundMoney, toNumber, matchesPaymentMethodFilter } from './report-helpers'
 import type { ClientNameRecord, EmployeeNameRecord, EmployeeReportOrderRecord } from '../types/reports'
 import {
   normalizeNumber,
@@ -177,7 +177,7 @@ export async function getEmployeeReport(
     if (dateTo && entryDate > dateTo) return false
     if (orderStatusFilters.length > 0 && !orderStatusFilters.includes(String(order?.status || ''))) return false
     if (paymentStatusFilters.length > 0 && !paymentStatusFilters.includes(normalizeReportStatus(order?.payment_status))) return false
-    if (paymentMethods.length > 0 && !paymentMethods.includes(String(order?.payment_method || 'no_payment'))) return false
+    if (paymentMethods.length > 0 && !matchesPaymentMethodFilter(paymentMethods, order?.payment_method)) return false
     return true
   }
 
@@ -336,6 +336,9 @@ export async function getEmployeeReport(
     if (!orderId || !matchingOrderIds.has(orderId)) return false
     if (commissionStatus.length > 0 && !commissionStatus.includes(normalizeReportStatus(record?.status))) return false
     if (recordType.length > 0 && !recordType.includes(String(record?.record_type || ''))) return false
+    // Mesmo predicado do funcionário selecionado (totalCommissions): só comissão, sem canceladas.
+    if (String(record?.record_type || '') !== 'commission') return false
+    if (normalizeReportStatus(record?.status) === 'cancelled') return false
     return true
   })
 
@@ -345,9 +348,10 @@ export async function getEmployeeReport(
   // selected (which lets bonus rows into matchingCommissionRecords for
   // display) — this summary total represents commission specifically, never
   // blended with bonus amounts.
+  // BL-10: canceladas fora (mesma regra de Comissões, COM-12 / D8).
   const totalCommissions = roundMoney(
     matchingCommissionRecords
-      .filter(record => String(record?.record_type || '') === 'commission')
+      .filter(record => String(record?.record_type || '') === 'commission' && normalizeReportStatus(record?.status) !== 'cancelled')
       .reduce((sum, record) => sum + toNumber(record?.amount, 0), 0)
   )
   const otherEmployeesCommissions = roundMoney(otherEmployeesCommissionRecords.reduce((sum, record) => sum + toNumber(record?.amount, 0), 0))
@@ -368,6 +372,7 @@ export async function getEmployeeReport(
 
   const commissionsByOrderId = new Map<string, number>()
   for (const record of matchingCommissionRecords) {
+    if (normalizeReportStatus(record?.status) === 'cancelled') continue // BL-10
     const orderId = normalizeId(record?.service_order_id)
     if (!orderId) continue
     commissionsByOrderId.set(orderId, roundMoney(normalizeNumber(commissionsByOrderId.get(orderId)) + toNumber(record?.amount, 0)))

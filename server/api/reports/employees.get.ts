@@ -4,7 +4,7 @@ import { requireAuthUser } from '../../utils/require-auth'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import type { SupabaseClientLike } from '../../utils/supabase-pagination'
-import { qArr } from '../../utils/report-helpers'
+import { qArr, assertValidDateRange } from '../../utils/report-helpers'
 import { getEmployeeReport } from '../../utils/employee-report'
 
 /**
@@ -22,6 +22,8 @@ export default defineEventHandler(async (event) => {
   const organizationId = await resolveOrganizationId(event, authUser.id)
 
   const query = getQuery(event)
+
+  assertValidDateRange(query.dateFrom, query.dateTo)
 
   const result = await getEmployeeReport(supabase as unknown as SupabaseClientLike, organizationId, {
     dateFrom: query.dateFrom as string,
