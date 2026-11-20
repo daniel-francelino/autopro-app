@@ -30,7 +30,7 @@ Cada arquivo em `tests/e2e/*.e2e.ts` é um **fluxo de ações**, não uma tela:
 
 ### Stack local (Docker): banco, Auth e API prontos
 
-`docker-compose.e2e.yml` sobe **só o que o app usa**: Postgres, Auth (GoTrue), REST (PostgREST), Storage e um gateway em uma porta (`127.0.0.1:54421`). As migrations de `supabase/migrations` são aplicadas na subida e as chaves de teste são fixas (`supabase/e2e/stack.env`, geradas por `generate-keys.mjs`). Os dados ficam em memória: `down` apaga tudo. As portas (54421/54422) não colidem com as do `supabase start`.
+`docker-compose.e2e.yml` sobe **só o que o app usa**: Postgres, Auth (GoTrue), REST (PostgREST), Storage e um gateway em uma porta (`127.0.0.1:54421`). As migrations de `supabase/migrations` são aplicadas na subida e as chaves de teste são fixas (`supabase/e2e/stack.env`, geradas por `generate-keys.mjs`). Os dados ficam em memória: `down` apaga tudo. As portas (54421/54422) não colidem com as do `supabase start`. Para dados de teste manual que **não** podem se perder, use a stack dev persistente (`docker-compose.dev.yml`, portas 54521/54522): ver [docs/engineering/ambientes-locais.md](../docs/engineering/ambientes-locais.md).
 
 | Comando | O que faz |
 |---|---|
