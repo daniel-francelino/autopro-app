@@ -1,6 +1,6 @@
 // Grupos de despesa (BL-58). Lista única compartilhada entre servidor e app.
-// `inResult`: false = o grupo não é custo/despesa do resultado (investimento e
-// retirada do sócio). O uso nos relatórios ainda não foi implementado.
+// `inResult`: false = o grupo não é custo/despesa do resultado (investimento, dívidas e financiamentos e
+// retirada do sócio). Usado no relatório Visão Geral (fora do Resultado, só informativo).
 export const EXPENSE_GROUPS = [
   { key: 'parts_materials', label: 'Peças e materiais', description: 'Peças, insumos e mercadorias para revenda', inResult: true },
   { key: 'outsourced_services', label: 'Serviços terceirizados', description: 'Mão de obra de terceiros, retífica, funilaria', inResult: true },
@@ -10,7 +10,7 @@ export const EXPENSE_GROUPS = [
   { key: 'operational', label: 'Operacional', description: 'Combustível, manutenção, ferramentas, limpeza', inResult: true },
   { key: 'taxes_fees', label: 'Impostos e taxas', description: 'Impostos, tarifas bancárias, taxas de cartão', inResult: true },
   { key: 'marketing', label: 'Marketing', description: 'Anúncios, brindes, divulgação', inResult: true },
-  { key: 'debt_financing', label: 'Dívidas e financiamentos', description: 'Parcelas de empréstimos e financiamentos, juros', inResult: true },
+  { key: 'debt_financing', label: 'Dívidas e financiamentos', description: 'Parcelas de empréstimos e financiamentos, juros', inResult: false },
   { key: 'investment', label: 'Investimento', description: 'Compra de equipamentos e melhorias (não é custo do mês)', inResult: false },
   { key: 'owner_withdrawal', label: 'Retirada do sócio', description: 'Pró-labore e retiradas pessoais (não é custo)', inResult: false },
   { key: 'other', label: 'Outros', description: 'Despesas que não se encaixam nos demais grupos', inResult: true },

@@ -24,8 +24,10 @@ interface TopItem {
   name: string
   count: number
 }
-interface CategoryRow {
-  category: string
+interface CostGroup {
+  group: string
+  label: string
+  inResult: boolean
   count: number
   amount: number
 }
@@ -47,8 +49,12 @@ interface Breakdown {
     pendingExpensesCount: number
     estimatedItemsCost: number
     estimatedItemsCostOrders: number
-    paidByCategory: CategoryRow[]
-    pendingByCategory: CategoryRow[]
+    paidGroups: CostGroup[]
+    pendingGroups: CostGroup[]
+    paidOutsideResult: number
+    paidOutsideResultCount: number
+    pendingOutsideResult: number
+    pendingOutsideResultCount: number
   }
 }
 interface Overview {
@@ -111,7 +117,10 @@ const STATUS_LABELS: Record<string, string> = {
   waiting_for_part: 'Aguardando peça'
 }
 
-interface KpiDetail { label: string, value: string, note?: string, sub?: boolean }
+interface KpiDetail { label: string, value: string, note?: string, sub?: boolean, heading?: boolean, warn?: string }
+
+// Grupos cujo custo pode já estar nas peças das OS (apenas aviso visual; não altera valores).
+const DUPLICATE_RISK_GROUPS = ['parts_materials', 'outsourced_services']
 
 function statusDetails(rows: StatusRow[] = []): KpiDetail[] {
   return rows.map(r => ({
@@ -126,38 +135,49 @@ const kpiDetails = computed<Record<string, KpiDetail[]>>(() => {
   const b = overview.value?.breakdown
   const c = b?.costs
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
-  const categoryLines = (rows: CategoryRow[]): KpiDetail[] => rows.map(r => ({
-    label: r.category,
-    note: plural(r.count, 'registro', 'registros'),
-    value: formatCurrency(r.amount),
-    sub: true
-  }))
-  const mergeCategories = (...lists: CategoryRow[][]): CategoryRow[] => {
-    const map = new Map<string, CategoryRow>()
-    for (const r of lists.flat()) {
-      const cur = map.get(r.category) ?? { category: r.category, count: 0, amount: 0 }
-      cur.count += r.count
-      cur.amount += r.amount
-      map.set(r.category, cur)
+  const mergeGroups = (...lists: CostGroup[][]): CostGroup[] => {
+    const map = new Map<string, CostGroup>()
+    for (const g of lists.flat()) {
+      const cur = map.get(g.group) ?? { ...g, count: 0, amount: 0 }
+      cur.count += g.count
+      cur.amount += g.amount
+      map.set(g.group, cur)
     }
     return [...map.values()].sort((a, b) => b.amount - a.amount)
   }
-  const costLines = (orders: number, ordersCount: number, expenses: number, expensesCount: number, cats: CategoryRow[], ordersLabel: string, expensesLabel: string): KpiDetail[] => [
-    { label: ordersLabel, note: plural(ordersCount, 'ordem', 'ordens'), value: formatCurrency(orders) },
-    { label: expensesLabel, note: plural(expensesCount, 'registro', 'registros'), value: formatCurrency(expenses) },
-    ...categoryLines(cats)
-  ]
+  const groupLines = (groups: CostGroup[]): KpiDetail[] => groups.map(g => ({
+    label: g.label,
+    note: plural(g.count, 'registro', 'registros'),
+    value: formatCurrency(g.amount),
+    sub: true,
+    warn: DUPLICATE_RISK_GROUPS.includes(g.group) ? 'pode duplicar o custo das OS' : undefined
+  }))
+  const costLines = (orders: number, ordersCount: number, expenses: number, expensesCount: number, groups: CostGroup[], ordersLabel: string, expensesLabel: string): KpiDetail[] => {
+    const outside = groups.filter(g => !g.inResult)
+    return [
+      { label: ordersLabel, note: plural(ordersCount, 'ordem', 'ordens'), value: formatCurrency(orders) },
+      { label: expensesLabel, note: plural(expensesCount, 'registro', 'registros'), value: formatCurrency(expenses) },
+      ...groupLines(groups.filter(g => g.inResult)),
+      ...(outside.length
+        ? [{ label: 'Fora do Resultado (só Caixa) — não somado', value: '', heading: true }, ...groupLines(outside)]
+        : [])
+    ]
+  }
   return {
     'Receita bruta': statusDetails(b?.completedByStatus),
     'Receita estimada': statusDetails(b?.estimatedByStatus),
     'Receita total prevista': statusDetails([...(b?.completedByStatus ?? []), ...(b?.estimatedByStatus ?? [])]),
-    'Custo bruto': costLines(c?.itemsCost ?? 0, c?.itemsCostOrders ?? 0, c?.paidExpenses ?? 0, c?.paidExpensesCount ?? 0, c?.paidByCategory ?? [], 'Peças das OS finalizadas', 'Financeiro (despesas pagas)'),
-    'Custo estimado': costLines(c?.estimatedItemsCost ?? 0, c?.estimatedItemsCostOrders ?? 0, c?.pendingExpenses ?? 0, c?.pendingExpensesCount ?? 0, c?.pendingByCategory ?? [], 'Peças das OS em andamento', 'Financeiro (despesas a pagar)'),
-    'Custo total previsto': [
-      { label: 'Peças das OS', note: plural((c?.itemsCostOrders ?? 0) + (c?.estimatedItemsCostOrders ?? 0), 'ordem', 'ordens'), value: formatCurrency((c?.itemsCost ?? 0) + (c?.estimatedItemsCost ?? 0)) },
-      { label: 'Financeiro', note: plural((c?.paidExpensesCount ?? 0) + (c?.pendingExpensesCount ?? 0), 'registro', 'registros'), value: formatCurrency((c?.paidExpenses ?? 0) + (c?.pendingExpenses ?? 0)) },
-      ...categoryLines(mergeCategories(c?.paidByCategory ?? [], c?.pendingByCategory ?? []))
-    ]
+    'Custo bruto': costLines(c?.itemsCost ?? 0, c?.itemsCostOrders ?? 0, c?.paidExpenses ?? 0, c?.paidExpensesCount ?? 0, c?.paidGroups ?? [], 'Peças das OS finalizadas', 'Financeiro (despesas pagas)'),
+    'Custo estimado': costLines(c?.estimatedItemsCost ?? 0, c?.estimatedItemsCostOrders ?? 0, c?.pendingExpenses ?? 0, c?.pendingExpensesCount ?? 0, c?.pendingGroups ?? [], 'Peças das OS em andamento', 'Financeiro (despesas a pagar)'),
+    'Custo total previsto': costLines(
+      (c?.itemsCost ?? 0) + (c?.estimatedItemsCost ?? 0),
+      (c?.itemsCostOrders ?? 0) + (c?.estimatedItemsCostOrders ?? 0),
+      (c?.paidExpenses ?? 0) + (c?.pendingExpenses ?? 0),
+      (c?.paidExpensesCount ?? 0) + (c?.pendingExpensesCount ?? 0),
+      mergeGroups(c?.paidGroups ?? [], c?.pendingGroups ?? []),
+      'Peças das OS',
+      'Financeiro'
+    )
   }
 })
 
@@ -198,21 +218,21 @@ const kpiGroups = computed(() => [
         value: formatCurrency(overview.value?.totalCosts ?? 0),
         icon: 'i-lucide-receipt',
         color: 'text-red-500',
-        hint: 'Despesas pagas (lançamentos financeiros do tipo despesa com status Pago, com vencimento no período) + custo de peças/itens das ordens finalizadas (Concluída, Faturada ou Entregue, com data de entrada no período).'
+        hint: 'Despesas pagas (lançamentos financeiros do tipo despesa com status Pago, com vencimento no período) + custo de peças/itens das ordens finalizadas (Concluída, Faturada ou Entregue, com data de entrada no período). Despesas dos grupos Investimento, Retirada do sócio e Dívidas e financiamentos não entram.'
       },
       {
         label: 'Custo estimado',
         value: formatCurrency(overview.value?.estimatedCosts ?? 0),
         icon: 'i-lucide-clock-alert',
         color: 'text-orange-600',
-        hint: 'Despesas ainda a pagar (status Pendente, Parcial ou Vencido, com vencimento no período) + custo de peças/itens das ordens em andamento (Aberta, Em andamento ou Aguardando peça, com data de entrada no período). Em despesas parciais, considera o valor total do lançamento. Não entra no Lucro líquido.'
+        hint: 'Despesas ainda a pagar (status Pendente, Parcial ou Vencido, com vencimento no período) + custo de peças/itens das ordens em andamento (Aberta, Em andamento ou Aguardando peça, com data de entrada no período). Em despesas parciais, considera o valor total do lançamento. Investimento, Retirada do sócio e Dívidas e financiamentos não entram. Não entra no Lucro líquido.'
       },
       {
         label: 'Custo total previsto',
         value: formatCurrency(overview.value?.projectedCosts ?? 0),
         icon: 'i-lucide-sigma',
         color: 'text-rose-600',
-        hint: 'Custo bruto + Custo estimado. Atenção: se a compra de peças já gera despesa no financeiro, o custo das OS pode estar contado duas vezes.'
+        hint: 'Custo bruto + Custo estimado (Investimento, Retirada do sócio e Dívidas e financiamentos não entram). Atenção: se a compra de peças já gera despesa no financeiro, o custo das OS pode estar contado duas vezes.'
       }
     ]
   },
@@ -225,21 +245,21 @@ const kpiGroups = computed(() => [
         value: formatCurrency(overview.value?.netProfit ?? 0),
         icon: 'i-lucide-circle-dollar-sign',
         color: 'text-blue-600',
-        hint: 'Receita bruta − Custo bruto (despesas pagas + custo das OS finalizadas). Fica negativo quando os custos superam o faturamento das ordens finalizadas.'
+        hint: 'Receita bruta − Custo bruto (despesas pagas + custo das OS finalizadas). Investimento, Retirada do sócio e Dívidas e financiamentos não entram no custo. Fica negativo quando os custos superam o faturamento das ordens finalizadas.'
       },
       {
         label: 'Lucro estimado',
         value: formatCurrency(overview.value?.estimatedProfit ?? 0),
         icon: 'i-lucide-hourglass',
         color: 'text-amber-500',
-        hint: 'Receita estimada − Custo estimado: o resultado previsto das ordens em andamento e das despesas ainda a pagar no período.'
+        hint: 'Receita estimada − Custo estimado: o resultado previsto das ordens em andamento e das despesas ainda a pagar no período (sem Investimento, Retirada do sócio e Dívidas e financiamentos).'
       },
       {
         label: 'Lucro total previsto',
         value: formatCurrency(overview.value?.projectedProfit ?? 0),
         icon: 'i-lucide-sigma',
         color: 'text-teal-600',
-        hint: 'Lucro líquido + Lucro estimado, ou seja, Receita total prevista − Custo total previsto.'
+        hint: 'Lucro líquido + Lucro estimado, ou seja, Receita total prevista − Custo total previsto. Investimento, Retirada do sócio e Dívidas e financiamentos não entram.'
       },
       {
         label: 'Margem de lucro previsto',
@@ -365,14 +385,18 @@ const kpiGroups = computed(() => [
                   </p>
                   <ul v-if="kpiDetails[kpi.label]?.length" class="divide-y divide-default">
                     <li
-                      v-for="d in kpiDetails[kpi.label]"
-                      :key="d.label"
+                      v-for="(d, idx) in kpiDetails[kpi.label]"
+                      :key="`${idx}-${d.label}`"
                       class="flex items-baseline justify-between gap-4 py-1"
-                      :class="d.sub ? 'pl-4 text-muted text-xs' : ''"
+                      :class="[
+                        d.sub ? 'pl-4 text-muted text-xs' : '',
+                        d.heading ? 'pt-2 text-xs font-semibold uppercase text-muted' : ''
+                      ]"
                     >
                       <span>
                         {{ d.label }}
                         <span v-if="d.note" class="text-xs text-muted">· {{ d.note }}</span>
+                        <span v-if="d.warn" class="text-xs text-amber-600">· {{ d.warn }}</span>
                       </span>
                       <span class="font-medium tabular-nums">{{ d.value }}</span>
                     </li>

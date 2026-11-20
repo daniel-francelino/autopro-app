@@ -20,8 +20,9 @@ function normStatus(value: unknown): 'paid' | 'cancelled' | 'pending' {
   return 'pending'
 }
 
-export function reportOverviewReference(tables: Record<string, Row[]>, args: { p_organization_id: string, p_from: string, p_to: string }) {
+export function reportOverviewReference(tables: Record<string, Row[]>, args: { p_organization_id: string, p_from: string, p_to: string, p_excluded_groups?: string[] }) {
   const { p_organization_id: org, p_from: from, p_to: to } = args
+  const excluded = args.p_excluded_groups ?? []
   const inRange = (day: string | null) => !!day && day >= from && day <= to
 
   const orders = (tables.service_orders ?? []).filter(o =>
@@ -33,26 +34,27 @@ export function reportOverviewReference(tables: Record<string, Row[]>, args: { p
   const expenses = (tables.financial_transactions ?? []).filter(t =>
     t.organization_id === org && t.deleted_at == null && t.type === 'expense'
     && inRange(t.due_date ? String(t.due_date).slice(0, 10) : null))
-  const paid = expenses.filter(t => normStatus(t.status) === 'paid')
-  const pending = expenses.filter(t => normStatus(t.status) === 'pending')
+  const groupOf = (t: Row): string => {
+    const fc = (tables.financial_categories ?? []).find(c => c.id === t.category_id)
+    return fc?.expense_group ?? 'unclassified'
+  }
+  const inResult = (t: Row) => !excluded.includes(groupOf(t))
+  const allPaid = expenses.filter(t => normStatus(t.status) === 'paid')
+  const allPending = expenses.filter(t => normStatus(t.status) === 'pending')
+  const paid = allPaid.filter(inResult)
+  const pending = allPending.filter(inResult)
   const sum = (rows: Row[], col: string) => rows.reduce((a, r) => a + num(r[col]), 0)
 
-  const categoryName = (t: Row) => {
-    const rec = (tables.employee_financial_records ?? []).find(r => r.id === t.employee_financial_record_id)
-    if (rec?.record_type === 'commission') return 'Comissões'
-    const fc = (tables.financial_categories ?? []).find(c => c.id === t.category_id)
-    return String(fc?.name ?? '').trim() || String(t.category ?? '').trim() || 'Sem categoria'
-  }
-  const catMap = new Map<string, { status: string, category: string, count: number, amount: number }>()
-  for (const [status, t] of [...paid.map(t => ['paid', t] as const), ...pending.map(t => ['pending', t] as const)]) {
-    const category = categoryName(t)
-    const key = `${status}|${category}`
-    const e = catMap.get(key) ?? { status, category, count: 0, amount: 0 }
+  const catMap = new Map<string, { status: string, group: string, count: number, amount: number, inResult: boolean }>()
+  for (const [status, t] of [...allPaid.map(t => ['paid', t] as const), ...allPending.map(t => ['pending', t] as const)]) {
+    const group = groupOf(t)
+    const key = `${status}|${group}`
+    const e = catMap.get(key) ?? { status, group, count: 0, amount: 0, inResult: !excluded.includes(group) }
     e.count += 1
     e.amount += num(t.amount)
     catMap.set(key, e)
   }
-  const expensesByCategory = [...catMap.values()].sort((a, b) => b.amount - a.amount || a.category.localeCompare(b.category))
+  const expensesByGroup = [...catMap.values()].sort((a, b) => b.amount - a.amount || a.group.localeCompare(b.group))
 
   const daily: Record<string, { revenue: number, cost: number }> = {}
   const bucket = (day: string) => (daily[day] ??= { revenue: 0, cost: 0 })
@@ -98,7 +100,7 @@ export function reportOverviewReference(tables: Record<string, Row[]>, args: { p
     paidExpensesCount: paid.length,
     pendingExpensesCount: pending.length,
     newClients,
-    expensesByCategory,
+    expensesByGroup,
     byStatus,
     daily,
     topItems

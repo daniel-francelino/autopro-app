@@ -5,11 +5,14 @@ import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { parseDateRange, toNumber, formatDateKey, formatDayLabel, todayKeyBRT } from '../../utils/report-helpers'
 import { dayKeyBRT } from '../../../lib/utils/brazil-time'
+import { EXPENSE_GROUPS, expenseGroupLabel } from '../../../lib/utils/expense-groups'
 
 const COMPLETED_STATUSES = ['completed', 'invoiced', 'delivered']
 const ESTIMATED_STATUSES = ['open', 'in_progress', 'waiting_for_part']
+// Grupos de despesa fora do Resultado (BL-58): vêm de lib/utils/expense-groups.ts (fonte única).
+const EXCLUDED_EXPENSE_GROUPS: string[] = EXPENSE_GROUPS.filter(g => !g.inResult).map(g => g.key)
 
-interface ExpenseCategoryAggregate { status: 'paid' | 'pending', category: string, count: number, amount: number }
+interface ExpenseGroupAggregate { status: 'paid' | 'pending', group: string, count: number, amount: number, inResult: boolean }
 interface StatusAggregate { count: number, revenue: number, cost: number }
 interface ChartPoint { name: string, revenue: number, cost: number }
 interface OverviewAggregates {
@@ -24,14 +27,14 @@ interface OverviewAggregates {
   paidExpensesCount: number
   pendingExpensesCount: number
   newClients: number
-  expensesByCategory: ExpenseCategoryAggregate[]
+  expensesByGroup: ExpenseGroupAggregate[]
   byStatus: Record<string, StatusAggregate>
   daily: Record<string, { revenue: number, cost: number }>
   topItems: Array<{ name: string, count: number }>
 }
 const EMPTY_AGGREGATES: OverviewAggregates = {
   grossRevenue: 0, estimatedRevenue: 0, itemsCost: 0, estimatedItemsCost: 0, totalOrders: 0,
-  activeClients: 0, paidExpenses: 0, pendingExpenses: 0, paidExpensesCount: 0, pendingExpensesCount: 0, newClients: 0, expensesByCategory: [], byStatus: {}, daily: {}, topItems: []
+  activeClients: 0, paidExpenses: 0, pendingExpenses: 0, paidExpensesCount: 0, pendingExpensesCount: 0, newClients: 0, expensesByGroup: [], byStatus: {}, daily: {}, topItems: []
 }
 
 export default defineEventHandler(async (event) => {
@@ -68,7 +71,8 @@ export default defineEventHandler(async (event) => {
     const { data: rpcData, error } = await supabase.rpc('report_overview', {
       p_organization_id: organizationId,
       p_from: fromKey,
-      p_to: toKey
+      p_to: toKey,
+      p_excluded_groups: EXCLUDED_EXPENSE_GROUPS
     })
     if (error) throw createError({ statusCode: 500, statusMessage: 'Erro ao calcular a visão geral' })
     agg = { ...EMPTY_AGGREGATES, ...(rpcData as Partial<OverviewAggregates> | null) }
@@ -106,9 +110,21 @@ export default defineEventHandler(async (event) => {
     }))
     .filter(r => r.count > 0)
   const estimatedOrdersCount = statusRows(ESTIMATED_STATUSES).reduce((a, r) => a + r.count, 0)
-  const categoryRows = (status: 'paid' | 'pending') => (agg.expensesByCategory ?? [])
+  // Despesas por grupo, ordenadas por valor. Inclui os grupos fora do Resultado (inResult=false).
+  const groupRows = (status: 'paid' | 'pending') => (agg.expensesByGroup ?? [])
     .filter(r => r.status === status)
-    .map(r => ({ category: String(r.category), count: toNumber(r.count, 0), amount: toNumber(r.amount, 0) }))
+    .map(r => ({
+      group: String(r.group ?? 'unclassified'),
+      label: expenseGroupLabel(r.group),
+      inResult: r.inResult !== false,
+      count: toNumber(r.count, 0),
+      amount: toNumber(r.amount, 0)
+    }))
+    .sort((a, b) => b.amount - a.amount || a.label.localeCompare(b.label))
+  const paidGroups = groupRows('paid')
+  const pendingGroups = groupRows('pending')
+  const outside = (groups: typeof paidGroups) => groups.filter(g => !g.inResult)
+  const sumOf = (groups: typeof paidGroups, key: 'amount' | 'count') => groups.reduce((a, g) => a + g[key], 0)
   const breakdown = {
     completedByStatus: statusRows(COMPLETED_STATUSES),
     estimatedByStatus: statusRows(ESTIMATED_STATUSES),
@@ -121,8 +137,13 @@ export default defineEventHandler(async (event) => {
       pendingExpensesCount: toNumber(agg.pendingExpensesCount, 0),
       estimatedItemsCost,
       estimatedItemsCostOrders: estimatedOrdersCount,
-      paidByCategory: categoryRows('paid'),
-      pendingByCategory: categoryRows('pending')
+      paidGroups,
+      pendingGroups,
+      // Fora do Resultado: só informativo (não soma em custos/lucros).
+      paidOutsideResult: sumOf(outside(paidGroups), 'amount'),
+      paidOutsideResultCount: sumOf(outside(paidGroups), 'count'),
+      pendingOutsideResult: sumOf(outside(pendingGroups), 'amount'),
+      pendingOutsideResultCount: sumOf(outside(pendingGroups), 'count')
     }
   }
 
