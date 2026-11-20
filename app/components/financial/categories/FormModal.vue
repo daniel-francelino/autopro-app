@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { DEFAULT_EXPENSE_GROUP, EXPENSE_GROUPS } from '../../../../lib/utils/expense-groups'
 import { DEFAULT_CATEGORY_COLOR, DEFAULT_CATEGORY_ICON, formatCategoryName } from '~/utils/financial-category-options'
 
-type Category = { id: string, name: string, type: 'income' | 'expense', icon: string, color: string, is_default: boolean }
+type Category = { id: string, name: string, type: 'income' | 'expense', icon: string, color: string, is_default: boolean, expense_group?: string }
 
 const props = withDefaults(defineProps<{
   open: boolean
@@ -25,8 +26,11 @@ const form = reactive({
   name: '',
   type: 'expense' as 'income' | 'expense',
   icon: DEFAULT_CATEGORY_ICON as string,
-  color: DEFAULT_CATEGORY_COLOR as string
+  color: DEFAULT_CATEGORY_COLOR as string,
+  expense_group: DEFAULT_EXPENSE_GROUP as string
 })
+
+const groupOptions = EXPENSE_GROUPS.map(group => ({ value: group.key, label: group.label, description: group.description }))
 
 watch(
   () => props.open,
@@ -37,11 +41,13 @@ watch(
       form.type = props.category.type
       form.icon = props.category.icon
       form.color = props.category.color
+      form.expense_group = props.category.expense_group || DEFAULT_EXPENSE_GROUP
     } else {
       form.name = ''
       form.type = props.activeType
       form.icon = DEFAULT_CATEGORY_ICON
       form.color = DEFAULT_CATEGORY_COLOR
+      form.expense_group = DEFAULT_EXPENSE_GROUP
     }
   },
   { immediate: true }
@@ -60,13 +66,13 @@ async function save() {
     if (isEditing.value && props.category) {
       await $fetch(`/api/financial/categories/${props.category.id}`, {
         method: 'PUT',
-        body: { name, icon: form.icon, color: form.color }
+        body: { name, icon: form.icon, color: form.color, ...(form.type === 'expense' ? { expense_group: form.expense_group } : {}) }
       })
       toast.add({ title: 'Categoria atualizada', color: 'success' })
     } else {
       await $fetch('/api/financial/categories', {
         method: 'POST',
-        body: { name, type: form.type, icon: form.icon, color: form.color }
+        body: { name, type: form.type, icon: form.icon, color: form.color, ...(form.type === 'expense' ? { expense_group: form.expense_group } : {}) }
       })
       toast.add({ title: 'Categoria criada', color: 'success' })
     }
@@ -119,6 +125,21 @@ async function save() {
               Saída
             </button>
           </div>
+        </UFormField>
+
+        <UFormField v-if="form.type === 'expense'" label="Grupo" help="Usado para agrupar despesas nos relatórios.">
+          <USelectMenu
+            v-model="form.expense_group"
+            :items="groupOptions"
+            value-key="value"
+            :search-input="false"
+            class="w-full"
+          >
+            <template #item-label="{ item }">
+              <span>{{ item.label }}</span>
+              <span class="ml-2 text-xs text-muted">{{ item.description }}</span>
+            </template>
+          </USelectMenu>
         </UFormField>
 
         <div class="flex items-center gap-3 rounded-lg border border-default p-3">

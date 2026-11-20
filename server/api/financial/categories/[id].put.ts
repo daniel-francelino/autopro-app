@@ -4,10 +4,11 @@ import { requireAuthUser } from '../../../utils/require-auth'
 import { requireOrgPermission } from '../../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../../utils/organization'
 import { recordAudit } from '../../../utils/audit/record'
+import { DEFAULT_EXPENSE_GROUP, EXPENSE_GROUPS, isExpenseGroupKey } from '../../../../lib/utils/expense-groups'
 
 /**
  * PUT /api/financial/categories/:id
- * Edit a custom financial category (name/icon/color). Default categories
+ * Edit a custom financial category (name/icon/color/expense_group). Default categories
  * (is_default=true) can't be edited — docs/finance/financial-categories-crud.md,
  * section 3.3 leaves open whether name should ever be freely editable even
  * for custom categories; icon/color are always safe to edit since they
@@ -54,6 +55,19 @@ export default defineEventHandler(async (event) => {
     if (duplicate) throw createError({ statusCode: 409, statusMessage: 'Categoria já existe' })
 
     updates.name = name
+  }
+
+  // expense_group: validado contra a lista compartilhada. Em categoria de
+  // entrada (income) o campo não tem significado: é ignorado e o valor segue
+  // 'unclassified' (a UI não o exibe).
+  if ('expense_group' in body) {
+    if (existing.type === 'expense') {
+      const group = body.expense_group === null || body.expense_group === '' ? DEFAULT_EXPENSE_GROUP : body.expense_group
+      if (!isExpenseGroupKey(group)) {
+        throw createError({ statusCode: 400, statusMessage: `O campo "expense_group" é inválido. Valores aceitos: ${EXPENSE_GROUPS.map(g => g.key).join(', ')}` })
+      }
+      updates.expense_group = group
+    }
   }
 
   if ('icon' in body) updates.icon = String(body.icon || '').trim() || 'i-lucide-folder-open'

@@ -4,6 +4,7 @@ import { requireAuthUser } from '../../../utils/require-auth'
 import { requireOrgPermission } from '../../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../../utils/organization'
 import { recordAudit } from '../../../utils/audit/record'
+import { DEFAULT_EXPENSE_GROUP, EXPENSE_GROUPS, isExpenseGroupKey } from '../../../../lib/utils/expense-groups'
 
 /**
  * POST /api/financial/categories
@@ -25,6 +26,15 @@ export default defineEventHandler(async (event) => {
 
   if (!name) throw createError({ statusCode: 400, statusMessage: 'O campo "name" é obrigatório' })
   if (!['income', 'expense'].includes(type)) throw createError({ statusCode: 400, statusMessage: 'O campo "type" deve ser "income" ou "expense"' })
+
+  // Grupo só vale para despesa; income é sempre 'unclassified'. Ausente = 'unclassified'.
+  let expenseGroup: string = DEFAULT_EXPENSE_GROUP
+  if (type === 'expense' && body?.expense_group !== undefined && body?.expense_group !== null && body?.expense_group !== '') {
+    if (!isExpenseGroupKey(body.expense_group)) {
+      throw createError({ statusCode: 400, statusMessage: `O campo "expense_group" é inválido. Valores aceitos: ${EXPENSE_GROUPS.map(g => g.key).join(', ')}` })
+    }
+    expenseGroup = body.expense_group
+  }
 
   // Matches against is_default rows too — a custom category can't shadow a
   // default one of the same name+type (docs/finance/financial-categories-crud.md,
@@ -49,6 +59,7 @@ export default defineEventHandler(async (event) => {
       type,
       icon,
       color,
+      expense_group: expenseGroup,
       created_by: authUser.email
     })
     .select()

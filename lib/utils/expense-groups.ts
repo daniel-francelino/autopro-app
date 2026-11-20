@@ -1,0 +1,30 @@
+// Grupos de despesa (BL-58). Lista única compartilhada entre servidor e app.
+// `inResult`: false = o grupo não é custo/despesa do resultado (investimento e
+// retirada do sócio). O uso nos relatórios ainda não foi implementado.
+export const EXPENSE_GROUPS = [
+  { key: 'parts_materials', label: 'Peças e materiais', description: 'Peças, insumos e mercadorias para revenda', inResult: true },
+  { key: 'outsourced_services', label: 'Serviços terceirizados', description: 'Mão de obra de terceiros, retífica, funilaria', inResult: true },
+  { key: 'personnel', label: 'Pessoal', description: 'Salários, comissões, encargos e benefícios', inResult: true },
+  { key: 'facilities_utilities', label: 'Instalações e utilidades', description: 'Aluguel, água, luz, internet, condomínio', inResult: true },
+  { key: 'administrative', label: 'Administrativo e serviços', description: 'Contador, sistemas, material de escritório', inResult: true },
+  { key: 'operational', label: 'Operacional', description: 'Combustível, manutenção, ferramentas, limpeza', inResult: true },
+  { key: 'taxes_fees', label: 'Impostos e taxas', description: 'Impostos, tarifas bancárias, taxas de cartão', inResult: true },
+  { key: 'marketing', label: 'Marketing', description: 'Anúncios, brindes, divulgação', inResult: true },
+  { key: 'debt_financing', label: 'Dívidas e financiamentos', description: 'Parcelas de empréstimos e financiamentos, juros', inResult: true },
+  { key: 'investment', label: 'Investimento', description: 'Compra de equipamentos e melhorias (não é custo do mês)', inResult: false },
+  { key: 'owner_withdrawal', label: 'Retirada do sócio', description: 'Pró-labore e retiradas pessoais (não é custo)', inResult: false },
+  { key: 'other', label: 'Outros', description: 'Despesas que não se encaixam nos demais grupos', inResult: true },
+  { key: 'unclassified', label: 'Sem classificação', description: 'Ainda não classificada', inResult: true }
+] as const
+
+export type ExpenseGroupKey = typeof EXPENSE_GROUPS[number]['key']
+
+export const DEFAULT_EXPENSE_GROUP: ExpenseGroupKey = 'unclassified'
+
+export function isExpenseGroupKey(value: unknown): value is ExpenseGroupKey {
+  return typeof value === 'string' && EXPENSE_GROUPS.some(group => group.key === value)
+}
+
+export function expenseGroupLabel(key: string | null | undefined): string {
+  return EXPENSE_GROUPS.find(group => group.key === key)?.label ?? 'Sem classificação'
+}
