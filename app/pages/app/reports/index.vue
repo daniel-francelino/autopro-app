@@ -24,6 +24,11 @@ interface TopItem {
   name: string
   count: number
 }
+interface CategoryRow {
+  category: string
+  count: number
+  amount: number
+}
 interface StatusRow {
   status: string
   count: number
@@ -42,6 +47,8 @@ interface Breakdown {
     pendingExpensesCount: number
     estimatedItemsCost: number
     estimatedItemsCostOrders: number
+    paidByCategory: CategoryRow[]
+    pendingByCategory: CategoryRow[]
   }
 }
 interface Overview {
@@ -104,7 +111,7 @@ const STATUS_LABELS: Record<string, string> = {
   waiting_for_part: 'Aguardando peça'
 }
 
-interface KpiDetail { label: string, value: string, note?: string }
+interface KpiDetail { label: string, value: string, note?: string, sub?: boolean }
 
 function statusDetails(rows: StatusRow[] = []): KpiDetail[] {
   return rows.map(r => ({
@@ -119,19 +126,37 @@ const kpiDetails = computed<Record<string, KpiDetail[]>>(() => {
   const b = overview.value?.breakdown
   const c = b?.costs
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
-  const costLines = (orders: number, ordersCount: number, expenses: number, expensesCount: number, ordersLabel: string, expensesLabel: string): KpiDetail[] => [
+  const categoryLines = (rows: CategoryRow[]): KpiDetail[] => rows.map(r => ({
+    label: r.category,
+    note: plural(r.count, 'registro', 'registros'),
+    value: formatCurrency(r.amount),
+    sub: true
+  }))
+  const mergeCategories = (...lists: CategoryRow[][]): CategoryRow[] => {
+    const map = new Map<string, CategoryRow>()
+    for (const r of lists.flat()) {
+      const cur = map.get(r.category) ?? { category: r.category, count: 0, amount: 0 }
+      cur.count += r.count
+      cur.amount += r.amount
+      map.set(r.category, cur)
+    }
+    return [...map.values()].sort((a, b) => b.amount - a.amount)
+  }
+  const costLines = (orders: number, ordersCount: number, expenses: number, expensesCount: number, cats: CategoryRow[], ordersLabel: string, expensesLabel: string): KpiDetail[] => [
     { label: ordersLabel, note: plural(ordersCount, 'ordem', 'ordens'), value: formatCurrency(orders) },
-    { label: expensesLabel, note: plural(expensesCount, 'registro', 'registros'), value: formatCurrency(expenses) }
+    { label: expensesLabel, note: plural(expensesCount, 'registro', 'registros'), value: formatCurrency(expenses) },
+    ...categoryLines(cats)
   ]
   return {
     'Receita bruta': statusDetails(b?.completedByStatus),
     'Receita estimada': statusDetails(b?.estimatedByStatus),
     'Receita total prevista': statusDetails([...(b?.completedByStatus ?? []), ...(b?.estimatedByStatus ?? [])]),
-    'Custo bruto': costLines(c?.itemsCost ?? 0, c?.itemsCostOrders ?? 0, c?.paidExpenses ?? 0, c?.paidExpensesCount ?? 0, 'Peças das OS finalizadas', 'Financeiro (despesas pagas)'),
-    'Custo estimado': costLines(c?.estimatedItemsCost ?? 0, c?.estimatedItemsCostOrders ?? 0, c?.pendingExpenses ?? 0, c?.pendingExpensesCount ?? 0, 'Peças das OS em andamento', 'Financeiro (despesas a pagar)'),
+    'Custo bruto': costLines(c?.itemsCost ?? 0, c?.itemsCostOrders ?? 0, c?.paidExpenses ?? 0, c?.paidExpensesCount ?? 0, c?.paidByCategory ?? [], 'Peças das OS finalizadas', 'Financeiro (despesas pagas)'),
+    'Custo estimado': costLines(c?.estimatedItemsCost ?? 0, c?.estimatedItemsCostOrders ?? 0, c?.pendingExpenses ?? 0, c?.pendingExpensesCount ?? 0, c?.pendingByCategory ?? [], 'Peças das OS em andamento', 'Financeiro (despesas a pagar)'),
     'Custo total previsto': [
       { label: 'Peças das OS', note: plural((c?.itemsCostOrders ?? 0) + (c?.estimatedItemsCostOrders ?? 0), 'ordem', 'ordens'), value: formatCurrency((c?.itemsCost ?? 0) + (c?.estimatedItemsCost ?? 0)) },
-      { label: 'Financeiro', note: plural((c?.paidExpensesCount ?? 0) + (c?.pendingExpensesCount ?? 0), 'registro', 'registros'), value: formatCurrency((c?.paidExpenses ?? 0) + (c?.pendingExpenses ?? 0)) }
+      { label: 'Financeiro', note: plural((c?.paidExpensesCount ?? 0) + (c?.pendingExpensesCount ?? 0), 'registro', 'registros'), value: formatCurrency((c?.paidExpenses ?? 0) + (c?.pendingExpenses ?? 0)) },
+      ...categoryLines(mergeCategories(c?.paidByCategory ?? [], c?.pendingByCategory ?? []))
     ]
   }
 })
@@ -343,6 +368,7 @@ const kpiGroups = computed(() => [
                       v-for="d in kpiDetails[kpi.label]"
                       :key="d.label"
                       class="flex items-baseline justify-between gap-4 py-1"
+                      :class="d.sub ? 'pl-4 text-muted text-xs' : ''"
                     >
                       <span>
                         {{ d.label }}

@@ -9,6 +9,7 @@ import { dayKeyBRT } from '../../../lib/utils/brazil-time'
 const COMPLETED_STATUSES = ['completed', 'invoiced', 'delivered']
 const ESTIMATED_STATUSES = ['open', 'in_progress', 'waiting_for_part']
 
+interface ExpenseCategoryAggregate { status: 'paid' | 'pending', category: string, count: number, amount: number }
 interface StatusAggregate { count: number, revenue: number, cost: number }
 interface ChartPoint { name: string, revenue: number, cost: number }
 interface OverviewAggregates {
@@ -23,13 +24,14 @@ interface OverviewAggregates {
   paidExpensesCount: number
   pendingExpensesCount: number
   newClients: number
+  expensesByCategory: ExpenseCategoryAggregate[]
   byStatus: Record<string, StatusAggregate>
   daily: Record<string, { revenue: number, cost: number }>
   topItems: Array<{ name: string, count: number }>
 }
 const EMPTY_AGGREGATES: OverviewAggregates = {
   grossRevenue: 0, estimatedRevenue: 0, itemsCost: 0, estimatedItemsCost: 0, totalOrders: 0,
-  activeClients: 0, paidExpenses: 0, pendingExpenses: 0, paidExpensesCount: 0, pendingExpensesCount: 0, newClients: 0, byStatus: {}, daily: {}, topItems: []
+  activeClients: 0, paidExpenses: 0, pendingExpenses: 0, paidExpensesCount: 0, pendingExpensesCount: 0, newClients: 0, expensesByCategory: [], byStatus: {}, daily: {}, topItems: []
 }
 
 export default defineEventHandler(async (event) => {
@@ -104,6 +106,9 @@ export default defineEventHandler(async (event) => {
     }))
     .filter(r => r.count > 0)
   const estimatedOrdersCount = statusRows(ESTIMATED_STATUSES).reduce((a, r) => a + r.count, 0)
+  const categoryRows = (status: 'paid' | 'pending') => (agg.expensesByCategory ?? [])
+    .filter(r => r.status === status)
+    .map(r => ({ category: String(r.category), count: toNumber(r.count, 0), amount: toNumber(r.amount, 0) }))
   const breakdown = {
     completedByStatus: statusRows(COMPLETED_STATUSES),
     estimatedByStatus: statusRows(ESTIMATED_STATUSES),
@@ -115,7 +120,9 @@ export default defineEventHandler(async (event) => {
       pendingExpenses,
       pendingExpensesCount: toNumber(agg.pendingExpensesCount, 0),
       estimatedItemsCost,
-      estimatedItemsCostOrders: estimatedOrdersCount
+      estimatedItemsCostOrders: estimatedOrdersCount,
+      paidByCategory: categoryRows('paid'),
+      pendingByCategory: categoryRows('pending')
     }
   }
 

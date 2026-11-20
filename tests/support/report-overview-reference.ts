@@ -37,6 +37,23 @@ export function reportOverviewReference(tables: Record<string, Row[]>, args: { p
   const pending = expenses.filter(t => normStatus(t.status) === 'pending')
   const sum = (rows: Row[], col: string) => rows.reduce((a, r) => a + num(r[col]), 0)
 
+  const categoryName = (t: Row) => {
+    const rec = (tables.employee_financial_records ?? []).find(r => r.id === t.employee_financial_record_id)
+    if (rec?.record_type === 'commission') return 'Comissões'
+    const fc = (tables.financial_categories ?? []).find(c => c.id === t.category_id)
+    return String(fc?.name ?? '').trim() || String(t.category ?? '').trim() || 'Sem categoria'
+  }
+  const catMap = new Map<string, { status: string, category: string, count: number, amount: number }>()
+  for (const [status, t] of [...paid.map(t => ['paid', t] as const), ...pending.map(t => ['pending', t] as const)]) {
+    const category = categoryName(t)
+    const key = `${status}|${category}`
+    const e = catMap.get(key) ?? { status, category, count: 0, amount: 0 }
+    e.count += 1
+    e.amount += num(t.amount)
+    catMap.set(key, e)
+  }
+  const expensesByCategory = [...catMap.values()].sort((a, b) => b.amount - a.amount || a.category.localeCompare(b.category))
+
   const daily: Record<string, { revenue: number, cost: number }> = {}
   const bucket = (day: string) => (daily[day] ??= { revenue: 0, cost: 0 })
   for (const o of completed) {
@@ -81,6 +98,7 @@ export function reportOverviewReference(tables: Record<string, Row[]>, args: { p
     paidExpensesCount: paid.length,
     pendingExpensesCount: pending.length,
     newClients,
+    expensesByCategory,
     byStatus,
     daily,
     topItems
