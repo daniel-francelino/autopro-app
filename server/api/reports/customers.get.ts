@@ -7,7 +7,7 @@ import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
 import { assertValidDateRange, toNumber, qArr, paginate, roundMoney } from '../../utils/report-helpers'
 import { dayKeyBRT } from '../../../lib/utils/brazil-time'
 import { enforceReportAccess } from '../../utils/license'
-import { CUSTOMER_SORT_KEYS, callCustomersRpc, loadCustomersReport } from '../../utils/report-customers'
+import { CUSTOMER_SORT_KEYS, callCustomersRpc, loadCustomersReport, parseCustomersFocus } from '../../utils/report-customers'
 import type { CustomerOrderDetailRow } from '../../utils/report-customers'
 
 interface CustomerClientRow { id: string | number, name?: string | null }
@@ -44,8 +44,7 @@ export default defineEventHandler(async (event) => {
     ? await loadCustomersReport(supabase, {
         ...filters,
         searchTerm: String(query.searchTerm || '').trim().toLowerCase(),
-        onlyPending: query.onlyPending === 'true',
-        onlyInactive: query.onlyInactive === 'true',
+        focus: parseCustomersFocus(query.focus),
         sortBy,
         sortOrder
       })
@@ -80,7 +79,8 @@ export default defineEventHandler(async (event) => {
         eq: { id: selectedClientId },
         nullColumns: ['deleted_at']
       }),
-      callCustomersRpc(supabase, filters, { clientId: selectedClientId })
+      // Detalhe = histórico completo do cliente: ignora período e filtros da lista.
+      callCustomersRpc(supabase, filters, { clientId: selectedClientId, ignorePeriod: true, ignoreFilters: true })
     ])
     const clientOrders = detail.orders ?? []
     const completed = clientOrders.filter(o => COMPLETED_STATUSES.includes(String(o?.status)))

@@ -59,9 +59,11 @@ describe('3.8 customers', () => {
     expect(selectedCustomerDetail.client).toBeUndefined()
     expect(selectedCustomerDetail.orders).toEqual([])
   })
-  it('detalhe do cliente: receita total e estimada separadas', async () => {
+  it('detalhe do cliente: histórico completo (ignora o período), receita total e estimada separadas', async () => {
     const { selectedCustomerDetail: d } = await getData('customers', { selectedClientId: 'c1' })
-    expect(d.stats).toMatchObject({ totalSpent: 1800, totalPaid: 1300, totalPending: 500, estimatedRevenue: 400, totalOrders: 3, estimatedOrders: 1, averageTicket: 600 })
+    // Histórico completo do cliente (ignora o período da lista): inclui a OS G de fevereiro (700).
+    expect(d.stats).toMatchObject({ totalSpent: 2500, totalPaid: 2000, totalPending: 500, estimatedRevenue: 400, totalOrders: 4, estimatedOrders: 1, averageTicket: 625 })
+    expect(d.orders.map((o: any) => o.id)).toContain('G')
   })
   it('[ATUAL] filtro de concluídas exclui F mas hoje o detalhe de c1 usa os mesmos filtros da lista', async () => {
     const { items } = await getData('customers', { orderStatusFilters: DONE })
@@ -87,24 +89,45 @@ describe('3.8 customers', () => {
       expect(summary.newClients).toBe(items.filter((i: any) => i.segment === 'new').length)
       expect(summary.recurringClients).toBe(items.filter((i: any) => i.segment === 'recurring').length)
     })
-    it('clientes em risco: 90+ dias sem OS concluída, fora do período; lista "só em risco" ignora o período', async () => {
+    it('clientes inativos: 90+ dias sem OS concluída, fora do período; card inativos ignora o período', async () => {
       addClient('c7', 'Sumido 7', [{ id: 'Z7', date: '2025-10-01', amount: 80 }])
       const periodList = await getData('customers')
       expect(periodList.items.map((i: any) => i.id)).not.toContain('c7')
       expect(periodList.summary.inactiveClients).toBeGreaterThanOrEqual(1)
-      const risk = await getData('customers', { onlyInactive: 'true' })
+      const risk = await getData('customers', { focus: 'inactive' })
       expect(risk.items.map((i: any) => i.id)).toContain('c7')
       expect(risk.items.every((i: any) => i.isInactive && i.daysSinceLastVisit >= 90)).toBe(true)
       expect(byId(risk.items).c7.daysSinceLastVisit).toBe(175)
-      expect(risk.summary).toEqual(periodList.summary) // filtro de lista não muda o resumo
+      expect(risk.summary).toEqual(periodList.summary) // card selecionado não muda o resumo
     })
-    it('só com valor em aberto: filtra a lista e não muda o resumo', async () => {
+    it('card "Em aberto": filtra a lista e não muda o resumo; resumo traz o detalhe de quem deve', async () => {
       const all = await getData('customers')
-      const pending = await getData('customers', { onlyPending: 'true' })
+      expect(all.summary.pendingClients).toBe(all.items.filter((i: any) => i.totalPending > 0).length)
+      expect(all.summary.topPending[0].value).toBe(Math.max(...all.items.map((i: any) => i.totalPending)))
+      const pending = await getData('customers', { focus: 'pending' })
       expect(pending.items.length).toBeGreaterThan(0)
       expect(pending.items.every((i: any) => i.totalPending > 0)).toBe(true)
       expect(pending.items.map((i: any) => i.id)).not.toContain(all.items.find((i: any) => i.totalPending === 0)?.id ?? '__none__')
       expect(pending.summary).toEqual(all.summary)
+    })
+    it('card "Clientes novos": lista só os novos; resumo traz a receita de novos x recorrentes', async () => {
+      addClient('c9', 'Novo 9', [{ id: 'Z9', date: '2026-03-10', amount: 100 }])
+      const all = await getData('customers')
+      const news = await getData('customers', { focus: 'new' })
+      expect(news.items.map((i: any) => i.id)).toContain('c9')
+      expect(news.items.every((i: any) => i.segment === 'new')).toBe(true)
+      expect(news.summary).toEqual(all.summary)
+      expect(all.summary.newClientsRevenue).toBe(news.items.reduce((s: number, i: any) => s + i.totalSpent, 0))
+    })
+    it('card "Top 10": lista os 10 maiores por receita total; com mais de 10 clientes a concentração é menor que 100', async () => {
+      for (let n = 1; n <= 10; n++) addClient(`t${n}`, `Top ${n}`, [{ id: `T${n}`, date: '2026-03-15', amount: 1000 + n }])
+      const all = await getData('customers', { pageSize: 100 })
+      const top = await getData('customers', { focus: 'top10', pageSize: 100 })
+      expect(top.items).toHaveLength(10)
+      const ranked = [...all.items].sort((a: any, b: any) => b.totalSpent - a.totalSpent).slice(0, 10).map((i: any) => i.id)
+      expect(top.items.map((i: any) => i.id).sort()).toEqual([...ranked].sort())
+      expect(all.summary.topTenShare).toBeLessThan(100)
+      expect(top.summary).toEqual(all.summary)
     })
     it('comparação: período anterior equivalente (mesmos dias, imediatamente antes) e concentração top 10', async () => {
       const { summary, previousSummary } = await getData('customers')
@@ -115,7 +138,7 @@ describe('3.8 customers', () => {
       expect(open.previousSummary).toBeNull() // sem as duas datas não há período anterior
     })
     it('exportação CSV: lista completa com os mesmos filtros; sem paginação', async () => {
-      const { header, rows, footer } = decodeCsv(await callPost('export-customers'))
+      const { header, rows, footer } = decodeCsv(await callPost('export-customers', { focus: '' }))
       expect(header).toEqual(['CLIENTE', 'RECEITA TOTAL', 'RECEITA ESTIMADA', 'TOTAL PAGO', 'EM ABERTO', 'OS', 'TICKET MÉDIO', 'ÚLTIMA VISITA'])
       expect(rows.map(r => r[0])).toEqual(['Cliente 1', 'Cliente 2', 'Cliente 3']) // ordenado por receita total desc
       expect(brl(rows[0]![1])).toBe(1800)

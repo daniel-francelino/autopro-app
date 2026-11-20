@@ -16,6 +16,7 @@ const props = withDefaults(
 
 const dateFrom = defineModel<string>('dateFrom')
 const dateTo = defineModel<string>('dateTo')
+const searchTerm = defineModel<string>('searchTerm', { default: '' })
 const orderStatusFilters = defineModel<string[]>('orderStatusFilters', {
   default: () => []
 })
@@ -91,7 +92,30 @@ const paymentStatusOptions: TagFilterOption[] = [
         v-model:to="dateTo"
         :label="props.dateLabel"
       />
-      <div />
+      <div>
+        <p class="mb-1 text-xs font-medium text-muted">
+          Cliente
+        </p>
+        <UInput
+          v-model="searchTerm"
+          icon="i-lucide-search"
+          placeholder="Buscar cliente pelo nome..."
+          class="w-full"
+          aria-label="Buscar cliente pelo nome"
+          :ui="{ trailing: 'pe-1' }"
+        >
+          <template v-if="searchTerm" #trailing>
+            <UButton
+              color="neutral"
+              variant="link"
+              size="sm"
+              icon="i-lucide-circle-x"
+              aria-label="Limpar busca"
+              @click="searchTerm = ''"
+            />
+          </template>
+        </UInput>
+      </div>
       <div>
         <p class="mb-1 text-xs font-medium text-muted">
           {{ props.orderStatusLabel }}

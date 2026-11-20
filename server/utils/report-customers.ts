@@ -99,9 +99,18 @@ function toItems(rows: CustomerAggregateRow[], period: { from: string | null, to
   })
 }
 
+const sumBy = (rows: CustomerReportItem[], pick: (i: CustomerReportItem) => number) => rows.reduce((s, i) => s + pick(i), 0)
+
+function topTenOf(items: CustomerReportItem[]) {
+  return [...items].sort((a, b) => b.totalSpent - a.totalSpent).slice(0, 10)
+}
+
 function summarize(items: CustomerReportItem[]) {
   const totalRevenue = items.reduce((s, i) => s + i.totalSpent, 0)
-  const topTen = [...items].sort((a, b) => b.totalSpent - a.totalSpent).slice(0, 10).reduce((s, i) => s + i.totalSpent, 0)
+  const topTen = topTenOf(items).reduce((s, i) => s + i.totalSpent, 0)
+  const withPending = items.filter(i => i.totalPending > 0)
+  const news = items.filter(i => i.segment === 'new')
+  const recurring = items.filter(i => i.segment === 'recurring')
   return {
     totalRevenue,
     estimatedRevenue: items.reduce((s, i) => s + i.estimatedRevenue, 0),
@@ -110,13 +119,23 @@ function summarize(items: CustomerReportItem[]) {
     totalOrders: items.reduce((s, i) => s + i.totalOrders, 0),
     estimatedOrders: items.reduce((s, i) => s + i.estimatedOrders, 0),
     newClients: items.filter(i => i.segment === 'new').length,
-    recurringClients: items.filter(i => i.segment === 'recurring').length,
+    recurringClients: recurring.length,
+    newClientsRevenue: roundMoney(sumBy(news, i => i.totalSpent)),
+    recurringClientsRevenue: roundMoney(sumBy(recurring, i => i.totalSpent)),
+    /** Detalhe do card "Em aberto": quantos clientes devem e os 5 maiores saldos. */
+    pendingClients: withPending.length,
+    topPending: [...withPending].sort((a, b) => b.totalPending - a.totalPending).slice(0, 5).map(i => ({ name: i.name, value: i.totalPending })),
+    topTenRevenue: roundMoney(topTen),
     /** Participação (%) dos 10 maiores clientes na receita total; null sem receita. */
     topTenShare: totalRevenue > 0 ? Math.round((topTen / totalRevenue) * 1000) / 10 : null
   }
 }
 
-export type CustomersSummary = ReturnType<typeof summarize> & { inactiveClients: number }
+export type CustomersSummary = ReturnType<typeof summarize> & {
+  inactiveClients: number
+  /** Detalhe do card de inativos: os 5 há mais tempo sem visita. */
+  longestInactive: Array<{ name: string, days: number }>
+}
 
 function shiftDayKey(key: string, days: number): string {
   const d = new Date(Date.UTC(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, Number(key.slice(8, 10))))
@@ -133,10 +152,17 @@ export function previousPeriod(from: string | null, to: string | null): { from: 
   return { from: shiftDayKey(prevTo, -(days - 1)), to: prevTo }
 }
 
+/** Cada card selecionável da tela vira um destes recortes da lista (um por vez; não altera o resumo). */
+export type CustomersFocus = 'pending' | 'inactive' | 'new' | 'top10' | ''
+export const CUSTOMER_FOCUS_VALUES = ['pending', 'inactive', 'new', 'top10']
+
+export function parseCustomersFocus(value: unknown): CustomersFocus {
+  return CUSTOMER_FOCUS_VALUES.includes(String(value)) ? String(value) as CustomersFocus : ''
+}
+
 export interface CustomersReportQuery extends CustomersFiltersInput {
   searchTerm: string
-  onlyPending: boolean
-  onlyInactive: boolean
+  focus: CustomersFocus
   sortBy: string
   sortOrder: 'asc' | 'desc'
 }
@@ -156,15 +182,24 @@ export async function loadCustomersReport(supabase: SupabaseAdmin, q: CustomersR
   const allTimeItems = toItems(allTime.clients ?? [], { from: null, to: null }, today)
   const inactiveItems = allTimeItems.filter(i => i.isInactive)
 
-  const summary: CustomersSummary = { ...summarize(periodItems), inactiveClients: inactiveItems.length }
+  const summary: CustomersSummary = {
+    ...summarize(periodItems),
+    inactiveClients: inactiveItems.length,
+    longestInactive: [...inactiveItems]
+      .sort((a, b) => (b.daysSinceLastVisit ?? 0) - (a.daysSinceLastVisit ?? 0))
+      .slice(0, 5)
+      .map(i => ({ name: i.name, days: i.daysSinceLastVisit ?? 0 }))
+  }
   const previousSummary = previous && prev
     ? { ...summarize(toItems(previous.clients ?? [], prev, today)), period: prev }
     : null
 
-  // Filtros de lista (não alteram o resumo): busca, só com valor em aberto, só em risco.
-  let items = q.onlyInactive ? inactiveItems : periodItems
+  // Recorte do card selecionado e busca por nome (não alteram o resumo).
+  let items = q.focus === 'inactive' ? inactiveItems : periodItems
+  if (q.focus === 'pending') items = items.filter(i => i.totalPending > 0)
+  if (q.focus === 'new') items = items.filter(i => i.segment === 'new')
+  if (q.focus === 'top10') items = topTenOf(periodItems)
   if (q.searchTerm) items = items.filter(i => i.name.toLowerCase().includes(q.searchTerm))
-  if (q.onlyPending) items = items.filter(i => i.totalPending > 0)
 
   const factor = sortFactor(q.sortOrder)
   items = [...items].sort((a, b) => {

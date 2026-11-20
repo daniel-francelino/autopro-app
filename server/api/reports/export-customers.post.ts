@@ -7,7 +7,7 @@ import { buildReportDownloadData, defineReportExportHandler } from '../../utils/
 import { enforceReportAccess } from '../../utils/license'
 import { assertValidDateRange, qArr, formatCurrency, formatOptionalDate } from '../../utils/report-helpers'
 import { dayKeyBRT } from '../../../lib/utils/brazil-time'
-import { CUSTOMER_SORT_KEYS, INACTIVE_DAYS, loadCustomersReport } from '../../utils/report-customers'
+import { CUSTOMER_SORT_KEYS, INACTIVE_DAYS, loadCustomersReport, parseCustomersFocus } from '../../utils/report-customers'
 
 // Exporta a lista COMPLETA (sem paginação) com os mesmos filtros, busca e ordenação da tela.
 export default defineReportExportHandler('export-customers', async (event) => {
@@ -22,7 +22,8 @@ export default defineReportExportHandler('export-customers', async (event) => {
   const format = body?.format === 'pdf' ? 'pdf' : 'csv'
   const sortBy = CUSTOMER_SORT_KEYS.includes(body?.sortBy) ? String(body.sortBy) : 'totalSpent'
   const sortOrder: 'asc' | 'desc' = body?.sortOrder === 'asc' ? 'asc' : 'desc'
-  const onlyInactive = body?.onlyInactive === true || body?.onlyInactive === 'true'
+  const focus = parseCustomersFocus(body?.focus)
+  const onlyInactive = focus === 'inactive'
 
   const { items } = await loadCustomersReport(supabase, {
     organizationId,
@@ -31,19 +32,18 @@ export default defineReportExportHandler('export-customers', async (event) => {
     orderStatuses: qArr(body?.orderStatusFilters),
     paymentStatuses: qArr(body?.paymentStatusFilters),
     searchTerm: String(body?.searchTerm || '').trim().toLowerCase(),
-    onlyPending: body?.onlyPending === true || body?.onlyPending === 'true',
-    onlyInactive,
+    focus,
     sortBy,
     sortOrder
   })
 
   const data = await buildReportDownloadData({
     format,
-    title: onlyInactive ? `Clientes em risco (${INACTIVE_DAYS}+ dias sem visita)` : 'Relatório de Clientes',
+    title: onlyInactive ? `Clientes inativos (${INACTIVE_DAYS}+ dias sem visita)` : 'Relatório de Clientes',
     subtitle: onlyInactive
       ? 'Histórico completo (ignora o período)'
       : `Período: ${body?.dateFrom ? formatOptionalDate(body.dateFrom) : '-'} a ${body?.dateTo ? formatOptionalDate(body.dateTo) : '-'}`,
-    fileNameBase: onlyInactive ? 'relatorio_clientes_em_risco' : 'relatorio_clientes',
+    fileNameBase: onlyInactive ? 'relatorio_clientes_inativos' : 'relatorio_clientes',
     columns: [
       { header: 'CLIENTE', widthRatio: 0.24 },
       { header: 'RECEITA TOTAL', widthRatio: 0.12, align: 'right' as const },

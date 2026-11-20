@@ -321,7 +321,7 @@ function clientInitial(name?: string) {
           <div class="flex items-center gap-2 border-b border-default px-4 py-3">
             <UIcon name="i-lucide-history" class="size-4 text-primary" />
             <p class="text-sm font-semibold text-highlighted">
-              Histórico de OS
+              Histórico completo de OS
             </p>
             <UBadge
               :label="String(data.orders.length)"
@@ -390,7 +390,7 @@ function clientInitial(name?: string) {
         </UCard>
 
         <p v-else class="text-center text-sm text-muted py-6">
-          Nenhuma ordem encontrada para este cliente no período.
+          Nenhuma ordem encontrada para este cliente.
         </p>
       </div>
     </template>

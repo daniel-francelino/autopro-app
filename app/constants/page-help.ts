@@ -215,7 +215,7 @@ const customersHelp: HelpContent = {
   title: 'Relatório de Clientes',
   icon: 'i-lucide-users',
   purpose:
-    'Mostra quanto cada cliente rendeu para a oficina, quanto já pagou, quanto ainda deve e quando voltou pela última vez. Clique no olho de um cliente para ver as OS dele.',
+    'Mostra quanto cada cliente rendeu para a oficina, quanto já pagou, quanto ainda deve e quando voltou pela última vez. Clique no olho de um cliente para ver o histórico completo dele (todas as OS, sem filtro de período).',
   sections: [
     {
       title: 'O que entra no relatório',
@@ -226,7 +226,7 @@ const customersHelp: HelpContent = {
         'Receita total usa OS Concluídas, Faturadas ou Entregues.',
         'Receita estimada usa OS Abertas, Em andamento ou Aguardando peça.',
         'Orçamentos e OS canceladas ficam fora.',
-        'O resumo no topo acompanha o período e os filtros de status, mas não muda com a busca por nome nem com os botões "Só com valor em aberto" e "Em risco".'
+        'O resumo no topo acompanha o período e os filtros de status, mas não muda com a busca por nome nem com o card selecionado.'
       ]
     },
     {
@@ -257,40 +257,46 @@ const customersHelp: HelpContent = {
       ]
     },
     {
-      title: 'Indicadores de apoio (faixa abaixo dos cards)',
-      icon: 'i-lucide-radar',
+      title: 'Carteira de clientes (cards que filtram a tabela)',
+      icon: 'i-lucide-contact',
+      description: 'Clique em um card para filtrar a tabela por ele; clique de novo para remover o filtro. Um card por vez, e os números dos cards não mudam com o filtro. Passe o mouse para ver os detalhes.',
       metrics: [
         {
-          label: 'Comparação com o período anterior',
-          icon: 'i-lucide-git-compare',
-          what: 'Cada card principal mostra a variação contra o período imediatamente anterior, com o mesmo número de dias.',
-          how: 'Ex.: se você filtra 1 a 31 de março (31 dias), compara com os 31 dias antes de 1º de março.',
-          read: 'Só aparece quando há data inicial e final. "Sem base anterior" significa que o período anterior teve zero, então não há % honesto a mostrar.'
-        },
-        {
-          label: 'A receber das OS concluídas',
+          label: 'Em aberto',
           icon: 'i-lucide-clock',
-          what: 'Soma do "Em aberto" de todos os clientes dentro dos filtros: o que já foi serviço concluído mas ainda não foi pago.'
+          what: 'O que as ordens concluídas já valem e ainda não foi pago, somando todos os clientes.',
+          how: 'Receita total − Total pago. O pago vem dos recebimentos registrados em cada OS.',
+          read: 'Filtra só os clientes que devem algo. O detalhe mostra quantos clientes devem e os 5 maiores saldos. Para vencimentos e parcelas, use o relatório Devedores.'
         },
         {
-          label: 'Novos e recorrentes',
+          label: 'Clientes novos',
           icon: 'i-lucide-user-plus',
-          what: 'Cliente novo é aquele cuja primeira OS (em qualquer data) caiu dentro do período. Recorrente já tinha OS antes.',
-          read: 'Mostra se a receita vem de gente nova ou de quem volta. Na tabela, clientes novos aparecem com a etiqueta "Novo".'
+          what: 'Clientes cuja primeira OS (em qualquer data) caiu dentro do período. Recorrente já tinha OS antes.',
+          read: 'Filtra só os novos. O detalhe compara a receita de novos e de recorrentes: mostra se o crescimento vem de gente nova ou de quem volta.'
         },
         {
-          label: 'Em risco',
+          label: 'Clientes inativos',
           icon: 'i-lucide-user-x',
-          what: 'Clientes cuja última OS concluída foi há 90 dias ou mais. Considera o histórico inteiro, não só o período.',
+          what: 'Clientes cuja última OS concluída foi há 90 dias ou mais, considerando o histórico inteiro.',
           how: 'O limite de 90 dias é uma regra adotada e ainda será validada com o time de produto.',
-          read: 'Clique no card (ou no botão "Em risco") para listar esses clientes: eles não aparecem na lista do período porque, por definição, não tiveram OS recente.'
+          read: 'Filtra os inativos ignorando o período (eles não aparecem na lista do período, pois não tiveram OS recente). Use para contatar quem parou de voltar.'
         },
         {
-          label: 'Concentração nos 10 maiores',
-          icon: 'i-lucide-pie-chart',
+          label: 'Top 10 clientes',
+          icon: 'i-lucide-crown',
           what: 'Que parte da receita total vem dos 10 clientes que mais geraram receita.',
-          read: 'Percentual alto significa dependência de poucos clientes: perder um deles pesa muito.'
+          read: 'Filtra os 10 maiores. Percentual alto indica dependência de poucos clientes: perder um deles pesa muito.'
         }
+      ]
+    },
+    {
+      title: 'Comparação com o período anterior',
+      icon: 'i-lucide-git-compare',
+      items: [
+        'Os cards Receita total, Clientes ativos e Total de OS mostram a variação contra o período imediatamente anterior, com o mesmo número de dias (ex.: 1 a 31 de março compara com os 31 dias antes de 1º de março).',
+        'A Receita estimada não é comparada: é uma previsão do que ainda está em andamento, não um resultado fechado.',
+        'Só aparece quando há data inicial e final.',
+        '"Sem base anterior" significa que o período anterior teve zero: não existe percentual honesto para mostrar.'
       ]
     },
     {
@@ -346,10 +352,10 @@ const customersHelp: HelpContent = {
         'Período: usa a data de entrada da OS.',
         'Status da OS: mostra só clientes com OS naquele status.',
         'Pagamento (Pendente, Pago, Parcial): olha a situação de pagamento registrada na OS. Qualquer situação que não seja "paga" é tratada como pendente.',
-        'Busca: procura pelo nome do cliente na tabela, sem alterar os cards do resumo.',
-        '"Só com valor em aberto": mostra apenas clientes que ainda devem algo das OS concluídas.',
-        '"Em risco": lista clientes sem OS concluída há 90+ dias, ignorando o período.',
-        'Exportar: baixa a lista completa (todas as páginas) em CSV ou PDF, com os mesmos filtros, busca e ordenação da tela.',
+        'Cliente (busca): procura pelo nome do cliente na tabela, sem alterar os cards do resumo.',
+        'Cards da carteira (Em aberto, Clientes novos, Clientes inativos, Top 10): clique para filtrar a tabela; clique de novo para remover.',
+        'Exportar (ícone de download na barra da tabela): baixa a lista completa (todas as linhas, não só as carregadas) em CSV ou PDF, com os mesmos filtros, busca, ordenação e card selecionado.',
+        'A tabela carrega mais clientes conforme você rola até o fim.',
         'Clique no título de uma coluna para ordenar (por padrão, maior receita total primeiro).'
       ]
     },
@@ -360,7 +366,7 @@ const customersHelp: HelpContent = {
       items: [
         'Quem são seus melhores clientes e quanto do faturamento depende deles.',
         'Quem está devendo e quanto: ordene por "Em aberto" para organizar as cobranças.',
-        'Quais clientes não voltam há tempo: use o botão "Em risco" e entre em contato antes que sumam de vez.',
+        'Quais clientes não voltam há tempo: clique no card "Clientes inativos" e entre em contato antes que sumam de vez.',
         'Se o crescimento vem de clientes novos ou de quem volta (novos x recorrentes).',
         'O quanto o faturamento depende de poucos clientes (concentração nos 10 maiores).',
         'Quanto cada cliente gasta por visita (ticket médio) e quem é frequente (muitas OS).',
