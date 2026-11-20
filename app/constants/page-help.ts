@@ -226,7 +226,7 @@ const customersHelp: HelpContent = {
         'Receita total usa OS Concluídas, Faturadas ou Entregues.',
         'Receita estimada usa OS Abertas, Em andamento ou Aguardando peça.',
         'Orçamentos e OS canceladas ficam fora.',
-        'O resumo no topo acompanha o período e os filtros de status, mas não muda com a busca por nome.'
+        'O resumo no topo acompanha o período e os filtros de status, mas não muda com a busca por nome nem com os botões "Só com valor em aberto" e "Em risco".'
       ]
     },
     {
@@ -253,6 +253,43 @@ const customersHelp: HelpContent = {
           label: 'Total de OS',
           icon: 'i-lucide-clipboard-list',
           what: 'Quantidade de OS concluídas no período (as em andamento não entram nessa conta).'
+        }
+      ]
+    },
+    {
+      title: 'Indicadores de apoio (faixa abaixo dos cards)',
+      icon: 'i-lucide-radar',
+      metrics: [
+        {
+          label: 'Comparação com o período anterior',
+          icon: 'i-lucide-git-compare',
+          what: 'Cada card principal mostra a variação contra o período imediatamente anterior, com o mesmo número de dias.',
+          how: 'Ex.: se você filtra 1 a 31 de março (31 dias), compara com os 31 dias antes de 1º de março.',
+          read: 'Só aparece quando há data inicial e final. "Sem base anterior" significa que o período anterior teve zero, então não há % honesto a mostrar.'
+        },
+        {
+          label: 'A receber das OS concluídas',
+          icon: 'i-lucide-clock',
+          what: 'Soma do "Em aberto" de todos os clientes dentro dos filtros: o que já foi serviço concluído mas ainda não foi pago.'
+        },
+        {
+          label: 'Novos e recorrentes',
+          icon: 'i-lucide-user-plus',
+          what: 'Cliente novo é aquele cuja primeira OS (em qualquer data) caiu dentro do período. Recorrente já tinha OS antes.',
+          read: 'Mostra se a receita vem de gente nova ou de quem volta. Na tabela, clientes novos aparecem com a etiqueta "Novo".'
+        },
+        {
+          label: 'Em risco',
+          icon: 'i-lucide-user-x',
+          what: 'Clientes cuja última OS concluída foi há 90 dias ou mais. Considera o histórico inteiro, não só o período.',
+          how: 'O limite de 90 dias é uma regra adotada e ainda será validada com o time de produto.',
+          read: 'Clique no card (ou no botão "Em risco") para listar esses clientes: eles não aparecem na lista do período porque, por definição, não tiveram OS recente.'
+        },
+        {
+          label: 'Concentração nos 10 maiores',
+          icon: 'i-lucide-pie-chart',
+          what: 'Que parte da receita total vem dos 10 clientes que mais geraram receita.',
+          read: 'Percentual alto significa dependência de poucos clientes: perder um deles pesa muito.'
         }
       ]
     },
@@ -310,6 +347,9 @@ const customersHelp: HelpContent = {
         'Status da OS: mostra só clientes com OS naquele status.',
         'Pagamento (Pendente, Pago, Parcial): olha a situação de pagamento registrada na OS. Qualquer situação que não seja "paga" é tratada como pendente.',
         'Busca: procura pelo nome do cliente na tabela, sem alterar os cards do resumo.',
+        '"Só com valor em aberto": mostra apenas clientes que ainda devem algo das OS concluídas.',
+        '"Em risco": lista clientes sem OS concluída há 90+ dias, ignorando o período.',
+        'Exportar: baixa a lista completa (todas as páginas) em CSV ou PDF, com os mesmos filtros, busca e ordenação da tela.',
         'Clique no título de uma coluna para ordenar (por padrão, maior receita total primeiro).'
       ]
     },
@@ -320,7 +360,9 @@ const customersHelp: HelpContent = {
       items: [
         'Quem são seus melhores clientes e quanto do faturamento depende deles.',
         'Quem está devendo e quanto: ordene por "Em aberto" para organizar as cobranças.',
-        'Quais clientes não voltam há tempo: ordene por "Última visita" e entre em contato.',
+        'Quais clientes não voltam há tempo: use o botão "Em risco" e entre em contato antes que sumam de vez.',
+        'Se o crescimento vem de clientes novos ou de quem volta (novos x recorrentes).',
+        'O quanto o faturamento depende de poucos clientes (concentração nos 10 maiores).',
         'Quanto cada cliente gasta por visita (ticket médio) e quem é frequente (muitas OS).',
         'Quanto ainda deve entrar dos serviços em andamento (receita estimada).'
       ]

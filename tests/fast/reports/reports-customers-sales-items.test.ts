@@ -30,7 +30,7 @@ describe('3.8 customers', () => {
     expect(c.c1).toMatchObject({ totalSpent: 1800, estimatedRevenue: 400, totalPaid: 1300, totalPending: 500, totalOrders: 3, estimatedOrders: 1, averageTicket: 600, lastVisit: '2026-03-22' })
     expect(c.c2).toMatchObject({ totalSpent: 750, estimatedRevenue: 0, totalPaid: 350, totalPending: 400, totalOrders: 2, averageTicket: 375, lastVisit: '2026-03-12' })
     expect(c.c3).toMatchObject({ totalSpent: 400, estimatedRevenue: 0, totalPaid: 0, totalPending: 400, totalOrders: 1, averageTicket: 400, lastVisit: '2026-03-08' })
-    expect(summary).toEqual({ totalRevenue: 2950, estimatedRevenue: 400, totalActiveClients: 3, totalOrders: 6, estimatedOrders: 1 })
+    expect(summary).toMatchObject({ totalRevenue: 2950, estimatedRevenue: 400, totalActiveClients: 3, totalOrders: 6, estimatedOrders: 1 })
   })
   it('cancelada (D), excluída (H), fora do mês (G), org B e orçamento (E) ficam fora; andamento (F) é só estimada', async () => {
     const { items } = await getData('customers')
@@ -69,6 +69,64 @@ describe('3.8 customers', () => {
   })
   it('BL-19: c2 pago considera o recebimento parcial de B (350 = K 150 + B 200)', async () => {
     expect(byId((await getData('customers')).items).c2.totalPaid).toBe(350)
+  })
+  describe('Fatia 4: segmentos, risco, em aberto, comparação e exportação', () => {
+    const addClient = (id: string, name: string, orders: Array<{ id: string, date: string, status?: string, amount: number, pay?: string }>) => {
+      fake.tables.clients!.push({ id, organization_id: 'org-a', deleted_at: null, name, created_at: '2026-01-01T00:00:00Z' })
+      for (const o of orders) {
+        fake.tables.service_orders!.push({ id: o.id, organization_id: 'org-a', deleted_at: null, number: o.id, client_id: id, status: o.status ?? 'completed', entry_date: o.date, total_amount: o.amount, payment_status: o.pay ?? 'paid', total_cost_amount: 0, items: [] })
+      }
+    }
+    it('cliente novo (primeira OS no período) vs recorrente; resumo conta cada segmento', async () => {
+      addClient('c9', 'Novo 9', [{ id: 'Z9', date: '2026-03-10', amount: 100 }])
+      addClient('c8', 'Recorrente 8', [{ id: 'Z8a', date: '2025-10-01', amount: 50 }, { id: 'Z8b', date: '2026-03-11', amount: 70 }])
+      const { items, summary } = await getData('customers')
+      const c = byId(items)
+      expect(c.c9.segment).toBe('new')
+      expect(c.c8.segment).toBe('recurring')
+      expect(summary.newClients).toBe(items.filter((i: any) => i.segment === 'new').length)
+      expect(summary.recurringClients).toBe(items.filter((i: any) => i.segment === 'recurring').length)
+    })
+    it('clientes em risco: 90+ dias sem OS concluída, fora do período; lista "só em risco" ignora o período', async () => {
+      addClient('c7', 'Sumido 7', [{ id: 'Z7', date: '2025-10-01', amount: 80 }])
+      const periodList = await getData('customers')
+      expect(periodList.items.map((i: any) => i.id)).not.toContain('c7')
+      expect(periodList.summary.inactiveClients).toBeGreaterThanOrEqual(1)
+      const risk = await getData('customers', { onlyInactive: 'true' })
+      expect(risk.items.map((i: any) => i.id)).toContain('c7')
+      expect(risk.items.every((i: any) => i.isInactive && i.daysSinceLastVisit >= 90)).toBe(true)
+      expect(byId(risk.items).c7.daysSinceLastVisit).toBe(175)
+      expect(risk.summary).toEqual(periodList.summary) // filtro de lista não muda o resumo
+    })
+    it('só com valor em aberto: filtra a lista e não muda o resumo', async () => {
+      const all = await getData('customers')
+      const pending = await getData('customers', { onlyPending: 'true' })
+      expect(pending.items.length).toBeGreaterThan(0)
+      expect(pending.items.every((i: any) => i.totalPending > 0)).toBe(true)
+      expect(pending.items.map((i: any) => i.id)).not.toContain(all.items.find((i: any) => i.totalPending === 0)?.id ?? '__none__')
+      expect(pending.summary).toEqual(all.summary)
+    })
+    it('comparação: período anterior equivalente (mesmos dias, imediatamente antes) e concentração top 10', async () => {
+      const { summary, previousSummary } = await getData('customers')
+      expect(previousSummary.period).toEqual({ from: '2026-01-29', to: '2026-02-28' })
+      expect(previousSummary.totalRevenue).toBe(700) // OS G (28/02, c1, 700)
+      expect(summary.topTenShare).toBe(100) // poucos clientes: top 10 = tudo
+      const open = await getData('customers', { dateTo: undefined }, false)
+      expect(open.previousSummary).toBeNull() // sem as duas datas não há período anterior
+    })
+    it('exportação CSV: lista completa com os mesmos filtros; sem paginação', async () => {
+      const { header, rows, footer } = decodeCsv(await callPost('export-customers'))
+      expect(header).toEqual(['CLIENTE', 'RECEITA TOTAL', 'RECEITA ESTIMADA', 'TOTAL PAGO', 'EM ABERTO', 'OS', 'TICKET MÉDIO', 'ÚLTIMA VISITA'])
+      expect(rows.map(r => r[0])).toEqual(['Cliente 1', 'Cliente 2', 'Cliente 3']) // ordenado por receita total desc
+      expect(brl(rows[0]![1])).toBe(1800)
+      expect(brl(rows[0]![4])).toBe(500)
+      expect(footer['Total de Clientes']).toBe('3')
+      expect(JSON.stringify(rows)).not.toContain('123456') // org B fora
+    })
+    it('exportação respeita a permissão do plano (starter => 403)', async () => {
+      fake.tables.subscriptions![0]!.plan_key = 'starter'
+      expect((await callPost('export-customers')).status).toBe(403)
+    })
   })
   it.todo('BL-25: detalhe do cliente ignora filtros da lista')
 })

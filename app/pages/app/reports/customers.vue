@@ -20,7 +20,21 @@ const search = useReportQueryParam('q', '')
 const debouncedSearch = refDebounced(search, 400)
 const page = useReportQueryParam('page', 1)
 const pageSize = 20
+// Filtros de lista (não alteram os cards do resumo). 'true' = ligado; não persistem entre visitas.
+const onlyPendingParam = useReportQueryParam<string>('pending', '', { persist: false })
+const onlyInactiveParam = useReportQueryParam<string>('inactive', '', { persist: false })
+const onlyPending = computed(() => onlyPendingParam.value === 'true')
+const onlyInactive = computed(() => onlyInactiveParam.value === 'true')
+const INACTIVE_DAYS = 90
 watch(debouncedSearch, () => { page.value = 1 })
+watch([onlyPending, onlyInactive], () => { page.value = 1 })
+
+function togglePending() {
+  onlyPendingParam.value = onlyPending.value ? '' : 'true'
+}
+function toggleInactive() {
+  onlyInactiveParam.value = onlyInactive.value ? '' : 'true'
+}
 
 // Sorting
 const sortByParam = useReportQueryParam<string>('sortBy', 'totalSpent')
@@ -42,7 +56,7 @@ const detailData = ref<CustomerDetailData | null>(null)
 const toast = useToast()
 
 const { data, status } = await useAsyncData(
-  () => `report-customers-${dateFrom.value}-${dateTo.value}-${page.value}-${debouncedSearch.value}-${orderStatusFilters.value.join(',')}-${paymentStatusFilters.value.join(',')}-${sortBy.value}-${sortOrder.value}`,
+  () => `report-customers-${dateFrom.value}-${dateTo.value}-${page.value}-${debouncedSearch.value}-${orderStatusFilters.value.join(',')}-${paymentStatusFilters.value.join(',')}-${sortBy.value}-${sortOrder.value}-${onlyPending.value}-${onlyInactive.value}`,
   () =>
     requestFetch<{ data: unknown }>('/api/reports/customers', {
       headers: requestHeaders,
@@ -55,11 +69,13 @@ const { data, status } = await useAsyncData(
         orderStatusFilters: orderStatusFilters.value.length ? orderStatusFilters.value : undefined,
         paymentStatusFilters: paymentStatusFilters.value.length ? paymentStatusFilters.value : undefined,
         sortBy: sortBy.value,
-        sortOrder: sortOrder.value
+        sortOrder: sortOrder.value,
+        onlyPending: onlyPending.value ? 'true' : undefined,
+        onlyInactive: onlyInactive.value ? 'true' : undefined
       }
     }),
   {
-    watch: [dateFrom, dateTo, page, debouncedSearch, orderStatusFilters, paymentStatusFilters, sortBy, sortOrder]
+    watch: [dateFrom, dateTo, page, debouncedSearch, orderStatusFilters, paymentStatusFilters, sortBy, sortOrder, onlyPending, onlyInactive]
   }
 )
 
@@ -69,6 +85,55 @@ const items = computed(
 const summary = computed(
   () => (data.value as { data?: { summary?: Record<string, number> } })?.data?.summary ?? {}
 )
+const previousSummary = computed(
+  () => (data.value as { data?: { previousSummary?: Record<string, unknown> | null } })?.data?.previousSummary ?? null
+)
+
+const exporting = ref<'csv' | 'pdf' | null>(null)
+const exportItems = computed(() => [[
+  { label: 'Exportar CSV', icon: 'i-lucide-file-spreadsheet', disabled: exporting.value !== null, onSelect: () => exportReport('csv') },
+  { label: 'Exportar PDF', icon: 'i-lucide-file-text', disabled: exporting.value !== null, onSelect: () => exportReport('pdf') }
+]])
+
+// Exporta a lista completa (sem paginação) com os mesmos filtros, busca e ordenação da tela.
+async function exportReport(format: 'csv' | 'pdf') {
+  exporting.value = format
+  try {
+    const response = await $fetch<{ success: boolean, data: { fileName: string, contentType: string, base64: string } }>(
+      '/api/reports/export-customers',
+      {
+        method: 'POST',
+        body: {
+          format,
+          dateFrom: dateFrom.value,
+          dateTo: dateTo.value,
+          searchTerm: debouncedSearch.value || undefined,
+          orderStatusFilters: orderStatusFilters.value.length ? orderStatusFilters.value : undefined,
+          paymentStatusFilters: paymentStatusFilters.value.length ? paymentStatusFilters.value : undefined,
+          sortBy: sortBy.value,
+          sortOrder: sortOrder.value,
+          onlyPending: onlyPending.value,
+          onlyInactive: onlyInactive.value
+        }
+      }
+    )
+    if (response.data?.base64) {
+      const binaryString = atob(response.data.base64)
+      const bytes = new Uint8Array(binaryString.length)
+      for (let index = 0; index < binaryString.length; index++) bytes[index] = binaryString.charCodeAt(index)
+      const url = URL.createObjectURL(new Blob([bytes], { type: response.data.contentType }))
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = response.data.fileName
+      anchor.click()
+      URL.revokeObjectURL(url)
+    }
+  } catch {
+    toast.add({ title: 'Erro ao exportar relatório', color: 'error' })
+  } finally {
+    exporting.value = null
+  }
+}
 const pagination = computed(
   () => (data.value as { data?: { pagination?: { totalItems: number } } })?.data?.pagination ?? null
 )
@@ -139,7 +204,47 @@ const columns = [
           v-model:payment-status-filters="paymentStatusFilters"
         />
 
-        <ReportsCustomersSummary :summary="summary" />
+        <ReportsCustomersSummary
+          :summary="summary"
+          :previous-summary="previousSummary"
+          :inactive-days="INACTIVE_DAYS"
+          :inactive-active="onlyInactive"
+          @toggle-inactive="toggleInactive"
+        />
+
+        <div class="flex flex-wrap items-center gap-2">
+          <UButton
+            icon="i-lucide-clock"
+            size="sm"
+            :color="onlyPending ? 'warning' : 'neutral'"
+            :variant="onlyPending ? 'soft' : 'outline'"
+            :aria-pressed="onlyPending ? 'true' : 'false'"
+            label="Só com valor em aberto"
+            @click="togglePending"
+          />
+          <UButton
+            icon="i-lucide-user-x"
+            size="sm"
+            :color="onlyInactive ? 'error' : 'neutral'"
+            :variant="onlyInactive ? 'soft' : 'outline'"
+            :aria-pressed="onlyInactive ? 'true' : 'false'"
+            :label="`Em risco (${INACTIVE_DAYS}+ dias sem visita)`"
+            @click="toggleInactive"
+          />
+          <UDropdownMenu :items="exportItems">
+            <UButton
+              icon="i-lucide-download"
+              size="sm"
+              color="neutral"
+              variant="outline"
+              label="Exportar"
+              :loading="exporting !== null"
+            />
+          </UDropdownMenu>
+          <p v-if="onlyInactive" class="text-xs text-muted">
+            Mostrando o histórico completo de clientes sem OS concluída há {{ INACTIVE_DAYS }}+ dias (ignora o período).
+          </p>
+        </div>
 
         <AppDataTable
           v-model:page="page"
@@ -155,7 +260,7 @@ const columns = [
           search-placeholder="Buscar cliente..."
           empty-icon="i-lucide-users"
           empty-title="Nenhum cliente encontrado"
-          empty-description="Não há clientes com movimentação no período selecionado."
+          :empty-description="onlyInactive ? `Nenhum cliente está há ${INACTIVE_DAYS}+ dias sem visita.` : onlyPending ? 'Nenhum cliente com valor em aberto no período.' : 'Não há clientes com movimentação no período selecionado.'"
           @search-change="page = 1"
         >
           <template #totalSpent-cell="{ row }">
@@ -175,8 +280,23 @@ const columns = [
           <template #averageTicket-cell="{ row }">
             {{ formatCurrency((row.original.averageTicket as number) ?? 0) }}
           </template>
+          <template #name-cell="{ row }">
+            <div class="flex items-center gap-2">
+              <span class="font-medium text-highlighted">{{ row.original.name }}</span>
+              <UBadge v-if="row.original.segment === 'new'" label="Novo" color="info" variant="subtle" size="xs" />
+            </div>
+          </template>
           <template #lastVisit-cell="{ row }">
-            {{ formatDate(row.original.lastVisit as string) }}
+            <div class="flex flex-wrap items-center gap-2">
+              <span>{{ formatDate(row.original.lastVisit as string) }}</span>
+              <UBadge
+                v-if="row.original.isInactive"
+                :label="`${row.original.daysSinceLastVisit} dias sem visita`"
+                color="error"
+                variant="subtle"
+                size="xs"
+              />
+            </div>
           </template>
           <template #actions-cell="{ row }">
             <UButton

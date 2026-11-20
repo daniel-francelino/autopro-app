@@ -55,6 +55,19 @@ export function reportCustomersReference(tables: Record<string, Row[]>, args: {
     return { o, total, paid, completed: COMPLETED.includes(o.status) }
   })
 
+  // Histórico do cliente (migration 119): ignora período e filtros; só respeita organização, base de status e p_client_id.
+  const history = new Map<string, { lastVisitAll: string | null, firstOrderDate: string | null }>()
+  for (const o of (tables.service_orders ?? [])) {
+    if (!live(o) || o.client_id == null || ![...COMPLETED, ...ESTIMATED].includes(o.status)) continue
+    if (clientId && o.client_id !== clientId) continue
+    const day = dayKeyBRT(o.entry_date)
+    if (!day) continue
+    const h = history.get(String(o.client_id)) ?? { lastVisitAll: null, firstOrderDate: null }
+    if (COMPLETED.includes(o.status) && (!h.lastVisitAll || day > h.lastVisitAll)) h.lastVisitAll = day
+    if (!h.firstOrderDate || day < h.firstOrderDate) h.firstOrderDate = day
+    history.set(String(o.client_id), h)
+  }
+
   const byClient = new Map<string, typeof withPaid>()
   for (const r of withPaid) byClient.set(String(r.o.client_id), [...(byClient.get(String(r.o.client_id)) ?? []), r])
   const clients = [...byClient.entries()].map(([id, rows]) => {
@@ -69,7 +82,9 @@ export function reportCustomersReference(tables: Record<string, Row[]>, args: {
       totalPaid: done.reduce((s, r) => s + r.paid, 0),
       totalOrders: done.length,
       estimatedOrders: est.length,
-      lastVisit: rows.map(r => String(r.o.entry_date)).sort().at(-1) ?? null
+      lastVisit: rows.map(r => String(r.o.entry_date)).sort().at(-1) ?? null,
+      lastVisitAll: history.get(id)?.lastVisitAll ?? null,
+      firstOrderDate: history.get(id)?.firstOrderDate ?? null
     }
   })
 

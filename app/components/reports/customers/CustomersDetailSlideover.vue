@@ -31,6 +31,7 @@ const statusColorMap: Record<string, string> = {
   in_progress: 'warning',
   waiting_for_part: 'warning',
   completed: 'success',
+  invoiced: 'primary',
   delivered: 'success',
   cancelled: 'error'
 }
@@ -41,6 +42,7 @@ const statusLabelMap: Record<string, string> = {
   in_progress: 'Em andamento',
   waiting_for_part: 'Aguard. peça',
   completed: 'Concluída',
+  invoiced: 'Faturada',
   delivered: 'Entregue',
   cancelled: 'Cancelada'
 }
@@ -51,6 +53,7 @@ const statusIconMap: Record<string, string> = {
   in_progress: 'i-lucide-wrench',
   waiting_for_part: 'i-lucide-package-search',
   completed: 'i-lucide-check-circle-2',
+  invoiced: 'i-lucide-file-check-2',
   delivered: 'i-lucide-truck',
   cancelled: 'i-lucide-x-circle'
 }
@@ -61,6 +64,7 @@ const statusBgMap: Record<string, string> = {
   in_progress: 'bg-warning/10',
   waiting_for_part: 'bg-warning/10',
   completed: 'bg-success/10',
+  invoiced: 'bg-primary/10',
   delivered: 'bg-success/10',
   cancelled: 'bg-error/10'
 }
@@ -71,6 +75,7 @@ const statusIconColorMap: Record<string, string> = {
   in_progress: 'text-warning',
   waiting_for_part: 'text-warning',
   completed: 'text-success',
+  invoiced: 'text-primary',
   delivered: 'text-success',
   cancelled: 'text-error'
 }

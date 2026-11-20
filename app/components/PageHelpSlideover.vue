@@ -5,7 +5,9 @@ const { isOpen, content } = usePageHelp()
 
 // Fecha ao navegar para outra página.
 const route = useRoute()
-watch(() => route.path, () => { isOpen.value = false })
+watch(() => route.path, () => {
+  isOpen.value = false
+})
 
 const toneClasses: Record<HelpTone, { box: string, icon: string }> = {
   neutral: { box: 'bg-elevated/50 border-default', icon: 'text-muted' },
@@ -34,7 +36,12 @@ function tone(t?: HelpTone) {
             <UIcon :name="content.icon" class="size-5 text-primary" />
           </div>
           <div class="space-y-1">
-            <UBadge label="Para que serve" color="primary" variant="subtle" size="sm" />
+            <UBadge
+              label="Para que serve"
+              color="primary"
+              variant="subtle"
+              size="sm"
+            />
             <p class="text-default">
               {{ content.purpose }}
             </p>
@@ -71,15 +78,33 @@ function tone(t?: HelpTone) {
                     {{ metric.label }}
                   </p>
                   <p>
-                    <UBadge label="Mede" color="neutral" variant="subtle" size="xs" class="mr-1" />
+                    <UBadge
+                      label="Mede"
+                      color="neutral"
+                      variant="subtle"
+                      size="xs"
+                      class="mr-1"
+                    />
                     {{ metric.what }}
                   </p>
                   <p v-if="metric.how">
-                    <UBadge label="Cálculo" color="info" variant="subtle" size="xs" class="mr-1" />
+                    <UBadge
+                      label="Cálculo"
+                      color="info"
+                      variant="subtle"
+                      size="xs"
+                      class="mr-1"
+                    />
                     {{ metric.how }}
                   </p>
                   <p v-if="metric.read">
-                    <UBadge label="Como ler" color="success" variant="subtle" size="xs" class="mr-1" />
+                    <UBadge
+                      label="Como ler"
+                      color="success"
+                      variant="subtle"
+                      size="xs"
+                      class="mr-1"
+                    />
                     {{ metric.read }}
                   </p>
                 </div>
