@@ -1,16 +1,36 @@
-import { defineEventHandler, getQuery } from 'h3'
+import { createError, defineEventHandler, getQuery } from 'h3'
 import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
-import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
-import { parseDateRange, toNumber, formatDateKey, formatDayLabel, normalizeReportStatus, todayKeyBRT } from '../../utils/report-helpers'
+import { parseDateRange, toNumber, formatDateKey, formatDayLabel, todayKeyBRT } from '../../utils/report-helpers'
 import { dayKeyBRT } from '../../../lib/utils/brazil-time'
 
-interface OverviewItem { description?: string, name?: string, quantity?: unknown }
-interface OverviewOrder { entry_date?: string | null, status?: string | null, total_amount?: unknown, total_cost_amount?: unknown, client_id?: string | null, items?: OverviewItem[] | null }
-interface OverviewClient { created_at?: string | null }
-interface OverviewTransaction { due_date?: string | null, type?: string | null, status?: unknown, amount?: unknown }
+const COMPLETED_STATUSES = ['completed', 'invoiced', 'delivered']
+const ESTIMATED_STATUSES = ['open', 'in_progress', 'waiting_for_part']
+
+interface StatusAggregate { count: number, revenue: number, cost: number }
+interface ChartPoint { name: string, revenue: number, cost: number }
+interface OverviewAggregates {
+  grossRevenue: number
+  estimatedRevenue: number
+  itemsCost: number
+  estimatedItemsCost: number
+  totalOrders: number
+  activeClients: number
+  paidExpenses: number
+  pendingExpenses: number
+  paidExpensesCount: number
+  pendingExpensesCount: number
+  newClients: number
+  byStatus: Record<string, StatusAggregate>
+  daily: Record<string, { revenue: number, cost: number }>
+  topItems: Array<{ name: string, count: number }>
+}
+const EMPTY_AGGREGATES: OverviewAggregates = {
+  grossRevenue: 0, estimatedRevenue: 0, itemsCost: 0, estimatedItemsCost: 0, totalOrders: 0,
+  activeClients: 0, paidExpenses: 0, pendingExpenses: 0, paidExpensesCount: 0, pendingExpensesCount: 0, newClients: 0, byStatus: {}, daily: {}, topItems: []
+}
 
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
@@ -37,93 +57,103 @@ export default defineEventHandler(async (event) => {
   // Comparações por dia civil 'YYYY-MM-DD'.
   const fromKey = dayKeyBRT(fromStr)
   const toKey = dayKeyBRT(toStr)
-  const inPeriod = (key: string | null) => !!key && !!fromKey && !!toKey && key >= fromKey && key <= toKey
 
-  const [orders, clients, transactions] = await Promise.all([
-    fetchAllOrganizationRows<OverviewOrder>(supabase, {
-      table: 'service_orders',
-      organizationId,
-      nullColumns: ['deleted_at'],
-      order: { column: 'created_at' }
-    }),
-    fetchAllOrganizationRows<OverviewClient>(supabase, {
-      table: 'clients',
-      organizationId,
-      nullColumns: ['deleted_at'],
-      order: { column: 'created_at' }
-    }),
-    fetchAllOrganizationRows<OverviewTransaction>(supabase, {
-      table: 'financial_transactions',
-      organizationId,
-      nullColumns: ['deleted_at'],
-      order: { column: 'due_date' }
+  // Agregação no banco (RPC report_overview, migration 115). Devolve só somas/contagens base;
+  // as métricas derivadas ficam aqui para a regra de negócio não ser duplicada em SQL.
+  const rangeOk = !!fromKey && !!toKey
+  let agg: OverviewAggregates = EMPTY_AGGREGATES
+  if (rangeOk) {
+    const { data: rpcData, error } = await supabase.rpc('report_overview', {
+      p_organization_id: organizationId,
+      p_from: fromKey,
+      p_to: toKey
     })
-  ])
+    if (error) throw createError({ statusCode: 500, statusMessage: 'Erro ao calcular a visão geral' })
+    agg = { ...EMPTY_AGGREGATES, ...(rpcData as Partial<OverviewAggregates> | null) }
+  }
 
-  const ordersInPeriod = orders.filter(o => inPeriod(dayKeyBRT(o?.entry_date)))
+  const grossRevenue = toNumber(agg.grossRevenue, 0)
+  const estimatedRevenue = toNumber(agg.estimatedRevenue, 0)
+  const itemsCost = toNumber(agg.itemsCost, 0)
+  const estimatedItemsCost = toNumber(agg.estimatedItemsCost, 0)
+  const paidExpenses = toNumber(agg.paidExpenses, 0)
+  const pendingExpenses = toNumber(agg.pendingExpenses, 0)
+  const totalOrders = toNumber(agg.totalOrders, 0)
 
-  // created_at é instante: converte para o dia civil de Brasília antes de comparar.
-  const newClientsCount = clients.filter(c => inPeriod(dayKeyBRT(c?.created_at))).length
-
-  const completedOrders = ordersInPeriod.filter(o => o?.status === 'completed' || o?.status === 'invoiced' || o?.status === 'delivered')
-
-  const costsInPeriod = transactions.filter((t) => {
-    return t?.type === 'expense' && normalizeReportStatus(t?.status) === 'paid' && inPeriod(dayKeyBRT(t?.due_date))
-  })
-
-  const grossRevenue = completedOrders.reduce((sum: number, o) => sum + toNumber(o?.total_amount, 0), 0)
-  const totalCosts = costsInPeriod.reduce((sum: number, t) => sum + toNumber(t?.amount, 0), 0)
-  const itemsCost = completedOrders.reduce((sum: number, o) => sum + toNumber(o?.total_cost_amount, 0), 0)
+  // Custos totais = despesas pagas + custo (peças) das OS finalizadas.
+  const totalCosts = paidExpenses + itemsCost
+  // Custo estimado = despesas a pagar + custo (peças) das OS em andamento.
+  const estimatedCosts = pendingExpenses + estimatedItemsCost
+  const projectedCosts = totalCosts + estimatedCosts
   const netProfit = grossRevenue - totalCosts
+  const estimatedProfit = estimatedRevenue - estimatedCosts
+  const projectedProfit = netProfit + estimatedProfit
   const profitMargin = grossRevenue > 0 ? (netProfit / grossRevenue) * 100 : 0
-  const averageTicket = completedOrders.length > 0 ? grossRevenue / completedOrders.length : 0
-  const activeClients = new Set(completedOrders.map(o => String(o?.client_id || ''))).size
+  const projectedRevenue = grossRevenue + estimatedRevenue
+  const projectedProfitMargin = projectedRevenue > 0 ? (projectedProfit / projectedRevenue) * 100 : 0
+  const averageTicket = totalOrders > 0 ? grossRevenue / totalOrders : 0
 
-  // Daily chart
-  const dailyData: Record<string, { revenue: number, cost: number }> = {}
-  const cursor = new Date(dateFrom)
-  while (cursor <= dateTo) {
-    dailyData[formatDateKey(cursor)] = { revenue: 0, cost: 0 }
-    cursor.setDate(cursor.getDate() + 1)
-  }
-  for (const o of completedOrders) {
-    const key = String(o?.entry_date || '')
-    if (dailyData[key]) dailyData[key].revenue += toNumber(o?.total_amount, 0)
-  }
-  for (const t of costsInPeriod) {
-    const key = String(t?.due_date || '')
-    if (dailyData[key]) dailyData[key].cost += toNumber(t?.amount, 0)
-  }
-  const chartData = Object.entries(dailyData)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([date, v]) => ({ name: formatDayLabel(date), ...v }))
-
-  // Top items by quantity
-  const itemCounts: Record<string, number> = {}
-  for (const o of completedOrders) {
-    const items = Array.isArray(o?.items) ? o.items : []
-    for (const item of items) {
-      const desc = String(item?.description || item?.name || 'Unknown')
-      itemCounts[desc] = (itemCounts[desc] || 0) + (Number(item?.quantity) || 1)
+  // Detalhe por status das OS (popover dos cards de receita) e por origem do custo.
+  const byStatus = agg.byStatus ?? {}
+  const statusRows = (statuses: string[]) => statuses
+    .map(status => ({
+      status,
+      count: toNumber(byStatus[status]?.count, 0),
+      revenue: toNumber(byStatus[status]?.revenue, 0),
+      cost: toNumber(byStatus[status]?.cost, 0)
+    }))
+    .filter(r => r.count > 0)
+  const estimatedOrdersCount = statusRows(ESTIMATED_STATUSES).reduce((a, r) => a + r.count, 0)
+  const breakdown = {
+    completedByStatus: statusRows(COMPLETED_STATUSES),
+    estimatedByStatus: statusRows(ESTIMATED_STATUSES),
+    costs: {
+      paidExpenses,
+      paidExpensesCount: toNumber(agg.paidExpensesCount, 0),
+      itemsCost,
+      itemsCostOrders: totalOrders,
+      pendingExpenses,
+      pendingExpensesCount: toNumber(agg.pendingExpensesCount, 0),
+      estimatedItemsCost,
+      estimatedItemsCostOrders: estimatedOrdersCount
     }
   }
-  const topItems = Object.entries(itemCounts)
-    .sort(([, a], [, b]) => b - a)
-    .slice(0, 5)
-    .map(([name, count]) => ({ name, count }))
+
+  // Daily chart: um ponto por dia do período (dias sem movimento = 0).
+  const daily = agg.daily ?? {}
+  const chartData: ChartPoint[] = []
+  const cursor = new Date(dateFrom)
+  while (cursor <= dateTo) {
+    const key = formatDateKey(cursor)
+    chartData.push({
+      name: formatDayLabel(key),
+      revenue: toNumber(daily[key]?.revenue, 0),
+      cost: toNumber(daily[key]?.cost, 0)
+    })
+    cursor.setDate(cursor.getDate() + 1)
+  }
+  const topItems = (agg.topItems ?? []).map(i => ({ name: String(i.name), count: toNumber(i.count, 0) }))
 
   return {
     data: {
       overview: {
         grossRevenue,
+        estimatedRevenue,
+        projectedRevenue,
         totalCosts,
+        estimatedCosts,
         itemsCost,
+        projectedCosts,
         netProfit,
+        estimatedProfit,
+        projectedProfit,
         profitMargin,
+        projectedProfitMargin,
         averageTicket,
-        activeClients,
-        totalOrders: completedOrders.length,
-        newClients: newClientsCount,
+        activeClients: toNumber(agg.activeClients, 0),
+        totalOrders,
+        newClients: toNumber(agg.newClients, 0),
+        breakdown,
         chartData,
         topItems
       }

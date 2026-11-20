@@ -1,6 +1,7 @@
 // Fake mínimo do SupabaseClient para testes L2: tabelas em memória + registro das escritas.
 // Só implementa o encadeamento usado pelos utilitários de servidor.
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { reportOverviewReference } from './report-overview-reference'
 
 type Row = Record<string, any>
 type Filter = (row: Row) => boolean
@@ -203,7 +204,13 @@ export function createFakeSupabase(seed: Record<string, Row[]> = {}): FakeSupaba
   }
 
   return {
-    client: { from } as unknown as SupabaseClient,
+    client: {
+      from,
+      // RPCs conhecidas pelo fake (a semântica real roda no banco; aqui só a referência em memória).
+      rpc: (name: string, args: any) => Promise.resolve(name === 'report_overview'
+        ? { data: reportOverviewReference(tables, args), error: null }
+        : { data: null, error: { message: `fake rpc not implemented: ${name}` } })
+    } as unknown as SupabaseClient,
     tables,
     writes,
     failNext: (table, message = 'fake failure', opts) => {

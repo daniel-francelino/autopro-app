@@ -24,15 +24,43 @@ interface TopItem {
   name: string
   count: number
 }
+interface StatusRow {
+  status: string
+  count: number
+  revenue: number
+  cost: number
+}
+interface Breakdown {
+  completedByStatus: StatusRow[]
+  estimatedByStatus: StatusRow[]
+  costs: {
+    paidExpenses: number
+    paidExpensesCount: number
+    itemsCost: number
+    itemsCostOrders: number
+    pendingExpenses: number
+    pendingExpensesCount: number
+    estimatedItemsCost: number
+    estimatedItemsCostOrders: number
+  }
+}
 interface Overview {
   grossRevenue: number
+  estimatedRevenue: number
+  projectedRevenue: number
   totalCosts: number
+  estimatedCosts: number
+  projectedCosts: number
+  estimatedProfit: number
+  projectedProfit: number
+  projectedProfitMargin: number
   netProfit: number
   profitMargin: number
   averageTicket: number
   activeClients: number
   totalOrders: number
   newClients: number
+  breakdown: Breakdown
   chartData: ChartPoint[]
   topItems: TopItem[]
 }
@@ -67,54 +95,169 @@ function formatPercent(v: number) {
   return `${parseFloat(String(v || 0)).toFixed(1)}%`
 }
 
-const kpis = computed(() => [
+const STATUS_LABELS: Record<string, string> = {
+  completed: 'Concluída',
+  invoiced: 'Faturada',
+  delivered: 'Entregue',
+  open: 'Aberta',
+  in_progress: 'Em andamento',
+  waiting_for_part: 'Aguardando peça'
+}
+
+interface KpiDetail { label: string, value: string, note?: string }
+
+function statusDetails(rows: StatusRow[] = []): KpiDetail[] {
+  return rows.map(r => ({
+    label: STATUS_LABELS[r.status] ?? r.status,
+    note: `${r.count} ${r.count === 1 ? 'ordem' : 'ordens'}`,
+    value: formatCurrency(r.revenue)
+  }))
+}
+
+// Detalhes exibidos no popover de cada card (por status da OS e por origem do custo).
+const kpiDetails = computed<Record<string, KpiDetail[]>>(() => {
+  const b = overview.value?.breakdown
+  const c = b?.costs
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+  const costLines = (orders: number, ordersCount: number, expenses: number, expensesCount: number, ordersLabel: string, expensesLabel: string): KpiDetail[] => [
+    { label: ordersLabel, note: plural(ordersCount, 'ordem', 'ordens'), value: formatCurrency(orders) },
+    { label: expensesLabel, note: plural(expensesCount, 'registro', 'registros'), value: formatCurrency(expenses) }
+  ]
+  return {
+    'Receita bruta': statusDetails(b?.completedByStatus),
+    'Receita estimada': statusDetails(b?.estimatedByStatus),
+    'Receita total prevista': statusDetails([...(b?.completedByStatus ?? []), ...(b?.estimatedByStatus ?? [])]),
+    'Custo bruto': costLines(c?.itemsCost ?? 0, c?.itemsCostOrders ?? 0, c?.paidExpenses ?? 0, c?.paidExpensesCount ?? 0, 'Peças das OS finalizadas', 'Financeiro (despesas pagas)'),
+    'Custo estimado': costLines(c?.estimatedItemsCost ?? 0, c?.estimatedItemsCostOrders ?? 0, c?.pendingExpenses ?? 0, c?.pendingExpensesCount ?? 0, 'Peças das OS em andamento', 'Financeiro (despesas a pagar)'),
+    'Custo total previsto': [
+      { label: 'Peças das OS', note: plural((c?.itemsCostOrders ?? 0) + (c?.estimatedItemsCostOrders ?? 0), 'ordem', 'ordens'), value: formatCurrency((c?.itemsCost ?? 0) + (c?.estimatedItemsCost ?? 0)) },
+      { label: 'Financeiro', note: plural((c?.paidExpensesCount ?? 0) + (c?.pendingExpensesCount ?? 0), 'registro', 'registros'), value: formatCurrency((c?.paidExpenses ?? 0) + (c?.pendingExpenses ?? 0)) }
+    ]
+  }
+})
+
+const kpiGroups = computed(() => [
   {
-    label: 'Receita bruta',
-    value: formatCurrency(overview.value?.grossRevenue ?? 0),
-    icon: 'i-lucide-trending-up',
-    color: 'text-green-600'
+    title: 'Receitas',
+    icon: 'i-lucide-wallet',
+    items: [
+      {
+        label: 'Receita bruta',
+        value: formatCurrency(overview.value?.grossRevenue ?? 0),
+        icon: 'i-lucide-trending-up',
+        color: 'text-green-600',
+        hint: 'Soma do valor total das ordens de serviço finalizadas (status Concluída, Faturada ou Entregue) cuja data de entrada está dentro do período selecionado.'
+      },
+      {
+        label: 'Receita estimada',
+        value: formatCurrency(overview.value?.estimatedRevenue ?? 0),
+        icon: 'i-lucide-hourglass',
+        color: 'text-amber-500',
+        hint: 'Soma do valor total das ordens ainda em andamento (status Aberta, Em andamento ou Aguardando peça) com data de entrada no período. Não inclui orçamentos, ordens canceladas nem finalizadas (essas já estão na Receita bruta). É uma previsão e não entra no Lucro líquido.'
+      },
+      {
+        label: 'Receita total prevista',
+        value: formatCurrency(overview.value?.projectedRevenue ?? 0),
+        icon: 'i-lucide-sigma',
+        color: 'text-teal-600',
+        hint: 'Receita bruta + Receita estimada: o que já foi faturado em ordens finalizadas somado ao que ainda deve entrar das ordens em andamento no período. Orçamentos e ordens canceladas não entram.'
+      }
+    ]
   },
   {
-    label: 'Custos totais',
-    value: formatCurrency(overview.value?.totalCosts ?? 0),
+    title: 'Custos',
     icon: 'i-lucide-receipt',
-    color: 'text-red-500'
+    items: [
+      {
+        label: 'Custo bruto',
+        value: formatCurrency(overview.value?.totalCosts ?? 0),
+        icon: 'i-lucide-receipt',
+        color: 'text-red-500',
+        hint: 'Despesas pagas (lançamentos financeiros do tipo despesa com status Pago, com vencimento no período) + custo de peças/itens das ordens finalizadas (Concluída, Faturada ou Entregue, com data de entrada no período).'
+      },
+      {
+        label: 'Custo estimado',
+        value: formatCurrency(overview.value?.estimatedCosts ?? 0),
+        icon: 'i-lucide-clock-alert',
+        color: 'text-orange-600',
+        hint: 'Despesas ainda a pagar (status Pendente, Parcial ou Vencido, com vencimento no período) + custo de peças/itens das ordens em andamento (Aberta, Em andamento ou Aguardando peça, com data de entrada no período). Em despesas parciais, considera o valor total do lançamento. Não entra no Lucro líquido.'
+      },
+      {
+        label: 'Custo total previsto',
+        value: formatCurrency(overview.value?.projectedCosts ?? 0),
+        icon: 'i-lucide-sigma',
+        color: 'text-rose-600',
+        hint: 'Custo bruto + Custo estimado. Atenção: se a compra de peças já gera despesa no financeiro, o custo das OS pode estar contado duas vezes.'
+      }
+    ]
   },
   {
-    label: 'Lucro líquido',
-    value: formatCurrency(overview.value?.netProfit ?? 0),
-    icon: 'i-lucide-circle-dollar-sign',
-    color: 'text-blue-600'
+    title: 'Lucro',
+    icon: 'i-lucide-scale',
+    items: [
+      {
+        label: 'Lucro líquido',
+        value: formatCurrency(overview.value?.netProfit ?? 0),
+        icon: 'i-lucide-circle-dollar-sign',
+        color: 'text-blue-600',
+        hint: 'Receita bruta − Custo bruto (despesas pagas + custo das OS finalizadas). Fica negativo quando os custos superam o faturamento das ordens finalizadas.'
+      },
+      {
+        label: 'Lucro estimado',
+        value: formatCurrency(overview.value?.estimatedProfit ?? 0),
+        icon: 'i-lucide-hourglass',
+        color: 'text-amber-500',
+        hint: 'Receita estimada − Custo estimado: o resultado previsto das ordens em andamento e das despesas ainda a pagar no período.'
+      },
+      {
+        label: 'Lucro total previsto',
+        value: formatCurrency(overview.value?.projectedProfit ?? 0),
+        icon: 'i-lucide-sigma',
+        color: 'text-teal-600',
+        hint: 'Lucro líquido + Lucro estimado, ou seja, Receita total prevista − Custo total previsto.'
+      },
+      {
+        label: 'Margem de lucro previsto',
+        value: (overview.value?.projectedRevenue ?? 0) > 0 ? formatPercent(overview.value?.projectedProfitMargin ?? 0) : '-',
+        icon: 'i-lucide-percent',
+        color: 'text-purple-600',
+        hint: 'Lucro total previsto ÷ Receita total prevista × 100. Exibe "-" quando não há receita prevista no período.'
+      }
+    ]
   },
   {
-    label: 'Margem de lucro',
-    value: (overview.value?.grossRevenue ?? 0) > 0 ? formatPercent(overview.value?.profitMargin ?? 0) : '-',
-    icon: 'i-lucide-percent',
-    color: 'text-purple-600'
-  },
-  {
-    label: 'Ticket médio',
-    value: formatCurrency(overview.value?.averageTicket ?? 0),
-    icon: 'i-lucide-tag',
-    color: 'text-orange-500'
-  },
-  {
-    label: 'Clientes ativos',
-    value: String(overview.value?.activeClients ?? 0),
-    icon: 'i-lucide-users',
-    color: 'text-primary'
-  },
-  {
-    label: 'Ordens finalizadas',
-    value: String(overview.value?.totalOrders ?? 0),
-    icon: 'i-lucide-check-circle-2',
-    color: 'text-green-600'
-  },
-  {
-    label: 'Novos clientes',
-    value: String(overview.value?.newClients ?? 0),
-    icon: 'i-lucide-user-plus',
-    color: 'text-primary'
+    title: 'Operação',
+    icon: 'i-lucide-wrench',
+    items: [
+      {
+        label: 'Ticket médio',
+        value: formatCurrency(overview.value?.averageTicket ?? 0),
+        icon: 'i-lucide-tag',
+        color: 'text-orange-500',
+        hint: 'Receita bruta ÷ número de ordens finalizadas no período.'
+      },
+      {
+        label: 'Clientes ativos',
+        value: String(overview.value?.activeClients ?? 0),
+        icon: 'i-lucide-users',
+        color: 'text-primary',
+        hint: 'Quantidade de clientes distintos com pelo menos uma ordem finalizada no período.'
+      },
+      {
+        label: 'Ordens finalizadas',
+        value: String(overview.value?.totalOrders ?? 0),
+        icon: 'i-lucide-check-circle-2',
+        color: 'text-green-600',
+        hint: 'Quantidade de ordens com status Concluída, Faturada ou Entregue e data de entrada dentro do período.'
+      },
+      {
+        label: 'Novos clientes',
+        value: String(overview.value?.newClients ?? 0),
+        icon: 'i-lucide-user-plus',
+        color: 'text-primary',
+        hint: 'Clientes cadastrados dentro do período selecionado.'
+      }
+    ]
   }
 ])
 </script>
@@ -152,25 +295,70 @@ const kpis = computed(() => [
 
       <div v-else class="p-4 space-y-4 pt-0">
         <!-- KPI Cards -->
-        <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-          <UCard v-for="kpi in kpis" :key="kpi.label">
-            <div class="flex items-center gap-3">
-              <div
-                class="size-9 rounded-xl flex items-center justify-center bg-elevated shrink-0"
-              >
-                <UIcon :name="kpi.icon" class="size-5" :class="kpi.color" />
-              </div>
-              <div class="min-w-0">
-                <p class="text-base font-bold leading-tight" :class="kpi.color">
-                  {{ kpi.value }}
-                </p>
-                <p class="text-xs text-muted truncate">
-                  {{ kpi.label }}
-                </p>
-              </div>
-            </div>
-          </UCard>
-        </div>
+        <section
+          v-for="group in kpiGroups"
+          :key="group.title"
+          class="space-y-2"
+        >
+          <div class="flex items-center gap-2 text-muted">
+            <UIcon :name="group.icon" class="size-4 shrink-0" />
+            <h2 class="text-xs font-semibold uppercase tracking-wide">
+              {{ group.title }}
+            </h2>
+          </div>
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <UPopover
+              v-for="kpi in group.items"
+              :key="kpi.label"
+              mode="hover"
+              :open-delay="150"
+              :content="{ side: 'bottom' }"
+              :ui="{ content: 'max-w-sm' }"
+            >
+              <UCard tabindex="0" class="cursor-help">
+                <div class="flex items-center gap-3">
+                  <div
+                    class="size-9 rounded-xl flex items-center justify-center bg-elevated shrink-0"
+                  >
+                    <UIcon :name="kpi.icon" class="size-5" :class="kpi.color" />
+                  </div>
+                  <div class="min-w-0">
+                    <p class="text-base font-bold leading-tight" :class="kpi.color">
+                      {{ kpi.value }}
+                    </p>
+                    <p class="text-xs text-muted truncate">
+                      {{ kpi.label }}
+                    </p>
+                  </div>
+                </div>
+              </UCard>
+
+              <template #content>
+                <div class="p-3 space-y-2 text-sm">
+                  <p class="font-semibold">
+                    {{ kpi.label }}
+                  </p>
+                  <ul v-if="kpiDetails[kpi.label]?.length" class="divide-y divide-default">
+                    <li
+                      v-for="d in kpiDetails[kpi.label]"
+                      :key="d.label"
+                      class="flex items-baseline justify-between gap-4 py-1"
+                    >
+                      <span>
+                        {{ d.label }}
+                        <span v-if="d.note" class="text-xs text-muted">· {{ d.note }}</span>
+                      </span>
+                      <span class="font-medium tabular-nums">{{ d.value }}</span>
+                    </li>
+                  </ul>
+                  <p class="text-xs text-muted">
+                    {{ kpi.hint }}
+                  </p>
+                </div>
+              </template>
+            </UPopover>
+          </div>
+        </section>
 
         <div class="grid gap-4 grid-cols-1 md:grid-cols-6 items-stretch">
           <!-- Revenue vs Cost Chart -->
