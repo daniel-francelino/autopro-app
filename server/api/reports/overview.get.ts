@@ -63,7 +63,7 @@ export default defineEventHandler(async (event) => {
   const fromKey = dayKeyBRT(fromStr)
   const toKey = dayKeyBRT(toStr)
 
-  // Agregação no banco (RPC report_overview, migration 115). Devolve só somas/contagens base;
+  // Agregação no banco (RPC report_overview, migration 117). Devolve só somas/contagens base;
   // as métricas derivadas ficam aqui para a regra de negócio não ser duplicada em SQL.
   const rangeOk = !!fromKey && !!toKey
   let agg: OverviewAggregates = EMPTY_AGGREGATES

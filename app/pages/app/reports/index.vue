@@ -117,10 +117,7 @@ const STATUS_LABELS: Record<string, string> = {
   waiting_for_part: 'Aguardando peça'
 }
 
-interface KpiDetail { label: string, value: string, note?: string, sub?: boolean, heading?: boolean, warn?: string }
-
-// Grupos cujo custo pode já estar nas peças das OS (apenas aviso visual; não altera valores).
-const DUPLICATE_RISK_GROUPS = ['parts_materials', 'outsourced_services']
+interface KpiDetail { label: string, value: string, note?: string, sub?: boolean }
 
 function statusDetails(rows: StatusRow[] = []): KpiDetail[] {
   return rows.map(r => ({
@@ -149,20 +146,13 @@ const kpiDetails = computed<Record<string, KpiDetail[]>>(() => {
     label: g.label,
     note: plural(g.count, 'registro', 'registros'),
     value: formatCurrency(g.amount),
-    sub: true,
-    warn: DUPLICATE_RISK_GROUPS.includes(g.group) ? 'pode duplicar o custo das OS' : undefined
+    sub: true
   }))
-  const costLines = (orders: number, ordersCount: number, expenses: number, expensesCount: number, groups: CostGroup[], ordersLabel: string, expensesLabel: string): KpiDetail[] => {
-    const outside = groups.filter(g => !g.inResult)
-    return [
-      { label: ordersLabel, note: plural(ordersCount, 'ordem', 'ordens'), value: formatCurrency(orders) },
-      { label: expensesLabel, note: plural(expensesCount, 'registro', 'registros'), value: formatCurrency(expenses) },
-      ...groupLines(groups.filter(g => g.inResult)),
-      ...(outside.length
-        ? [{ label: 'Fora do Resultado (só Caixa) — não somado', value: '', heading: true }, ...groupLines(outside)]
-        : [])
-    ]
-  }
+  const costLines = (orders: number, ordersCount: number, expenses: number, expensesCount: number, groups: CostGroup[], ordersLabel: string, expensesLabel: string): KpiDetail[] => [
+    { label: ordersLabel, note: plural(ordersCount, 'ordem', 'ordens'), value: formatCurrency(orders) },
+    { label: expensesLabel, note: plural(expensesCount, 'registro', 'registros'), value: formatCurrency(expenses) },
+    ...groupLines(groups.filter(g => g.inResult))
+  ]
   return {
     'Receita bruta': statusDetails(b?.completedByStatus),
     'Receita estimada': statusDetails(b?.estimatedByStatus),
@@ -388,15 +378,11 @@ const kpiGroups = computed(() => [
                       v-for="(d, idx) in kpiDetails[kpi.label]"
                       :key="`${idx}-${d.label}`"
                       class="flex items-baseline justify-between gap-4 py-1"
-                      :class="[
-                        d.sub ? 'pl-4 text-muted text-xs' : '',
-                        d.heading ? 'pt-2 text-xs font-semibold uppercase text-muted' : ''
-                      ]"
+                      :class="d.sub ? 'pl-4 text-muted text-xs' : ''"
                     >
                       <span>
                         {{ d.label }}
                         <span v-if="d.note" class="text-xs text-muted">· {{ d.note }}</span>
-                        <span v-if="d.warn" class="text-xs text-amber-600">· {{ d.warn }}</span>
                       </span>
                       <span class="font-medium tabular-nums">{{ d.value }}</span>
                     </li>

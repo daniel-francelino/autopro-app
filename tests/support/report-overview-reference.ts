@@ -1,4 +1,4 @@
-// Implementação de REFERÊNCIA (em memória) da RPC SQL `report_overview` (migration 115).
+// Implementação de REFERÊNCIA (em memória) da RPC SQL `report_overview` (migration 117).
 // Serve ao Supabase falso dos testes L2: o banco real executa o SQL; aqui replicamos a mesma
 // semântica sobre as tabelas em memória para os testes do handler continuarem verificando as regras.
 // A equivalência com o SQL real é conferida contra o banco local (ver docs/testing).
