@@ -13,7 +13,10 @@ import { createClient } from '@supabase/supabase-js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const dir = join(root, 'supabase', 'seeders', 'demo')
-const envFile = join(root, 'supabase', 'e2e', 'stack.env')
+// STACK=dev usa a stack persistente (docker-compose.dev.yml + supabase/e2e/dev.env); padrão = stack e2e.
+const dev = process.env.STACK === 'dev' || process.argv.includes('--dev')
+const envFile = join(root, 'supabase', 'e2e', dev ? 'dev.env' : 'stack.env')
+const composeFile = join(root, dev ? 'docker-compose.dev.yml' : 'docker-compose.e2e.yml')
 if (!existsSync(join(dir, 'demo.sql.gz'))) {
   console.error('demo.sql.gz não existe. Gere com: node scripts/seed/export-prod.mjs && node scripts/seed/anonymize.mjs')
   process.exit(1)
@@ -23,16 +26,41 @@ const env = Object.fromEntries(readFileSync(envFile, 'utf8').split(String.fromCh
 const GATEWAY = `http://127.0.0.1:${env.GATEWAY_PORT}`
 const meta = JSON.parse(readFileSync(join(dir, 'demo.meta.json'), 'utf8'))
 const orgId = meta.organizationId
-const compose = ['compose', '-f', join(root, 'docker-compose.e2e.yml'), '--env-file', envFile]
+const compose = ['compose', '-f', composeFile, '--env-file', envFile]
 
 const up = spawnSync('docker', [...compose, 'ps', '--status', 'running', '--services'], { encoding: 'utf8' })
 if (!up.stdout?.includes('db')) {
-  console.error('A stack local não está no ar. Rode: pnpm stack:up')
+  console.error('A stack local não está no ar. Rode: pnpm stack:up (ou pnpm dev:stack:up)')
   process.exit(1)
 }
 
+// O dump (09/11) foi gerado antes de algumas migrations. jsonb_populate_record deixa NULL nas colunas que ele não conhece,
+// então colunas NOT NULL ... DEFAULT criadas depois falhariam. Suspende o NOT NULL só durante a carga, aplica o DEFAULT
+// onde ficou NULL e restaura a constraint. Genérico: vale para migrations futuras. Não toca no demo.sql.gz.
+const PRELUDE = `
+CREATE TEMP TABLE _demo_nn AS
+SELECT cl.relname AS t, a.attname AS c
+FROM pg_attribute a
+JOIN pg_class cl ON cl.oid = a.attrelid
+JOIN pg_namespace n ON n.oid = cl.relnamespace AND n.nspname = 'public'
+WHERE cl.relkind IN ('r', 'p') AND NOT cl.relispartition AND cl.relname <> '_e2e_migrations'
+  AND a.attnum > 0 AND NOT a.attisdropped AND a.attnotnull AND a.atthasdef AND a.attgenerated = '' AND a.attidentity = ''
+  AND NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = cl.oid AND i.indisprimary AND a.attnum = ANY (i.indkey::int2[]));
+DO $$ DECLARE r record; BEGIN
+  FOR r IN SELECT * FROM _demo_nn LOOP EXECUTE format('ALTER TABLE public.%I ALTER COLUMN %I DROP NOT NULL', r.t, r.c); END LOOP;
+END $$;
+`
+const POSTLUDE = `
+SET session_replication_role = replica;
+DO $$ DECLARE r record; BEGIN
+  FOR r IN SELECT * FROM _demo_nn LOOP
+    EXECUTE format('UPDATE public.%I SET %I = DEFAULT WHERE %I IS NULL', r.t, r.c, r.c);
+    EXECUTE format('ALTER TABLE public.%I ALTER COLUMN %I SET NOT NULL', r.t, r.c);
+  END LOOP;
+END $$;
+`
 console.log('Carregando dados (SQL anonimizado)...')
-const sql = gunzipSync(readFileSync(join(dir, 'demo.sql.gz')))
+const sql = Buffer.concat([Buffer.from(PRELUDE), gunzipSync(readFileSync(join(dir, 'demo.sql.gz'))), Buffer.from(POSTLUDE)])
 const psql = spawnSync('docker', [...compose, 'exec', '-T', 'db', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-q'], { input: sql, maxBuffer: 1 << 30, encoding: 'utf8' })
 if (psql.status !== 0) {
   console.error(psql.stderr || psql.stdout)
