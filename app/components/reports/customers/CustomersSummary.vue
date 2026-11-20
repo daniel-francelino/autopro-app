@@ -2,6 +2,8 @@
 defineProps<{
   summary: {
     totalRevenue?: number
+    estimatedRevenue?: number
+    estimatedOrders?: number
     totalActiveClients?: number
     totalOrders?: number
   }
@@ -16,7 +18,7 @@ function formatCurrency(v: number | string) {
 </script>
 
 <template>
-  <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+  <div class="grid grid-cols-2 gap-3 sm:grid-cols-2 lg:grid-cols-4">
     <UCard
       v-for="stat in [
         {
@@ -25,7 +27,15 @@ function formatCurrency(v: number | string) {
           icon: 'i-lucide-trending-up',
           color: 'text-success',
           bg: 'bg-success/10',
-          description: 'no período'
+          description: 'OS concluídas no período'
+        },
+        {
+          label: 'Receita estimada',
+          value: formatCurrency(summary.estimatedRevenue ?? 0),
+          icon: 'i-lucide-hourglass',
+          color: 'text-warning',
+          bg: 'bg-warning/10',
+          description: `${summary.estimatedOrders ?? 0} OS em aberto/andamento`
         },
         {
           label: 'Clientes ativos',
@@ -41,7 +51,7 @@ function formatCurrency(v: number | string) {
           icon: 'i-lucide-clipboard-list',
           color: 'text-info',
           bg: 'bg-info/10',
-          description: 'no período'
+          description: 'concluídas no período'
         }
       ]"
       :key="stat.label"

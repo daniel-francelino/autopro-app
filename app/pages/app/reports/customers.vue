@@ -113,9 +113,11 @@ function formatDate(v: string) {
 
 const columns = [
   { accessorKey: 'name', header: 'Cliente' },
-  { accessorKey: 'totalSpent', header: 'Total gasto' },
+  { accessorKey: 'totalSpent', header: 'Receita total' },
+  { accessorKey: 'estimatedRevenue', header: 'Receita estimada' },
   { accessorKey: 'totalPaid', header: 'Total pago' },
-  { accessorKey: 'totalOrders', header: 'OS', enableSorting: false },
+  { accessorKey: 'totalPending', header: 'Em aberto' },
+  { accessorKey: 'totalOrders', header: 'OS' },
   { accessorKey: 'averageTicket', header: 'Ticket médio' },
   { accessorKey: 'lastVisit', header: 'Última visita' },
   { id: 'actions', header: '' }
@@ -159,8 +161,16 @@ const columns = [
           <template #totalSpent-cell="{ row }">
             <span class="font-medium">{{ formatCurrency(row.original.totalSpent as number) }}</span>
           </template>
+          <template #estimatedRevenue-cell="{ row }">
+            <span class="text-warning">{{ formatCurrency((row.original.estimatedRevenue as number) ?? 0) }}</span>
+          </template>
           <template #totalPaid-cell="{ row }">
             {{ formatCurrency(row.original.totalPaid as number) }}
+          </template>
+          <template #totalPending-cell="{ row }">
+            <span :class="Number(row.original.totalPending) > 0 ? 'font-medium text-warning' : 'text-muted'">
+              {{ formatCurrency((row.original.totalPending as number) ?? 0) }}
+            </span>
           </template>
           <template #averageTicket-cell="{ row }">
             {{ formatCurrency((row.original.averageTicket as number) ?? 0) }}

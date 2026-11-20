@@ -282,6 +282,7 @@ watch(
     <MobileBottomNav />
 
     <NotificationsSlideover />
+    <PageHelpSlideover />
   </UDashboardGroup>
 
   <OnboardingFlowModal />

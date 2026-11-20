@@ -1,0 +1,347 @@
+// Conteúdo da ajuda contextual (botão "?" do cabeçalho), escolhido pela rota.
+// Para adicionar ajuda a outra página: crie um HelpContent e registre o caminho em PAGE_HELP.
+// Os textos descrevem regras que já existem no código; ao mudar a regra do relatório, atualize aqui.
+
+export interface HelpMetric {
+  label: string
+  icon: string
+  /** O que o número mede. */
+  what: string
+  /** Como é calculado. */
+  how?: string
+  /** Como interpretar / o que observar. */
+  read?: string
+}
+
+export type HelpTone = 'neutral' | 'info' | 'success' | 'warning' | 'error'
+
+export interface HelpSection {
+  title: string
+  icon: string
+  description?: string
+  /** Cards de indicadores (o que mede / como calcula / como ler). */
+  metrics?: HelpMetric[]
+  /** Lista simples de itens (aprendizados, dicas). */
+  items?: string[]
+  /** Cor do destaque da seção (padrão: neutral). */
+  tone?: HelpTone
+}
+
+export interface HelpContent {
+  title: string
+  icon: string
+  /** Para que serve a página, em uma ou duas frases. */
+  purpose: string
+  sections: HelpSection[]
+}
+
+const overviewHelp: HelpContent = {
+  title: 'Relatório Visão Geral',
+  icon: 'i-lucide-layout-dashboard',
+  purpose:
+    'Mostra, para o período escolhido, quanto a oficina faturou, quanto gastou e quanto sobrou, separando o que já está fechado do que ainda vai acontecer. Passe o mouse (ou toque) em um card para ver o detalhe dele.',
+  sections: [
+    {
+      title: 'Como os períodos funcionam',
+      icon: 'i-lucide-calendar-range',
+      tone: 'info',
+      items: [
+        'Receita e custo de peças usam a data de entrada da ordem de serviço (OS) dentro do período.',
+        'Despesas do financeiro usam a data de vencimento, não a data em que foram pagas.',
+        'Novos clientes usam a data de cadastro do cliente.',
+        'Orçamentos e OS canceladas nunca entram nos valores.'
+      ]
+    },
+    {
+      title: 'Receitas',
+      icon: 'i-lucide-wallet',
+      metrics: [
+        {
+          label: 'Receita bruta',
+          icon: 'i-lucide-trending-up',
+          what: 'Quanto as OS já finalizadas valem.',
+          how: 'Soma do valor total das OS Concluídas, Faturadas ou Entregues com entrada no período.',
+          read: 'É o faturamento "fechado". Não significa que o dinheiro já entrou no caixa.'
+        },
+        {
+          label: 'Receita estimada',
+          icon: 'i-lucide-hourglass',
+          what: 'Quanto ainda deve entrar das OS que estão em andamento.',
+          how: 'Soma das OS Abertas, Em andamento ou Aguardando peça com entrada no período.',
+          read: 'É uma previsão: a OS pode mudar de valor ou não ser concluída. Não entra no Lucro líquido.'
+        },
+        {
+          label: 'Receita total prevista',
+          icon: 'i-lucide-sigma',
+          what: 'O faturamento esperado do período se tudo em andamento for concluído.',
+          how: 'Receita bruta + Receita estimada.'
+        }
+      ]
+    },
+    {
+      title: 'Custos',
+      icon: 'i-lucide-receipt',
+      metrics: [
+        {
+          label: 'Custo bruto',
+          icon: 'i-lucide-receipt',
+          what: 'O que a oficina já gastou no período.',
+          how: 'Despesas pagas (vencimento no período) + custo de peças/itens das OS finalizadas.',
+          read: 'Abra o card para ver quanto vem das peças e quanto vem das despesas, por grupo.'
+        },
+        {
+          label: 'Custo estimado',
+          icon: 'i-lucide-clock-alert',
+          what: 'O que ainda vai sair do caixa.',
+          how: 'Despesas Pendentes, Parciais ou Vencidas (vencimento no período) + custo de peças das OS em andamento. Em despesa parcial conta o valor total do lançamento.',
+          read: 'Ajuda a ver se as contas a pagar cabem na receita que ainda vai entrar.'
+        },
+        {
+          label: 'Custo total previsto',
+          icon: 'i-lucide-sigma',
+          what: 'Todo o custo esperado do período.',
+          how: 'Custo bruto + Custo estimado.'
+        }
+      ]
+    },
+    {
+      title: 'Lucro',
+      icon: 'i-lucide-scale',
+      metrics: [
+        {
+          label: 'Lucro líquido',
+          icon: 'i-lucide-circle-dollar-sign',
+          what: 'O que sobrou das OS finalizadas depois dos custos.',
+          how: 'Receita bruta − Custo bruto.',
+          read: 'Fica negativo quando os custos superam o faturamento das OS finalizadas.'
+        },
+        {
+          label: 'Lucro estimado',
+          icon: 'i-lucide-hourglass',
+          what: 'O resultado esperado do que ainda está em andamento.',
+          how: 'Receita estimada − Custo estimado.'
+        },
+        {
+          label: 'Lucro total previsto',
+          icon: 'i-lucide-sigma',
+          what: 'O resultado esperado do período inteiro.',
+          how: 'Lucro líquido + Lucro estimado (igual a Receita total prevista − Custo total previsto).'
+        },
+        {
+          label: 'Margem de lucro previsto',
+          icon: 'i-lucide-percent',
+          what: 'De cada R$ 100 previstos de receita, quantos reais viram lucro.',
+          how: 'Lucro total previsto ÷ Receita total prevista × 100. Mostra "-" se não há receita prevista.',
+          read: 'Compare mês a mês: margem caindo com receita estável costuma indicar custos subindo.'
+        }
+      ]
+    },
+    {
+      title: 'Operação',
+      icon: 'i-lucide-wrench',
+      metrics: [
+        {
+          label: 'Ticket médio',
+          icon: 'i-lucide-tag',
+          what: 'Quanto, em média, cada OS finalizada rende.',
+          how: 'Receita bruta ÷ número de OS finalizadas.'
+        },
+        {
+          label: 'Clientes ativos',
+          icon: 'i-lucide-users',
+          what: 'Quantos clientes diferentes tiveram pelo menos uma OS finalizada no período.'
+        },
+        {
+          label: 'Ordens finalizadas',
+          icon: 'i-lucide-check-circle-2',
+          what: 'Quantidade de OS Concluídas, Faturadas ou Entregues com entrada no período.'
+        },
+        {
+          label: 'Novos clientes',
+          icon: 'i-lucide-user-plus',
+          what: 'Clientes cadastrados dentro do período.',
+          read: 'Cadastro novo não quer dizer que já fechou serviço.'
+        }
+      ]
+    },
+    {
+      title: 'Gráfico e itens mais vendidos',
+      icon: 'i-lucide-bar-chart-2',
+      metrics: [
+        {
+          label: 'Faturamento vs Custo',
+          icon: 'i-lucide-bar-chart-2',
+          what: 'Um par de barras por dia do período.',
+          how: 'Faturamento: OS finalizadas, no dia de entrada. Custo: peças das OS finalizadas (dia de entrada) + despesas pagas (dia de vencimento).',
+          read: 'Mostra picos de gasto e dias fortes de faturamento. Previsões (OS em andamento e despesas a pagar) não aparecem aqui.'
+        },
+        {
+          label: 'Itens mais vendidos',
+          icon: 'i-lucide-list-checks',
+          what: 'Os itens (peças e serviços) que mais aparecem nas OS finalizadas do período, pela quantidade.',
+          read: 'Use para planejar estoque e entender o que seus clientes mais procuram.'
+        }
+      ]
+    },
+    {
+      title: 'O que você aprende sobre o negócio',
+      icon: 'i-lucide-lightbulb',
+      tone: 'success',
+      items: [
+        'Se a oficina está dando lucro de fato: compare Receita bruta com Custo bruto.',
+        'O que ainda está por vir: as colunas "estimada" e "prevista" mostram o que está em andamento e as contas a pagar.',
+        'Se o ticket médio está subindo ou caindo, e se você depende de poucos clientes ou de muitos.',
+        'Quais peças e serviços sustentam o faturamento.',
+        'Para onde vai o dinheiro: abra os cards de custo e veja o peso de cada grupo de despesa.'
+      ]
+    },
+    {
+      title: 'Dicas de leitura e cuidados',
+      icon: 'i-lucide-triangle-alert',
+      tone: 'warning',
+      items: [
+        'Receita não é dinheiro recebido, e dinheiro recebido não é lucro. Este relatório mostra o valor das OS, não o que já foi pago pelo cliente (para isso veja o Relatório de Clientes).',
+        'Investimento, Retirada do sócio e Dívidas e financiamentos ficam fora de custos e lucros. Se você lançou essas despesas, o dinheiro saiu do caixa, mas elas não reduzem o lucro mostrado aqui.',
+        'Despesas entram pelo vencimento: uma conta paga hoje com vencimento em outro mês aparece no mês do vencimento.',
+        'Despesas sem categoria ou grupo entram como "Sem classificação" e contam no resultado.',
+        'Compare períodos do mesmo tamanho (mês com mês) para tirar conclusões.',
+        'Se um valor parecer estranho, abra o card: o detalhe por status e por grupo mostra de onde ele vem.'
+      ]
+    }
+  ]
+}
+
+const customersHelp: HelpContent = {
+  title: 'Relatório de Clientes',
+  icon: 'i-lucide-users',
+  purpose:
+    'Mostra quanto cada cliente rendeu para a oficina, quanto já pagou, quanto ainda deve e quando voltou pela última vez. Clique no olho de um cliente para ver as OS dele.',
+  sections: [
+    {
+      title: 'O que entra no relatório',
+      icon: 'i-lucide-filter',
+      tone: 'info',
+      items: [
+        'O período filtra pela data de entrada da OS.',
+        'Receita total usa OS Concluídas, Faturadas ou Entregues.',
+        'Receita estimada usa OS Abertas, Em andamento ou Aguardando peça.',
+        'Orçamentos e OS canceladas ficam fora.',
+        'O resumo no topo acompanha o período e os filtros de status, mas não muda com a busca por nome.'
+      ]
+    },
+    {
+      title: 'Cards do resumo',
+      icon: 'i-lucide-layout-grid',
+      metrics: [
+        {
+          label: 'Receita total',
+          icon: 'i-lucide-trending-up',
+          what: 'Soma das OS concluídas de todos os clientes listados.'
+        },
+        {
+          label: 'Receita estimada',
+          icon: 'i-lucide-hourglass',
+          what: 'Soma das OS em aberto, em andamento ou aguardando peça, com a quantidade de OS.',
+          read: 'É previsão: ainda pode mudar ou não se concretizar.'
+        },
+        {
+          label: 'Clientes ativos',
+          icon: 'i-lucide-users',
+          what: 'Quantos clientes tiveram OS (concluída ou em andamento) dentro dos filtros.'
+        },
+        {
+          label: 'Total de OS',
+          icon: 'i-lucide-clipboard-list',
+          what: 'Quantidade de OS concluídas no período (as em andamento não entram nessa conta).'
+        }
+      ]
+    },
+    {
+      title: 'Colunas da tabela',
+      icon: 'i-lucide-table',
+      metrics: [
+        {
+          label: 'Receita total',
+          icon: 'i-lucide-banknote',
+          what: 'Quanto o cliente gerou em OS concluídas no período.'
+        },
+        {
+          label: 'Receita estimada',
+          icon: 'i-lucide-hourglass',
+          what: 'Quanto o cliente tem em OS ainda em andamento.'
+        },
+        {
+          label: 'Total pago',
+          icon: 'i-lucide-circle-check',
+          what: 'Quanto o cliente realmente pagou das OS concluídas.',
+          how: 'Soma dos recebimentos pagos de cada OS (direto ou pelas parcelas), nunca acima do valor da OS. OS marcada como paga conta o valor total, mesmo sem recebimento registrado (casos antigos).'
+        },
+        {
+          label: 'Em aberto',
+          icon: 'i-lucide-clock',
+          what: 'Quanto o cliente ainda deve das OS concluídas.',
+          how: 'Receita total − Total pago. Não inclui a receita estimada.',
+          read: 'Destacado em laranja quando maior que zero: é o valor a cobrar.'
+        },
+        {
+          label: 'OS',
+          icon: 'i-lucide-clipboard-list',
+          what: 'Quantidade de OS concluídas do cliente no período.'
+        },
+        {
+          label: 'Ticket médio',
+          icon: 'i-lucide-tag',
+          what: 'Quanto cada OS concluída rende em média.',
+          how: 'Receita total ÷ número de OS concluídas.'
+        },
+        {
+          label: 'Última visita',
+          icon: 'i-lucide-calendar-check',
+          what: 'Data de entrada da OS mais recente do cliente dentro dos filtros, incluindo OS em andamento.',
+          read: 'Útil para encontrar clientes que sumiram.'
+        }
+      ]
+    },
+    {
+      title: 'Filtros',
+      icon: 'i-lucide-sliders-horizontal',
+      items: [
+        'Período: usa a data de entrada da OS.',
+        'Status da OS: mostra só clientes com OS naquele status.',
+        'Pagamento (Pendente, Pago, Parcial): olha a situação de pagamento registrada na OS. Qualquer situação que não seja "paga" é tratada como pendente.',
+        'Busca: procura pelo nome do cliente na tabela, sem alterar os cards do resumo.',
+        'Clique no título de uma coluna para ordenar (por padrão, maior receita total primeiro).'
+      ]
+    },
+    {
+      title: 'O que você aprende sobre o negócio',
+      icon: 'i-lucide-lightbulb',
+      tone: 'success',
+      items: [
+        'Quem são seus melhores clientes e quanto do faturamento depende deles.',
+        'Quem está devendo e quanto: ordene por "Em aberto" para organizar as cobranças.',
+        'Quais clientes não voltam há tempo: ordene por "Última visita" e entre em contato.',
+        'Quanto cada cliente gasta por visita (ticket médio) e quem é frequente (muitas OS).',
+        'Quanto ainda deve entrar dos serviços em andamento (receita estimada).'
+      ]
+    },
+    {
+      title: 'Dicas de leitura e cuidados',
+      icon: 'i-lucide-triangle-alert',
+      tone: 'warning',
+      items: [
+        'Receita total não é dinheiro recebido: veja "Total pago" e "Em aberto" para saber o que entrou de fato.',
+        'Receita não é lucro: aqui não há desconto de custos. Para o lucro, use a Visão Geral.',
+        'Trocar o período muda quais OS contam: uma OS entrou no mês, mas pode ter sido paga em outro.',
+        'Um cliente pode aparecer só com receita estimada e zero de receita total: ele tem serviço em andamento, mas nada concluído no período.',
+        'O pagamento recebido de uma OS é limitado ao valor dela: sobras não viram crédito do cliente neste relatório.'
+      ]
+    }
+  ]
+}
+
+// Chave = caminho da rota (sem barra final).
+export const PAGE_HELP: Record<string, HelpContent> = {
+  '/app/reports': overviewHelp,
+  '/app/reports/customers': customersHelp
+}

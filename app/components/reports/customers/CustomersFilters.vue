@@ -59,12 +59,6 @@ const orderStatusOptions: TagFilterOption[] = [
     label: 'Entregue',
     color: 'success',
     icon: 'i-lucide-truck'
-  },
-  {
-    value: 'estimate',
-    label: 'Orçamento',
-    color: 'neutral',
-    icon: 'i-lucide-file-text'
   }
 ]
 

@@ -24,18 +24,31 @@ beforeEach(() => {
 
 describe('3.8 customers', () => {
   const byId = (items: any[]) => Object.fromEntries(items.map(i => [i.id, i]))
-  it('[ATUAL] c1 2500/1300/5 OS/500/03-22; c2 750/150/2/375/03-12; c3 400/0/1/400/03-08; resumo 3650/3/8', async () => {
+  it('receita total (concluídas) e estimada (aberta/andamento) por cliente; resumo com ambos', async () => {
     const { items, summary } = await getData('customers')
     const c = byId(items)
-    expect(c.c1).toMatchObject({ totalSpent: 2500, totalPaid: 1300, totalOrders: 5, averageTicket: 500, lastVisit: '2026-03-22' })
-    expect(c.c2).toMatchObject({ totalSpent: 750, totalPaid: 150, totalOrders: 2, averageTicket: 375, lastVisit: '2026-03-12' })
-    expect(c.c3).toMatchObject({ totalSpent: 400, totalPaid: 0, totalOrders: 1, averageTicket: 400, lastVisit: '2026-03-08' })
-    expect(summary).toEqual({ totalRevenue: 3650, totalActiveClients: 3, totalOrders: 8 })
+    expect(c.c1).toMatchObject({ totalSpent: 1800, estimatedRevenue: 400, totalPaid: 1300, totalPending: 500, totalOrders: 3, estimatedOrders: 1, averageTicket: 600, lastVisit: '2026-03-22' })
+    expect(c.c2).toMatchObject({ totalSpent: 750, estimatedRevenue: 0, totalPaid: 350, totalPending: 400, totalOrders: 2, averageTicket: 375, lastVisit: '2026-03-12' })
+    expect(c.c3).toMatchObject({ totalSpent: 400, estimatedRevenue: 0, totalPaid: 0, totalPending: 400, totalOrders: 1, averageTicket: 400, lastVisit: '2026-03-08' })
+    expect(summary).toEqual({ totalRevenue: 2950, estimatedRevenue: 400, totalActiveClients: 3, totalOrders: 6, estimatedOrders: 1 })
   })
-  it('[ATUAL] cancelada (D), excluída (H), fora do mês (G) e org B ficam fora; orçamento E e andamento F entram', async () => {
+  it('cancelada (D), excluída (H), fora do mês (G), org B e orçamento (E) ficam fora; andamento (F) é só estimada', async () => {
     const { items } = await getData('customers')
     expect(items.map((i: any) => i.id)).not.toContain('cb')
-    expect(byId(items).c1.totalOrders).toBe(5) // A, C, E, F, J
+    expect(byId(items).c1.totalOrders).toBe(3) // A, C, J concluídas
+    expect(byId(items).c1.estimatedOrders).toBe(1) // F
+  })
+  it('busca não altera o resumo', async () => {
+    const all = await getData('customers')
+    const searched = await getData('customers', { searchTerm: 'Cliente 3' })
+    expect(searched.items.map((i: any) => i.id)).toEqual(['c3'])
+    expect(searched.summary).toEqual(all.summary)
+  })
+  it('ordena por nº de OS e por receita estimada', async () => {
+    const byOrders = await getData('customers', { sortBy: 'totalOrders', sortOrder: 'desc' })
+    expect(byOrders.items[0].id).toBe('c1')
+    const byEst = await getData('customers', { sortBy: 'estimatedRevenue', sortOrder: 'desc' })
+    expect(byEst.items[0].id).toBe('c1')
   })
   it('[ATUAL] starter => 403', async () => {
     fake.tables.subscriptions![0]!.plan_key = 'starter'
@@ -46,14 +59,17 @@ describe('3.8 customers', () => {
     expect(selectedCustomerDetail.client).toBeUndefined()
     expect(selectedCustomerDetail.orders).toEqual([])
   })
-  it('[ATUAL] filtro de concluídas exclui E e F mas hoje o detalhe de c1 usa os mesmos filtros da lista', async () => {
-    const { items } = await getData('customers', { orderStatusFilters: DONE })
-    expect(byId(items).c1).toMatchObject({ totalSpent: 1800, totalOrders: 3 })
+  it('detalhe do cliente: receita total e estimada separadas', async () => {
+    const { selectedCustomerDetail: d } = await getData('customers', { selectedClientId: 'c1' })
+    expect(d.stats).toMatchObject({ totalSpent: 1800, totalPaid: 1300, totalPending: 500, estimatedRevenue: 400, totalOrders: 3, estimatedOrders: 1, averageTicket: 600 })
   })
-  it.fails('[FAIL BL-19] c2 pago considera o recebimento parcial de B (alvo 350 = K 150 + B 200)', async () => {
+  it('[ATUAL] filtro de concluídas exclui F mas hoje o detalhe de c1 usa os mesmos filtros da lista', async () => {
+    const { items } = await getData('customers', { orderStatusFilters: DONE })
+    expect(byId(items).c1).toMatchObject({ totalSpent: 1800, totalOrders: 3, estimatedRevenue: 0 })
+  })
+  it('BL-19: c2 pago considera o recebimento parcial de B (350 = K 150 + B 200)', async () => {
     expect(byId((await getData('customers')).items).c2.totalPaid).toBe(350)
   })
-  it.todo('D1/BL-20: c1 1800 (3 OS) e total 2950 quando só concluídas contam (decisão PO)')
   it.todo('BL-25: detalhe do cliente ignora filtros da lista')
 })
 

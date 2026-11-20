@@ -208,21 +208,21 @@ const kpiGroups = computed(() => [
         value: formatCurrency(overview.value?.totalCosts ?? 0),
         icon: 'i-lucide-receipt',
         color: 'text-red-500',
-        hint: 'Despesas pagas (lançamentos financeiros do tipo despesa com status Pago, com vencimento no período) + custo de peças/itens das ordens finalizadas (Concluída, Faturada ou Entregue, com data de entrada no período). Despesas dos grupos Investimento, Retirada do sócio e Dívidas e financiamentos não entram.'
+        hint: 'Despesas pagas (lançamentos financeiros do tipo despesa com status Pago, com vencimento no período) + custo de peças/itens das ordens finalizadas (Concluída, Faturada ou Entregue, com data de entrada no período).'
       },
       {
         label: 'Custo estimado',
         value: formatCurrency(overview.value?.estimatedCosts ?? 0),
         icon: 'i-lucide-clock-alert',
         color: 'text-orange-600',
-        hint: 'Despesas ainda a pagar (status Pendente, Parcial ou Vencido, com vencimento no período) + custo de peças/itens das ordens em andamento (Aberta, Em andamento ou Aguardando peça, com data de entrada no período). Em despesas parciais, considera o valor total do lançamento. Investimento, Retirada do sócio e Dívidas e financiamentos não entram. Não entra no Lucro líquido.'
+        hint: 'Despesas ainda a pagar (status Pendente, Parcial ou Vencido, com vencimento no período) + custo de peças/itens das ordens em andamento (Aberta, Em andamento ou Aguardando peça, com data de entrada no período). Em despesas parciais, considera o valor total do lançamento.'
       },
       {
         label: 'Custo total previsto',
         value: formatCurrency(overview.value?.projectedCosts ?? 0),
         icon: 'i-lucide-sigma',
         color: 'text-rose-600',
-        hint: 'Custo bruto + Custo estimado (Investimento, Retirada do sócio e Dívidas e financiamentos não entram). Atenção: se a compra de peças já gera despesa no financeiro, o custo das OS pode estar contado duas vezes.'
+        hint: 'Custo bruto + Custo estimado (Investimento, Retirada do sócio e Dívidas e financiamentos não entram).'
       }
     ]
   },
@@ -235,21 +235,21 @@ const kpiGroups = computed(() => [
         value: formatCurrency(overview.value?.netProfit ?? 0),
         icon: 'i-lucide-circle-dollar-sign',
         color: 'text-blue-600',
-        hint: 'Receita bruta − Custo bruto (despesas pagas + custo das OS finalizadas). Investimento, Retirada do sócio e Dívidas e financiamentos não entram no custo. Fica negativo quando os custos superam o faturamento das ordens finalizadas.'
+        hint: 'Receita bruta − Custo bruto (despesas pagas + custo das OS finalizadas). Fica negativo quando os custos superam o faturamento das ordens finalizadas.'
       },
       {
         label: 'Lucro estimado',
         value: formatCurrency(overview.value?.estimatedProfit ?? 0),
         icon: 'i-lucide-hourglass',
         color: 'text-amber-500',
-        hint: 'Receita estimada − Custo estimado: o resultado previsto das ordens em andamento e das despesas ainda a pagar no período (sem Investimento, Retirada do sócio e Dívidas e financiamentos).'
+        hint: 'Receita estimada − Custo estimado: o resultado previsto das ordens em andamento e das despesas ainda a pagar no período.'
       },
       {
         label: 'Lucro total previsto',
         value: formatCurrency(overview.value?.projectedProfit ?? 0),
         icon: 'i-lucide-sigma',
         color: 'text-teal-600',
-        hint: 'Lucro líquido + Lucro estimado, ou seja, Receita total prevista − Custo total previsto. Investimento, Retirada do sócio e Dívidas e financiamentos não entram.'
+        hint: 'Lucro líquido + Lucro estimado, ou seja, Receita total prevista − Custo total previsto.'
       },
       {
         label: 'Margem de lucro previsto',

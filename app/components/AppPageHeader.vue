@@ -17,6 +17,7 @@ withDefaults(defineProps<{
     <template v-if="showNotifications || !!$slots.right" #right>
       <div class="flex items-center gap-2">
         <slot name="right" />
+        <PageHelpButton v-if="showNotifications" />
         <NotificationsButton v-if="showNotifications" />
       </div>
     </template>

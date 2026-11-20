@@ -1,14 +1,32 @@
-import { defineEventHandler, getQuery } from 'h3'
+import { createError, defineEventHandler, getQuery } from 'h3'
 import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
-import { assertValidDateRange, toNumber, qArr, paginate, sortFactor, normalizeReportStatus } from '../../utils/report-helpers'
+import { assertValidDateRange, toNumber, qArr, paginate, sortFactor, roundMoney } from '../../utils/report-helpers'
+import { dayKeyBRT } from '../../../lib/utils/brazil-time'
 import { enforceReportAccess } from '../../utils/license'
 
+// Receita total = OS concluídas; receita estimada = OS em aberto/andamento; orçamento e canceladas ficam
+// fora (regra no SQL da RPC report_customers, migration 118, mesma semântica da visão geral).
+// A RPC devolve uma linha por cliente; busca, ordenação, paginação e resumo ficam aqui.
+
 interface CustomerClientRow { id: string | number, name?: string | null }
-interface CustomerOrderRow { status?: string | null, payment_status?: unknown, entry_date?: string | null, client_id?: string | null, total_amount?: unknown }
+interface CustomerAggregateRow {
+  id: string
+  name?: string | null
+  totalSpent?: unknown
+  estimatedRevenue?: unknown
+  totalPaid?: unknown
+  totalOrders?: unknown
+  estimatedOrders?: unknown
+  lastVisit?: string | null
+}
+interface CustomerOrderDetailRow { status?: string | null, total_amount?: unknown, amount_paid?: unknown }
+interface CustomersRpcResult { clients?: CustomerAggregateRow[] | null, orders?: CustomerOrderDetailRow[] | null }
+
+const COMPLETED_STATUSES = ['completed', 'invoiced', 'delivered']
 
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
@@ -19,7 +37,7 @@ export default defineEventHandler(async (event) => {
 
   const query = getQuery(event)
 
-  const sortBy = ['name', 'totalSpent', 'totalPaid', 'lastVisit', 'averageTicket'].includes(query.sortBy as string) ? String(query.sortBy) : 'totalSpent'
+  const sortBy = ['name', 'totalSpent', 'estimatedRevenue', 'totalPaid', 'totalPending', 'totalOrders', 'lastVisit', 'averageTicket'].includes(query.sortBy as string) ? String(query.sortBy) : 'totalSpent'
   const sortOrder: 'asc' | 'desc' = query.sortOrder === 'asc' ? 'asc' : 'desc'
   const page = Math.max(1, Math.floor(toNumber(query.page, 1)))
   const pageSize = Math.min(100, Math.max(1, Math.floor(toNumber(query.pageSize, 10))))
@@ -27,75 +45,66 @@ export default defineEventHandler(async (event) => {
   const selectedClientId = query.selectedClientId ? String(query.selectedClientId) : null
   const skipList = query.skipList === 'true'
   assertValidDateRange(query.dateFrom, query.dateTo)
-  const dateFrom = parseDateStart(query.dateFrom as string)
-  const dateTo = parseDateEnd(query.dateTo as string)
   const orderStatusFilters = qArr(query.orderStatusFilters as string | string[] | undefined)
   const paymentStatusFilters = qArr(query.paymentStatusFilters as string | string[] | undefined)
 
-  const [orders, clients] = await Promise.all([
-    fetchAllOrganizationRows<CustomerOrderRow>(supabase, {
-      table: 'service_orders',
-      organizationId,
-      nullColumns: ['deleted_at'],
-      order: { column: 'created_at' }
-    }),
-    fetchAllOrganizationRows<CustomerClientRow>(supabase, {
-      table: 'clients',
-      organizationId,
-      nullColumns: ['deleted_at']
+  async function callReport(clientId: string | null): Promise<CustomersRpcResult> {
+    const { data, error } = await supabase.rpc('report_customers', {
+      p_organization_id: organizationId,
+      p_from: dayKeyBRT(query.dateFrom as string),
+      p_to: dayKeyBRT(query.dateTo as string),
+      p_order_statuses: orderStatusFilters,
+      p_payment_statuses: paymentStatusFilters,
+      p_client_id: clientId
     })
-  ])
-  const clientsMap = new Map<string, CustomerClientRow>(clients.map(c => [String(c.id), c]))
-
-  const filteredOrders = orders.filter((o) => {
-    if (o?.status === 'cancelled') return false
-    if (orderStatusFilters.length > 0 && !orderStatusFilters.includes(String(o?.status || ''))) return false
-    if (paymentStatusFilters.length > 0 && !paymentStatusFilters.includes(normalizeReportStatus(o?.payment_status))) return false
-    if (dateFrom || dateTo) {
-      const entryDate = o?.entry_date ? new Date(`${o.entry_date}T00:00:00`) : null
-      if (!entryDate || Number.isNaN(entryDate.getTime())) return false
-      if (dateFrom && entryDate < dateFrom) return false
-      if (dateTo && entryDate > dateTo) return false
-    }
-    return true
-  })
-
-  // Group by client
-  const groupedByClient: Record<string, { totalSpent: number, totalPaid: number, totalOrders: number, lastVisit: string | null }> = {}
-  for (const o of filteredOrders) {
-    const clientId = String(o?.client_id || '')
-    if (!clientId) continue
-    if (!groupedByClient[clientId]) groupedByClient[clientId] = { totalSpent: 0, totalPaid: 0, totalOrders: 0, lastVisit: null }
-    const g = groupedByClient[clientId]
-    g.totalSpent += toNumber(o?.total_amount, 0)
-    if (normalizeReportStatus(o?.payment_status) === 'paid') g.totalPaid += toNumber(o?.total_amount, 0)
-    g.totalOrders += 1
-    const entryDate = String(o?.entry_date || '')
-    if (entryDate && (!g.lastVisit || entryDate > g.lastVisit)) g.lastVisit = entryDate
+    if (error) throw createError({ statusCode: 500, statusMessage: 'Erro ao calcular o relatório de clientes' })
+    return (data ?? {}) as CustomersRpcResult
   }
 
-  let items = Object.entries(groupedByClient).map(([clientId, stats]) => {
-    const client = clientsMap.get(clientId)
-    const averageTicket = stats.totalOrders > 0 ? stats.totalSpent / stats.totalOrders : 0
-    return { id: clientId, name: client?.name || 'Unknown', ...stats, averageTicket }
-  })
+  // O detalhe de um cliente (skipList) não precisa da lista nem do resumo: evita a agregação de todos os clientes.
+  const needsList = !(skipList && selectedClientId)
+  let items = needsList
+    ? ((await callReport(null)).clients ?? []).map((c) => {
+        const totalSpent = toNumber(c.totalSpent, 0)
+        const totalPaid = toNumber(c.totalPaid, 0)
+        const totalOrders = toNumber(c.totalOrders, 0)
+        return {
+          id: String(c.id),
+          name: c.name || 'Cliente removido',
+          totalSpent,
+          estimatedRevenue: toNumber(c.estimatedRevenue, 0),
+          totalPaid,
+          totalPending: roundMoney(totalSpent - totalPaid),
+          totalOrders,
+          estimatedOrders: toNumber(c.estimatedOrders, 0),
+          lastVisit: c.lastVisit ?? null,
+          averageTicket: totalOrders > 0 ? totalSpent / totalOrders : 0
+        }
+      })
+    : []
+
+  // Resumo reflete período e filtros, não o texto da busca.
+  const summary = {
+    totalRevenue: items.reduce((s, i) => s + i.totalSpent, 0),
+    estimatedRevenue: items.reduce((s, i) => s + i.estimatedRevenue, 0),
+    totalActiveClients: items.length,
+    totalOrders: items.reduce((s, i) => s + i.totalOrders, 0),
+    estimatedOrders: items.reduce((s, i) => s + i.estimatedOrders, 0)
+  }
 
   if (searchTerm) items = items.filter(i => i.name.toLowerCase().includes(searchTerm))
 
   const factor = sortFactor(sortOrder)
   items.sort((a, b) => {
     if (sortBy === 'name') return a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }) * factor
+    if (sortBy === 'estimatedRevenue') return (a.estimatedRevenue - b.estimatedRevenue) * factor
+    if (sortBy === 'totalOrders') return (a.totalOrders - b.totalOrders) * factor
+    if (sortBy === 'totalPending') return (a.totalPending - b.totalPending) * factor
     if (sortBy === 'totalPaid') return (a.totalPaid - b.totalPaid) * factor
     if (sortBy === 'lastVisit') return String(a.lastVisit || '').localeCompare(String(b.lastVisit || '')) * factor
     if (sortBy === 'averageTicket') return (a.averageTicket - b.averageTicket) * factor
     return (a.totalSpent - b.totalSpent) * factor
   })
-
-  const summary = {
-    totalRevenue: items.reduce((s, i) => s + i.totalSpent, 0),
-    totalActiveClients: items.length,
-    totalOrders: items.reduce((s, i) => s + i.totalOrders, 0)
-  }
 
   const { data: paginatedItems, pagination } = paginate(items, page, pageSize)
 
@@ -115,12 +124,33 @@ export default defineEventHandler(async (event) => {
   }
 
   if (selectedClientId) {
-    const client = clientsMap.get(selectedClientId)
-    const clientOrders = filteredOrders.filter(o => String(o?.client_id) === selectedClientId)
-    const totalSpent = clientOrders.reduce((s: number, o) => s + toNumber(o?.total_amount, 0), 0)
+    const [clientRows, detail] = await Promise.all([
+      fetchAllOrganizationRows<CustomerClientRow>(supabase, {
+        table: 'clients',
+        organizationId,
+        eq: { id: selectedClientId },
+        nullColumns: ['deleted_at']
+      }),
+      callReport(selectedClientId)
+    ])
+    const clientOrders = detail.orders ?? []
+    const completed = clientOrders.filter(o => COMPLETED_STATUSES.includes(String(o?.status)))
+    const estimated = clientOrders.filter(o => !COMPLETED_STATUSES.includes(String(o?.status)))
+    const sum = (rows: CustomerOrderDetailRow[], field: 'total_amount' | 'amount_paid') => rows.reduce((s, o) => s + toNumber(o?.[field], 0), 0)
+    const totalSpent = sum(completed, 'total_amount')
+    const totalPaid = roundMoney(sum(completed, 'amount_paid'))
     result.data.selectedCustomerDetail = {
-      client, orders: clientOrders,
-      stats: { totalSpent, totalOrders: clientOrders.length, averageTicket: clientOrders.length > 0 ? totalSpent / clientOrders.length : 0 }
+      client: clientRows[0],
+      orders: clientOrders,
+      stats: {
+        totalSpent,
+        totalPaid,
+        totalPending: roundMoney(totalSpent - totalPaid),
+        estimatedRevenue: sum(estimated, 'total_amount'),
+        totalOrders: completed.length,
+        estimatedOrders: estimated.length,
+        averageTicket: completed.length > 0 ? totalSpent / completed.length : 0
+      }
     }
   }
 

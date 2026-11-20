@@ -6,12 +6,13 @@ export interface CustomerOrder {
   status: string
   payment_status: string
   total_amount: number
+  amount_paid?: number
 }
 
 export interface CustomerDetailData {
   client: { name: string, phone?: string, email?: string, document?: string }
   orders: CustomerOrder[]
-  stats: { totalSpent: number, totalOrders: number, averageTicket: number }
+  stats: { totalSpent: number, totalPaid: number, totalPending: number, estimatedRevenue: number, totalOrders: number, estimatedOrders: number, averageTicket: number }
 }
 
 defineProps<{
@@ -241,7 +242,7 @@ function clientInitial(name?: string) {
         </UCard>
 
         <!-- KPI stats -->
-        <div class="grid grid-cols-3 gap-3">
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <div class="rounded-xl border border-default bg-gradient-to-b from-elevated/50 to-default p-3 text-center">
             <div class="mx-auto mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-success/15">
               <UIcon name="i-lucide-banknote" class="size-4 text-success" />
@@ -250,7 +251,40 @@ function clientInitial(name?: string) {
               {{ formatCurrency(data.stats.totalSpent) }}
             </p>
             <p class="text-xs text-muted mt-0.5">
-              Total gasto
+              Receita total
+            </p>
+          </div>
+          <div class="rounded-xl border border-default bg-gradient-to-b from-elevated/50 to-default p-3 text-center">
+            <div class="mx-auto mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-warning/15">
+              <UIcon name="i-lucide-hourglass" class="size-4 text-warning" />
+            </div>
+            <p class="text-sm font-bold text-highlighted leading-tight">
+              {{ formatCurrency(data.stats.estimatedRevenue ?? 0) }}
+            </p>
+            <p class="text-xs text-muted mt-0.5">
+              Receita estimada
+            </p>
+          </div>
+          <div class="rounded-xl border border-default bg-gradient-to-b from-elevated/50 to-default p-3 text-center">
+            <div class="mx-auto mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-success/15">
+              <UIcon name="i-lucide-circle-check" class="size-4 text-success" />
+            </div>
+            <p class="text-sm font-bold text-highlighted leading-tight">
+              {{ formatCurrency(data.stats.totalPaid ?? 0) }}
+            </p>
+            <p class="text-xs text-muted mt-0.5">
+              Recebido
+            </p>
+          </div>
+          <div class="rounded-xl border border-default bg-gradient-to-b from-elevated/50 to-default p-3 text-center">
+            <div class="mx-auto mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-warning/15">
+              <UIcon name="i-lucide-clock" class="size-4 text-warning" />
+            </div>
+            <p class="text-sm font-bold text-highlighted leading-tight">
+              {{ formatCurrency(data.stats.totalPending ?? 0) }}
+            </p>
+            <p class="text-xs text-muted mt-0.5">
+              Em aberto
             </p>
           </div>
           <div class="rounded-xl border border-default bg-gradient-to-b from-elevated/50 to-default p-3 text-center">
