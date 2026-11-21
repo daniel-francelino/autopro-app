@@ -25,6 +25,7 @@ defineProps<{
       :leading-icon="STATUS_ICON[status] ?? 'i-lucide-circle-dot'"
       variant="subtle"
       :size="size ?? 'sm'"
+      class="px-2.5 py-1"
     />
     <UBadge
       v-if="paymentStatus"
@@ -33,6 +34,7 @@ defineProps<{
       :leading-icon="PAYMENT_STATUS_ICON[paymentStatus] ?? 'i-lucide-credit-card'"
       variant="subtle"
       :size="size ?? 'sm'"
+      class="px-2.5 py-1"
     />
   </div>
   <span v-else class="text-sm text-muted">—</span>

@@ -79,8 +79,9 @@ export default defineEventHandler(async (event) => {
         eq: { id: selectedClientId },
         nullColumns: ['deleted_at']
       }),
-      // Detalhe = histórico completo do cliente: ignora período e filtros da lista.
-      callCustomersRpc(supabase, filters, { clientId: selectedClientId, ignorePeriod: true, ignoreFilters: true })
+      // detailScope=period: só as OS do período filtrado (mesmos números da linha da lista).
+      // Padrão (history): histórico completo do cliente, ignora período. Os filtros da lista nunca se aplicam ao detalhe.
+      callCustomersRpc(supabase, filters, { clientId: selectedClientId, ignorePeriod: query.detailScope !== 'period', ignoreFilters: true })
     ])
     const clientOrders = detail.orders ?? []
     const completed = clientOrders.filter(o => COMPLETED_STATUSES.includes(String(o?.status)))

@@ -21,7 +21,7 @@ const canExport = computed(() => workshop.can(ActionCode.REPORTS_CUSTOMERS))
 type CustomersFocus = 'pending' | 'inactive' | 'new' | 'top10' | ''
 const INACTIVE_DAYS = 90
 
-const { dateFrom, dateTo, orderStatusFilters, paymentStatusFilters } = useReportDateRange()
+const { dateFrom, dateTo } = useReportDateRange()
 const search = useReportQueryParam('q', '')
 const debouncedSearch = refDebounced(search, 400)
 const pageSize = 20
@@ -54,7 +54,7 @@ const sortBy = computed(() => sortByParam.value)
 const sortOrder = computed(() => sortOrderParam.value)
 
 watch(
-  [dateFrom, dateTo, debouncedSearch, orderStatusFilters, paymentStatusFilters, sortBy, sortOrder, focus],
+  [dateFrom, dateTo, debouncedSearch, sortBy, sortOrder, focus],
   () => {
     accumulatedItems.value = []
     page.value = 1
@@ -66,7 +66,7 @@ const detailLoading = ref(false)
 const detailData = ref<CustomerDetailData | null>(null)
 
 const { data, status } = await useAsyncData(
-  () => `report-customers-${dateFrom.value}-${dateTo.value}-${page.value}-${debouncedSearch.value}-${orderStatusFilters.value.join(',')}-${paymentStatusFilters.value.join(',')}-${sortBy.value}-${sortOrder.value}-${focus.value}`,
+  () => `report-customers-${dateFrom.value}-${dateTo.value}-${page.value}-${debouncedSearch.value}-${sortBy.value}-${sortOrder.value}-${focus.value}`,
   () =>
     requestFetch<{ data: unknown }>('/api/reports/customers', {
       headers: requestHeaders,
@@ -76,15 +76,13 @@ const { data, status } = await useAsyncData(
         page: page.value,
         pageSize,
         searchTerm: debouncedSearch.value || undefined,
-        orderStatusFilters: orderStatusFilters.value.length ? orderStatusFilters.value : undefined,
-        paymentStatusFilters: paymentStatusFilters.value.length ? paymentStatusFilters.value : undefined,
         sortBy: sortBy.value,
         sortOrder: sortOrder.value,
         focus: focus.value || undefined
       }
     }),
   {
-    watch: [dateFrom, dateTo, page, debouncedSearch, orderStatusFilters, paymentStatusFilters, sortBy, sortOrder, focus]
+    watch: [dateFrom, dateTo, page, debouncedSearch, sortBy, sortOrder, focus]
   }
 )
 
@@ -140,8 +138,6 @@ async function exportReport(format: 'csv' | 'pdf') {
           dateFrom: dateFrom.value,
           dateTo: dateTo.value,
           searchTerm: debouncedSearch.value || undefined,
-          orderStatusFilters: orderStatusFilters.value.length ? orderStatusFilters.value : undefined,
-          paymentStatusFilters: paymentStatusFilters.value.length ? paymentStatusFilters.value : undefined,
           sortBy: sortBy.value,
           sortOrder: sortOrder.value,
           focus: focus.value || undefined
@@ -168,8 +164,11 @@ async function exportReport(format: 'csv' | 'pdf') {
   }
 }
 
-// Detalhe = histórico completo do cliente (o servidor ignora período e filtros da lista).
-async function openDetail(clientId: string) {
+// Duas ações por linha: 'period' = OS do período filtrado (mesmos números da linha); 'history' = histórico completo.
+const detailScope = ref<'period' | 'history'>('period')
+
+async function openDetail(clientId: string, scope: 'period' | 'history') {
+  detailScope.value = scope
   isDetailOpen.value = true
   detailLoading.value = true
   detailData.value = null
@@ -179,7 +178,9 @@ async function openDetail(clientId: string) {
       {
         query: {
           selectedClientId: clientId,
-          skipList: 'true'
+          skipList: 'true',
+          detailScope: scope,
+          ...(scope === 'period' ? { dateFrom: dateFrom.value, dateTo: dateTo.value } : {})
         }
       }
     )
@@ -237,8 +238,6 @@ const columns = [
           v-model:date-from="dateFrom"
           v-model:date-to="dateTo"
           v-model:search-term="search"
-          v-model:order-status-filters="orderStatusFilters"
-          v-model:payment-status-filters="paymentStatusFilters"
         />
 
         <ReportsCustomersSummary
@@ -319,13 +318,28 @@ const columns = [
             </div>
           </template>
           <template #actions-cell="{ row }">
-            <UButton
-              icon="i-lucide-eye"
-              color="neutral"
-              variant="ghost"
-              size="xs"
-              @click="openDetail(row.original.id as string)"
-            />
+            <div class="flex items-center justify-end gap-1">
+              <UTooltip text="Ver detalhes do período">
+                <UButton
+                  icon="i-lucide-eye"
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  aria-label="Ver detalhes do período"
+                  @click="openDetail(row.original.id as string, 'period')"
+                />
+              </UTooltip>
+              <UTooltip text="Histórico completo">
+                <UButton
+                  icon="i-lucide-history"
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  aria-label="Histórico completo"
+                  @click="openDetail(row.original.id as string, 'history')"
+                />
+              </UTooltip>
+            </div>
           </template>
         </AppDataTableInfinite>
       </div>
@@ -334,6 +348,9 @@ const columns = [
         :open="isDetailOpen"
         :loading="detailLoading"
         :data="detailData"
+        :scope="detailScope"
+        :date-from="dateFrom"
+        :date-to="dateTo"
         @update:open="isDetailOpen = $event"
       />
     </template>

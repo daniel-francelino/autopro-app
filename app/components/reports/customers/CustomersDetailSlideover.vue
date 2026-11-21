@@ -16,11 +16,23 @@ export interface CustomerDetailData {
   stats: { totalSpent: number, totalPaid: number, totalPending: number, totalOrders: number, averageTicket: number }
 }
 
-defineProps<{
+const props = defineProps<{
   open: boolean
   loading: boolean
   data: CustomerDetailData | null
+  /** 'period' = OS do período filtrado; 'history' = histórico completo do cliente. */
+  scope?: 'period' | 'history'
+  dateFrom?: string
+  dateTo?: string
 }>()
+
+const isPeriod = computed(() => props.scope === 'period')
+const scopeLabel = computed(() => {
+  if (!isPeriod.value) return 'Histórico completo'
+  const from = props.dateFrom ? formatDate(props.dateFrom.slice(0, 10)) : ''
+  const to = props.dateTo ? formatDate(props.dateTo.slice(0, 10)) : ''
+  return from && to ? `Período: ${from} a ${to}` : 'Período filtrado'
+})
 
 defineEmits<{
   'update:open': [value: boolean]
@@ -54,6 +66,13 @@ function formatPhone(phone?: string) {
     return digits.replace(/(\d{2})(\d{5})(\d{4})/, '($1) $2-$3')
   return phone
 }
+
+// Telefone, e-mail e documento (o que existir) numa linha só, no cabeçalho.
+const contactLine = computed(() => {
+  const c = props.data?.client
+  const parts = [c?.phone ? formatPhone(c.phone) : '', c?.email ?? '', c?.document ?? ''].filter(Boolean)
+  return parts.length ? parts.join(' · ') : 'Sem contato cadastrado'
+})
 
 function clientInitial(name?: string) {
   const parts = (name ?? '').trim().split(/\s+/).filter(Boolean)
@@ -89,8 +108,16 @@ function clientInitial(name?: string) {
               {{ data.client?.name ?? '—' }}
             </h2>
             <p class="mt-0.5 text-xs text-muted">
-              {{ data.client?.email ?? formatPhone(data.client?.phone) }}
+              {{ contactLine }}
             </p>
+            <UBadge
+              :label="scopeLabel"
+              :icon="isPeriod ? 'i-lucide-calendar-range' : 'i-lucide-history'"
+              color="neutral"
+              variant="subtle"
+              size="sm"
+              class="mt-1.5 px-2.5 py-1"
+            />
           </div>
         </div>
         <UButton
@@ -117,63 +144,6 @@ function clientInitial(name?: string) {
       </div>
 
       <div v-else-if="data" class="space-y-4 p-4">
-        <!-- Contact info -->
-        <UCard :ui="{ body: 'p-4' }">
-          <div class="flex items-center gap-2 mb-3">
-            <UIcon name="i-lucide-contact" class="size-4 text-primary" />
-            <p class="text-sm font-semibold text-highlighted">
-              Informações de contato
-            </p>
-          </div>
-          <div class="space-y-3">
-            <div v-if="data.client?.phone" class="flex items-center gap-3 text-sm">
-              <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-info/10">
-                <UIcon name="i-lucide-phone" class="size-4 text-info" />
-              </div>
-              <div>
-                <p class="text-xs text-muted leading-none mb-0.5">
-                  Telefone
-                </p>
-                <p class="font-medium text-highlighted">
-                  {{ formatPhone(data.client.phone) }}
-                </p>
-              </div>
-            </div>
-            <div v-if="data.client?.email" class="flex items-center gap-3 text-sm">
-              <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10">
-                <UIcon name="i-lucide-mail" class="size-4 text-primary" />
-              </div>
-              <div>
-                <p class="text-xs text-muted leading-none mb-0.5">
-                  E-mail
-                </p>
-                <p class="font-medium text-highlighted">
-                  {{ data.client.email }}
-                </p>
-              </div>
-            </div>
-            <div v-if="data.client?.document" class="flex items-center gap-3 text-sm">
-              <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-neutral/10">
-                <UIcon name="i-lucide-id-card" class="size-4 text-muted" />
-              </div>
-              <div>
-                <p class="text-xs text-muted leading-none mb-0.5">
-                  Documento
-                </p>
-                <p class="font-medium text-highlighted">
-                  {{ data.client.document }}
-                </p>
-              </div>
-            </div>
-            <p
-              v-if="!data.client?.phone && !data.client?.email && !data.client?.document"
-              class="text-sm text-muted"
-            >
-              Nenhum contato cadastrado.
-            </p>
-          </div>
-        </UCard>
-
         <!-- KPI stats -->
         <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <div class="rounded-xl border border-default bg-gradient-to-b from-elevated/50 to-default p-3 text-center">
@@ -238,32 +208,36 @@ function clientInitial(name?: string) {
           <div class="flex items-center gap-2 border-b border-default px-4 py-3">
             <UIcon name="i-lucide-history" class="size-4 text-primary" />
             <p class="text-sm font-semibold text-highlighted">
-              Histórico completo de OS
+              {{ isPeriod ? 'OS do período' : 'Histórico completo de OS' }}
             </p>
             <UBadge
               :label="String(data.orders.length)"
               color="neutral"
               variant="subtle"
-              size="xs"
-              class="ml-auto"
+              size="sm"
+              class="ml-auto px-2.5 py-1"
             />
           </div>
           <div class="divide-y divide-default/70">
-            <div
+            <NuxtLink
               v-for="order in data.orders"
               :key="order.id"
-              class="flex items-start gap-3 px-4 py-3 text-sm hover:bg-elevated/40 transition-colors duration-100"
+              :to="`/app/service-orders?id=${order.id}`"
+              target="_blank"
+              rel="noopener"
+              :aria-label="`Abrir OS #${order.number} em nova aba`"
+              class="group flex items-start gap-3 px-4 py-3 text-sm cursor-pointer hover:bg-elevated/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary transition-colors duration-100"
             >
               <!-- Content -->
               <div class="flex-1 min-w-0">
-                <p class="font-semibold text-highlighted leading-tight">
+                <p class="flex items-center gap-1.5 font-semibold text-highlighted leading-tight">
                   OS #{{ order.number }}
+                  <UIcon name="i-lucide-external-link" class="size-3.5 text-muted opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
                 </p>
                 <div class="mt-1.5 flex items-center gap-3 flex-wrap">
                   <ReportsCommissionsOrderStatusChips
                     :status="order.status"
                     :payment-status="order.payment_status"
-                    size="xs"
                   />
                   <span class="flex items-center gap-1 text-xs text-muted">
                     <UIcon name="i-lucide-calendar" class="size-3" />
@@ -279,12 +253,12 @@ function clientInitial(name?: string) {
               >
                 {{ formatCurrency(order.total_amount) }}
               </p>
-            </div>
+            </NuxtLink>
           </div>
         </UCard>
 
         <p v-else class="text-center text-sm text-muted py-6">
-          Nenhuma ordem encontrada para este cliente.
+          {{ isPeriod ? 'Nenhuma ordem deste cliente no período.' : 'Nenhuma ordem encontrada para este cliente.' }}
         </p>
       </div>
     </template>
