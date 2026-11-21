@@ -64,11 +64,11 @@ describe('overview.commissions', () => {
     expect(overview.breakdown.costs.commissions).toMatchObject({ pending: 85, unlaunched: 25 })
   })
   it('se o cálculo de comissões falhar, a Visão Geral continua e commissions vem nulo', async () => {
-    const original = fake.client.from
-    ;(fake.client as unknown as { from: unknown }).from = (t: string) => {
-      if (t === 'employee_financial_records') throw new Error('boom')
-      return (original as (t: string) => unknown)(t)
-    }
+    const original = fake.client.rpc
+    ;(fake.client as unknown as { rpc: unknown }).rpc = (name: string, args: unknown) =>
+      name === 'report_commission_base'
+        ? Promise.resolve({ data: null, error: { message: 'boom' } })
+        : (original as (n: string, a: unknown) => Promise<unknown>)(name, args)
     const { overview } = await getData('overview')
     expect(overview.breakdown.costs.commissions).toBeNull()
     expect(overview.grossRevenue).toBe(2950)

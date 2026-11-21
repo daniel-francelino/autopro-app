@@ -1,40 +1,14 @@
-import { defineEventHandler, getQuery } from 'h3'
+import { defineEventHandler, getQuery, createError } from 'h3'
 import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
-import { parseDateRange, toNumber, qArr, paginate, sortFactor, normalizeReportStatus, normalizeStatusFilters, roundMoney, matchesPaymentMethodFilter } from '../../utils/report-helpers'
-import { matchesCommissionDateField, normalizeCommissionDateField, commissionSortDate } from '../../utils/commission-date-filter'
-import { isOldCommissionReference } from '../../../lib/utils/commission-aging'
-import type { EmployeeNameRecord, CommissionReportOrderRecord } from '../../types/reports'
-
-interface EmployeeFinancialRecord {
-  id: string
-  employee_id?: string | null
-  service_order_id?: string | null
-  reference_date?: string | null
-  payment_date?: string | null
-  amount?: number | string | null
-  status?: string | null
-  record_type?: string | null
-}
-
-interface NormalizedCommissionRecord extends EmployeeFinancialRecord {
-  status: 'paid' | 'pending' | 'cancelled'
-}
-
-interface EnrichedCommissionRecord extends NormalizedCommissionRecord {
-  employee_name: string
-  order_number: string | number
-  order_status: string | null
-  order_payment_status: 'paid' | 'pending' | 'cancelled' | null
-  order_client_name: string | null
-  order_entry_date: string | null
-  order_completion_date: string | null
-  order_total_amount: number
-  undated_pending: boolean
-}
+import { parseDateRange, formatDateKey, toNumber, qArr, normalizeStatusFilters, roundMoney } from '../../utils/report-helpers'
+import { normalizeCommissionDateField } from '../../utils/commission-date-filter'
+import { computeUnlaunchedCommissions, fetchCommissionOrdersByIds, loadCommissionBase } from '../../utils/report-overview-commissions'
+import { OLD_COMMISSION_THRESHOLD_DAYS } from '../../../lib/utils/commission-aging'
+import type { EmployeeNameRecord } from '../../types/reports'
 
 interface CommissionSummary {
   total: number
@@ -53,6 +27,25 @@ interface CommissionSummary {
   // Contagens de comissões (sem bônus) pagas/pendentes do período, para os detalhes dos cards.
   paidCount: number
   pendingCount: number
+  // Estimativa: comissão das OS do período ainda não lançada (direito do plano menos o já lançado). null = não se aplica aos filtros.
+  unlaunched: { total: number, orders: number } | null
+}
+
+interface CommissionsRpcResult {
+  items?: unknown[]
+  pagination?: { page: number, pageSize: number, totalItems: number, totalPages: number }
+  summary?: {
+    paid?: number
+    pending?: number
+    paidCount?: number
+    pendingCount?: number
+    count?: number
+    pendingOverdue?: { count: number, total: number }
+    pendingWithoutDate?: { count: number, total: number }
+    employeeCount?: number
+    employeeCountWithCommission?: number
+  }
+  byEmployee?: Array<{ name: string, total: number, paid: number, pending: number }>
 }
 
 export default defineEventHandler(async (event) => {
@@ -79,18 +72,29 @@ export default defineEventHandler(async (event) => {
   const page = Math.max(1, Math.floor(toNumber(query.page, 1)))
   const pageSize = Math.min(100, Math.max(1, Math.floor(toNumber(query.pageSize, 10))))
 
-  const [records, orders, employees] = await Promise.all([
-    fetchAllOrganizationRows<EmployeeFinancialRecord>(supabase, {
-      table: 'employee_financial_records',
-      organizationId,
-      nullColumns: ['deleted_at'],
-      order: { column: 'reference_date' }
-    }),
-    fetchAllOrganizationRows<CommissionReportOrderRecord>(supabase, {
-      table: 'service_orders',
-      organizationId,
-      nullColumns: ['deleted_at'],
-      order: { column: 'created_at' }
+  const fromKey = dateFrom ? formatDateKey(dateFrom) : null
+  const toKey = dateTo ? formatDateKey(dateTo) : null
+  const employeeFilterIds = employeeIds.length > 0 ? employeeIds.map(String) : (employeeId ? [employeeId] : [])
+
+  // Filtros, totais, gráfico e a página da lista são calculados no banco (RPC report_commissions, migration 121).
+  const [{ data: rpcData, error: rpcError }, employees] = await Promise.all([
+    supabase.rpc('report_commissions', {
+      p_organization_id: organizationId,
+      p_from: fromKey,
+      p_to: toKey,
+      p_date_field: dateField,
+      p_employee_ids: employeeFilterIds,
+      p_statuses: statusFilters,
+      p_record_types: recordTypes,
+      p_order_statuses: orderStatusFilters,
+      p_payment_statuses: paymentStatusFilters,
+      p_payment_methods: paymentMethods,
+      p_search: searchTerm,
+      p_sort_by: sortBy,
+      p_sort_order: sortOrder,
+      p_page: page,
+      p_page_size: pageSize,
+      p_old_days: OLD_COMMISSION_THRESHOLD_DAYS
     }),
     fetchAllOrganizationRows<EmployeeNameRecord>(supabase, {
       table: 'employees',
@@ -98,77 +102,12 @@ export default defineEventHandler(async (event) => {
       nullColumns: ['deleted_at']
     })
   ])
+  if (rpcError) throw createError({ statusCode: 500, statusMessage: 'Erro ao calcular o relatório de comissões' })
+  const rpc = (rpcData ?? {}) as CommissionsRpcResult
+  const rs = rpc.summary ?? {}
 
-  const employeesMap = new Map<string, EmployeeNameRecord>(employees.map(employee => [String(employee.id), employee]))
-  const ordersMap = new Map<string, CommissionReportOrderRecord>(orders.map(order => [String(order.id || ''), order]))
-
-  const filteredRecords = records.filter((record) => {
-    const order = record?.service_order_id ? ordersMap.get(String(record.service_order_id)) : null
-
-    // Single date-field filter (entry/generation/payment); bonus rows use reference_date for 'entry'.
-    if (!matchesCommissionDateField(record, order, dateField, { dateFrom, dateTo })) return false
-
-    if (employeeIds.length > 0) {
-      if (!employeeIds.includes(String(record?.employee_id || ''))) return false
-    } else if (employeeId && record?.employee_id !== employeeId) {
-      return false
-    }
-
-    if (paymentStatusFilters.length > 0) {
-      const orderPaymentStatus = normalizeReportStatus(order?.payment_status)
-      if (!paymentStatusFilters.includes(orderPaymentStatus)) return false
-    }
-
-    const recordStatus = normalizeReportStatus(record?.status)
-    if (statusFilters.length > 0 && !statusFilters.includes(recordStatus)) return false
-
-    if (orderStatusFilters.length > 0) {
-      const orderStatus = String(order?.status || '')
-      if (!orderStatus || !orderStatusFilters.includes(orderStatus)) return false
-    }
-
-    if (paymentMethods.length > 0) {
-      if (!matchesPaymentMethodFilter(paymentMethods, order?.payment_method)) return false
-    }
-
-    if (recordTypes.length > 0 && !recordTypes.includes(String(record?.record_type || ''))) return false
-
-    if (searchTerm) {
-      const employeeName = String(employeesMap.get(String(record?.employee_id || ''))?.name || '').toLowerCase()
-      if (!employeeName.includes(searchTerm)) return false
-    }
-
-    return true
-  })
-
-  const normalizedRecords: NormalizedCommissionRecord[] = filteredRecords.map(record => ({
-    ...record,
-    status: normalizeReportStatus(record?.status)
-  }))
-
-  // Bonus rows can be part of normalizedRecords (e.g. no recordType filter,
-  // "Todos") but the headline "Total de comissões" must never blend the two
-  // — always sum commission-only here, independent of which record types
-  // the active filter lets into the list/table.
-  // BL-24 / D8 B: no modo "pagamento", pendentes sem payment_date formam o grupo
-  // "Pendentes sem data", fora dos totais do periodo (continuam na lista, sinalizados).
-  const isUndatedPending = (record: NormalizedCommissionRecord) =>
-    dateField === 'payment' && !record?.payment_date && record.status === 'pending'
-  const periodRecords = normalizedRecords.filter(record => !isUndatedPending(record))
-  const undatedPendingCommissions = normalizedRecords
-    .filter(record => isUndatedPending(record) && String(record?.record_type || '') === 'commission')
-  const commissionOnlyRecords = periodRecords.filter(record => String(record?.record_type || '') === 'commission')
-  const paidCommissions = roundMoney(commissionOnlyRecords
-    .filter(record => record.status === 'paid')
-    .reduce((sum, record) => sum + toNumber(record?.amount, 0), 0))
-  const pendingCommissions = roundMoney(commissionOnlyRecords
-    .filter(record => record.status === 'pending')
-    .reduce((sum, record) => sum + toNumber(record?.amount, 0), 0))
-  const overdueCommissions = commissionOnlyRecords
-    .filter(record => record.status === 'pending' && isOldCommissionReference(record?.reference_date))
-  // Modo "pagamento": pendentes sem payment_date ficam fora do periodo, mas continuam contando como atrasadas pela reference_date.
-  const overdueUndated = undatedPendingCommissions.filter(record => isOldCommissionReference(record?.reference_date))
-  const overdueAll = [...overdueCommissions, ...overdueUndated]
+  const paidCommissions = roundMoney(toNumber(rs.paid, 0))
+  const pendingCommissions = roundMoney(toNumber(rs.pending, 0))
   // COM-12 / D8: total = pago + pendente (canceladas fora).
   const totalCommissions = roundMoney(paidCommissions + pendingCommissions)
 
@@ -176,98 +115,70 @@ export default defineEventHandler(async (event) => {
     total: totalCommissions,
     paid: paidCommissions,
     pending: pendingCommissions,
-    count: periodRecords.length,
+    count: toNumber(rs.count, 0),
     totalCommissions,
     totalPaid: paidCommissions,
     totalPending: pendingCommissions,
-    employeeCount: 0,
-    employeeCountWithCommission: 0,
-    paidCount: commissionOnlyRecords.filter(record => record.status === 'paid').length,
-    pendingCount: commissionOnlyRecords.filter(record => record.status === 'pending').length,
+    employeeCount: toNumber(rs.employeeCount, 0),
+    employeeCountWithCommission: toNumber(rs.employeeCountWithCommission, 0),
+    paidCount: toNumber(rs.paidCount, 0),
+    pendingCount: toNumber(rs.pendingCount, 0),
     pendingOverdue: {
-      count: overdueAll.length,
-      total: roundMoney(overdueAll.reduce((sum, record) => sum + toNumber(record?.amount, 0), 0))
+      count: toNumber(rs.pendingOverdue?.count, 0),
+      total: roundMoney(toNumber(rs.pendingOverdue?.total, 0))
     },
     pendingWithoutDate: {
-      count: undatedPendingCommissions.length,
-      total: roundMoney(undatedPendingCommissions.reduce((sum, record) => sum + toNumber(record?.amount, 0), 0))
+      count: toNumber(rs.pendingWithoutDate?.count, 0),
+      total: roundMoney(toNumber(rs.pendingWithoutDate?.total, 0))
+    },
+    unlaunched: null
+  }
+
+  // "A lançar": só quando os filtros não a descaracterizam (data por pagamento, status que exclui pendente,
+  // tipo sem comissão, filtros de pagamento da OS). Mesma base e mesma função da Visão Geral. Complementar:
+  // se falhar, o relatório segue sem o card.
+  const unlaunchedApplies = dateField !== 'payment'
+    && (recordTypes.length === 0 || recordTypes.includes('commission'))
+    && (statusFilters.length === 0 || statusFilters.includes('pending'))
+    && paymentStatusFilters.length === 0
+    && paymentMethods.length === 0
+  if (unlaunchedApplies && fromKey && toKey) {
+    try {
+      let employeeFilter: Set<string> | null = employeeFilterIds.length > 0 ? new Set(employeeFilterIds) : null
+      if (searchTerm) {
+        const byName = new Set(employees.filter(e => String(e.name || '').toLowerCase().includes(searchTerm)).map(e => String(e.id)))
+        employeeFilter = employeeFilter ? new Set([...employeeFilter].filter(id => byName.has(id))) : byName
+      }
+      const base = await loadCommissionBase(supabase, organizationId, fromKey, toKey, orderStatusFilters)
+      const { unlaunched, unlaunchedOrders } = await computeUnlaunchedCommissions(supabase, organizationId, {
+        orders: await fetchCommissionOrdersByIds(supabase, organizationId, base.orderIds),
+        launched: base.launched,
+        activeEmployeeIds: new Set(employees.map(e => String(e.id))),
+        employeeFilter
+      })
+      summary.unlaunched = { total: unlaunched, orders: unlaunchedOrders }
+    } catch (err) {
+      console.error('[commissions] a lançar falhou:', err instanceof Error ? err.message : err)
     }
   }
 
-  const byEmployeeMap: Record<string, { name: string, total: number, paid: number, pending: number }> = {}
-  // Same definition as the KPI: commission-only (bonus excluded), pending only when pending.
-  for (const record of commissionOnlyRecords) {
-    const employeeName = String(employeesMap.get(String(record?.employee_id || ''))?.name || 'Unknown')
-    if (!byEmployeeMap[employeeName]) {
-      byEmployeeMap[employeeName] = { name: employeeName, total: 0, paid: 0, pending: 0 }
-    }
-    const amount = toNumber(record?.amount, 0)
-    // total = pago + pendente (canceladas fora, COM-12 / D8)
-    if (record.status === 'paid') {
-      byEmployeeMap[employeeName].paid += amount
-      byEmployeeMap[employeeName].total += amount
-    } else if (record.status === 'pending') {
-      byEmployeeMap[employeeName].pending += amount
-      byEmployeeMap[employeeName].total += amount
-    }
-  }
-
-  const employeeChartData = Object.values(byEmployeeMap).map(entry => ({
+  const employeeChartData = (rpc.byEmployee ?? []).map(entry => ({
     name: entry.name,
-    total: roundMoney(entry.total),
-    paid: roundMoney(entry.paid),
-    pending: roundMoney(entry.pending)
-  })).sort((employeeA, employeeB) => employeeB.total - employeeA.total)
-  summary.employeeCount = employeeChartData.length
-  summary.employeeCountWithCommission = employeeChartData.filter(entry => entry.total > 0).length
+    total: roundMoney(toNumber(entry.total, 0)),
+    paid: roundMoney(toNumber(entry.paid, 0)),
+    pending: roundMoney(toNumber(entry.pending, 0))
+  }))
 
   const statusDistribution = [
     { name: 'Pagas', value: paidCommissions, color: '#22c55e' },
     { name: 'Pendentes', value: pendingCommissions, color: '#f59e0b' }
   ]
 
-  const enrichedRecords: EnrichedCommissionRecord[] = normalizedRecords.map((record) => {
-    const order = record?.service_order_id ? ordersMap.get(String(record.service_order_id)) : null
-    return {
-      ...record,
-      undated_pending: isUndatedPending(record),
-      employee_name: String(employeesMap.get(String(record?.employee_id || ''))?.name || 'Unknown'),
-      order_number: order?.number || 'N/A',
-      order_status: order?.status || null,
-      order_payment_status: order?.payment_status ? normalizeReportStatus(order.payment_status) : null,
-      order_client_name: order?.client_name || null,
-      order_entry_date: order?.entry_date || null,
-      order_completion_date: order?.completion_date || null,
-      order_total_amount: toNumber(order?.total_amount, 0)
-    }
-  })
-
-  const factor = sortFactor(sortOrder)
-  enrichedRecords.sort((recordA, recordB) => {
-    if (sortBy === 'employee') {
-      return String(recordA.employee_name || '').localeCompare(String(recordB.employee_name || ''), 'pt-BR', { sensitivity: 'base' }) * factor
-    }
-    if (sortBy === 'order') {
-      return String(recordA.order_number || '').localeCompare(String(recordB.order_number || ''), 'pt-BR', {
-        sensitivity: 'base',
-        numeric: true
-      }) * factor
-    }
-    if (sortBy === 'amount') {
-      return (toNumber(recordA?.amount, 0) - toNumber(recordB?.amount, 0)) * factor
-    }
-    if (sortBy === 'status') {
-      return String(recordA?.status || '').localeCompare(String(recordB?.status || ''), 'pt-BR', { sensitivity: 'base' }) * factor
-    }
-
-    return commissionSortDate(recordA, dateField).localeCompare(commissionSortDate(recordB, dateField)) * factor
-  })
-
-  const { data: items, pagination } = paginate(enrichedRecords, page, pageSize)
+  const pagination = rpc.pagination ?? { page: 1, pageSize, totalItems: 0, totalPages: 1 }
 
   return {
     data: {
-      items,
+      items: rpc.items ?? [],
       pagination,
       sort: { sortBy, sortOrder },
       summary,

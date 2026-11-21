@@ -15,6 +15,7 @@ const props = defineProps<{
     pendingCount?: number
     pendingOverdue?: { count: number, total: number }
     pendingWithoutDate?: { count: number, total: number }
+    unlaunched?: { total: number, orders: number } | null
   }
   byEmployee?: Array<{ name: string, total: number, paid: number, pending: number }>
 }>()
@@ -37,6 +38,8 @@ const undated = computed(() => props.summary.pendingWithoutDate ?? { count: 0, t
 const paidCount = computed(() => props.summary.paidCount ?? 0)
 const pendingCount = computed(() => props.summary.pendingCount ?? 0)
 const employees = computed(() => props.byEmployee ?? [])
+// Estimativa de comissão das OS ainda sem comissão lançada; null quando os filtros não se aplicam (ex.: filtro por pagamento).
+const unlaunched = computed(() => props.summary.unlaunched ?? null)
 
 // Top 5 funcionários por coluna (o gráfico já vem ordenado por total).
 function topEmployees(field: 'total' | 'paid' | 'pending'): Detail[] {
@@ -80,6 +83,18 @@ const stats = computed(() => {
         ...topEmployees('pending')
       ] as Detail[]
     },
+    ...(unlaunched.value
+      ? [{
+          label: 'A lançar (estimativa)', value: formatCurrency(unlaunched.value.total), icon: 'i-lucide-hourglass', color: 'text-amber-500', bg: 'bg-amber-500/10',
+          description: plural(unlaunched.value.orders, 'OS sem comissão lançada', 'OS sem comissão lançada'),
+          hint: 'Comissão calculada pelo plano das OS do período (finalizadas ou em andamento, sem canceladas e orçamentos) que ainda não foi lançada. É uma previsão e não entra no Total comissões. A Visão Geral soma este valor e as pendentes em "Custo estimado".',
+          details: [
+            { label: 'OS com comissão a lançar', value: String(unlaunched.value.orders) },
+            { label: 'Pendentes (já lançadas)', value: formatCurrency(props.summary.totalPending ?? 0) },
+            { label: 'Pendentes + a lançar', value: formatCurrency((props.summary.totalPending ?? 0) + unlaunched.value.total) }
+          ] as Detail[]
+        }]
+      : []),
     {
       label: `Pendentes há +${OLD_COMMISSION_THRESHOLD_DAYS} dias`, value: formatCurrency(overdue.value.total), icon: 'i-lucide-alarm-clock', color: 'text-error', bg: 'bg-error/10',
       description: plural(overdue.value.count, 'comissão', 'comissões'),

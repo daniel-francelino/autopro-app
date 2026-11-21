@@ -31,6 +31,7 @@ interface ExportCommissionRecord extends EmployeeFinancialRecord {
   order_status: string | null
   order_payment_status: 'paid' | 'pending' | 'cancelled' | null
   order_entry_date: string | null
+  order_completion_date: string | null
 }
 
 function formatDateTime(value: Date) {
@@ -154,7 +155,8 @@ export default defineReportExportHandler('export-commissions', async (event) => 
         order_number: order?.number || null,
         order_status: order?.status || null,
         order_payment_status: order?.payment_status ? normalizeReportStatus(order.payment_status) : null,
-        order_entry_date: order?.entry_date || null
+        order_entry_date: order?.entry_date || null,
+        order_completion_date: order?.completion_date || null
       }
     })
 

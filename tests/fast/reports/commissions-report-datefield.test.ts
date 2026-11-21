@@ -2,8 +2,9 @@
 // docs/testing/comissoes-cenarios-pr6-pr12-pr13.md. Testes RED escritos antes da implementação.
 //
 // DECISÕES ADOTADAS COMO PROPOSTA (a confirmar pelo dono do produto):
-//  - Parâmetro `dateField` (query no GET, body no POST de exportação): 'entry' (padrão = data de entrada da OS),
-//    'generation', 'payment'. Valor inválido / array / vazio cai em 'entry' (fallback, sem 400).
+//  - Parâmetro `dateField` (query no GET, body no POST de exportação): 'completion' (padrão desde 2026-11-21, BL-22:
+//    conclusão da OS; legado sem conclusão e OS não finalizada usam a entrada), 'entry' (data de entrada da OS),
+//    'generation', 'payment'. Valor inválido / array / vazio cai em 'completion' (fallback, sem 400).
 //  - 'generation' = reference_date da comissão (registros com OS válida) / created_at (registros sem OS válida).
 //    OS-vinculadas nos fixtures têm created_at no mesmo mês de reference_date, para não amarrar a escolha.
 //  - 'payment' = payment_date. Pendentes (sem payment_date) CONTINUAM aparecendo, em qualquer período.
@@ -240,10 +241,10 @@ describe('DF-13: UMA função de filtro compartilhada (nome/assinatura PROPOSTOS
       expect(src, f).not.toMatch(/new Date\(`\$\{order\??\.entry_date\}/)
     }
   })
-  it('normalizeCommissionDateField: padrão entry, inválidos caem em entry', async () => {
+  it('normalizeCommissionDateField: padrão completion, inválidos caem em completion', async () => {
     const { normalizeCommissionDateField: n } = await load()
-    expect([undefined, '', 'xyz', ['payment'], null].map(n)).toEqual(['entry', 'entry', 'entry', 'entry', 'entry'])
-    expect(['entry', 'generation', 'payment'].map(n)).toEqual(['entry', 'generation', 'payment'])
+    expect([undefined, '', 'xyz', ['payment'], null].map(n)).toEqual(['completion', 'completion', 'completion', 'completion', 'completion'])
+    expect(['completion', 'entry', 'generation', 'payment'].map(n)).toEqual(['completion', 'entry', 'generation', 'payment'])
   })
   it('matchesCommissionDateField(record, order, field, {dateFrom, dateTo}): matriz por campo, datas nulas', async () => {
     const { matchesCommissionDateField: m } = await load()
@@ -350,8 +351,8 @@ describe('DF-19: front (estático; sem browser)', () => {
   it('P6-F2: subtítulo da exportação tem espaço após "):"', () => {
     expect(read('server/api/reports/export-commissions.post.ts')).toMatch(/Período \(\$\{dateFieldLabel\}\): \$\{/)
   })
-  it('useReportDateRange expõe dateField com padrão entry', () => {
-    expect(read('app/composables/useReportDateRange.ts')).toMatch(/dateField[\s\S]*'entry'/)
+  it('useReportDateRange expõe dateField com padrão completion', () => {
+    expect(read('app/composables/useReportDateRange.ts')).toMatch(/dateField[\s\S]*'completion'/)
   })
   it('lista do relatório envia dateField na query', () => {
     expect(read('app/composables/useCommissionsReportList.ts')).toMatch(/dateField/)

@@ -104,7 +104,7 @@ export type CommissionReportOrderRecord = Pick<ServiceOrderRecord,
 
 /** export-commissions.post.ts */
 export type CommissionExportOrderRecord = Pick<ServiceOrderRecord,
-  'id' | 'number' | 'status' | 'payment_status' | 'payment_method' | 'entry_date'>
+  'id' | 'number' | 'status' | 'payment_status' | 'payment_method' | 'entry_date' | 'completion_date'>
 
 /** employee-commission-report.ts (id is required there) */
 export type EmployeeCommissionOrderRecord

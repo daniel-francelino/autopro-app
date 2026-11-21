@@ -14,6 +14,10 @@ const requestHeaders = import.meta.server
   : undefined
 
 const { dateFrom, dateTo } = useReportDateRange()
+const { can } = useWorkshopPermissions()
+const canSeeCommissions = computed(() => can(ActionCode.REPORTS_COMMISSIONS))
+// Rótulos de KPI cujo popover tem comissões (link para o relatório, mesmo período).
+const COMMISSION_KPIS = ['Custo bruto', 'Custo estimado', 'Custo total previsto']
 
 interface ChartPoint {
   name: string
@@ -282,7 +286,7 @@ const kpiGroups = computed(() => [
         value: formatCurrency(overview.value?.estimatedCosts ?? 0),
         icon: 'i-lucide-clock-alert',
         color: 'text-orange-600',
-        hint: 'Despesas ainda a pagar (status Pendente, Parcial ou Vencido, com vencimento no período) + custo de peças/itens das ordens em andamento (Aberta, Em andamento ou Aguardando peça, com data de entrada no período) + comissões ainda não pagas das OS do período (Aberta, Em andamento, Aguardando peça, Concluída, Faturada ou Entregue, pela data de entrada): as já lançadas como pendentes e o valor calculado das OS cuja comissão ainda não foi lançada. Não inclui OS canceladas nem orçamentos, nem bônus. Em despesas parciais, considera o valor total do lançamento.'
+        hint: 'Despesas ainda a pagar (status Pendente, Parcial ou Vencido, com vencimento no período) + custo de peças/itens das ordens em andamento (Aberta, Em andamento ou Aguardando peça, com data de entrada no período) + comissões ainda não pagas das OS do período (Concluída, Faturada ou Entregue pela data de conclusão; Aberta, Em andamento ou Aguardando peça pela data de entrada): as já lançadas como pendentes e o valor calculado das OS cuja comissão ainda não foi lançada. Não inclui OS canceladas nem orçamentos, nem bônus. Em despesas parciais, considera o valor total do lançamento.'
       },
       {
         label: 'Custo total previsto',
@@ -493,6 +497,13 @@ const kpiGroups = computed(() => [
                   <p class="text-xs text-muted">
                     {{ kpi.hint }}
                   </p>
+                  <NuxtLink
+                    v-if="canSeeCommissions && COMMISSION_KPIS.includes(kpi.label)"
+                    to="/app/reports/commissions"
+                    class="text-xs text-primary hover:underline"
+                  >
+                    Ver comissões do período
+                  </NuxtLink>
                 </div>
               </template>
             </UPopover>

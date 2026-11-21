@@ -207,8 +207,10 @@ describe('CHAR paginação fetchAllOrganizationRows (P2-11)', () => {
     const { readFileSync } = await import('node:fs')
     const { join } = await import('node:path')
     const { ROOT } = await import('../../support/source-scan')
-    const src = readFileSync(join(ROOT, 'server/api/reports/commissions.get.ts'), 'utf8')
-    // US-12/PR-7: a busca passou a excluir registros soft-deletados (nullColumns: ['deleted_at']); coluna existe na migration 20240101000020.
-    expect(src).toMatch(/table: 'employee_financial_records',\s+organizationId,\s+nullColumns: \['deleted_at'\],\s+order: \{ column: 'reference_date' \}/)
+    // O relatório agora roda na RPC report_commissions (migration 121): exclui registros soft-deletados (US-12/PR-7)
+    // e desempata a ordenação por reference_date e id (BL-36), de forma determinística entre páginas.
+    const sql = readFileSync(join(ROOT, 'supabase/migrations/20240101000121_create_report_commissions_rpcs.sql'), 'utf8')
+    expect(sql).toMatch(/FROM public\.employee_financial_records r[\s\S]*?r\.deleted_at IS NULL/)
+    expect(sql).toMatch(/k\.reference_date ASC, k\.id ASC/)
   })
 })

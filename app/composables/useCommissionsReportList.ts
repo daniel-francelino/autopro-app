@@ -3,6 +3,7 @@ export interface CommissionReportItem {
   employee_name: string
   order_number: string | null
   order_entry_date: string | null
+  order_completion_date?: string | null
   order_status: string | null
   order_payment_status: string | null
   reference_date: string
@@ -20,6 +21,7 @@ export interface CommissionSummary {
   count?: number
   pendingOverdue?: { count: number, total: number }
   pendingWithoutDate?: { count: number, total: number }
+  unlaunched?: { total: number, orders: number } | null
   paidCount?: number
   pendingCount?: number
 }
@@ -47,7 +49,6 @@ interface CommissionsReportResponse {
 export interface CommissionsListFilters {
   dateFrom: Ref<string>
   dateTo: Ref<string>
-  dateField: Ref<string>
   selectedEmployees: Ref<string[]>
   commissionStatus: Ref<string[]>
   recordType: Ref<string[]>
@@ -86,7 +87,6 @@ export function useCommissionsReportList(filters: CommissionsListFilters, pageSi
         query: {
           dateFrom: filters.dateFrom.value,
           dateTo: filters.dateTo.value,
-          dateField: filters.dateField.value,
           page,
           pageSize: limit,
           employeeIds: filters.selectedEmployees.value.length ? filters.selectedEmployees.value : undefined,
@@ -112,7 +112,7 @@ export function useCommissionsReportList(filters: CommissionsListFilters, pageSi
 
   watch(
     [
-      filters.dateFrom, filters.dateTo, filters.dateField, filters.selectedEmployees, filters.commissionStatus,
+      filters.dateFrom, filters.dateTo, filters.selectedEmployees, filters.commissionStatus,
       filters.recordType, filters.orderStatusFilters, filters.paymentStatusFilters,
       filters.paymentMethods, filters.sortBy, filters.sortOrder
     ],

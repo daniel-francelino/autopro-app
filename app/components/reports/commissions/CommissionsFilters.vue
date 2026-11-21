@@ -24,7 +24,6 @@ const props = withDefaults(defineProps<CommissionsFiltersProps>(), {
 
 const dateFrom = defineModel<string>('dateFrom')
 const dateTo = defineModel<string>('dateTo')
-const dateField = defineModel<string>('dateField', { default: 'entry' })
 const selectedEmployees = defineModel<string[]>('selectedEmployees', { default: () => [] })
 const commissionStatus = defineModel<string[]>('commissionStatus', { default: () => [] })
 const recordType = defineModel<string[]>('recordType', { default: () => [] })
@@ -43,19 +42,6 @@ const sortedEmployees = computed(() =>
     .filter(employee => employee?.label)
     .sort((employeeA, employeeB) => employeeA.label.localeCompare(employeeB.label, 'pt-BR'))
 )
-
-const dateFieldOptions = [
-  { value: 'entry', label: 'Entrada da OS' },
-  { value: 'generation', label: 'Geração' },
-  { value: 'payment', label: 'Pagamento' }
-]
-const dateFieldHints: Record<string, string> = {
-  entry: 'Usa a data de entrada da OS; destaca a coluna "Entrada OS".',
-  generation: 'Usa a data de geração da comissão; destaca a coluna "Referência".',
-  payment: 'Usa a data de pagamento da comissão; destaca a coluna "Pagamento".'
-}
-const dateFieldHint = computed(() => dateFieldHints[dateField.value] ?? dateFieldHints.entry)
-const dateFieldLabel = computed(() => dateFieldOptions.find(option => option.value === dateField.value)?.label ?? 'Entrada da OS')
 
 const commissionStatusOptions: TagFilterOption[] = [
   { value: 'paid', label: 'Pagas', color: 'success', icon: 'i-lucide-circle-check' },
@@ -106,29 +92,13 @@ const paymentMethodOptions: TagFilterOption[] = [
       <!-- Row 1: date range -->
       <div>
         <p class="mb-1 text-xs font-medium text-muted">
-          {{ props.dateLabel }} ({{ dateFieldLabel }})
+          {{ props.dateLabel }} (conclusão da OS)
         </p>
         <UiDateRangePicker
           v-model:from="dateFrom"
           v-model:to="dateTo"
           class="w-full"
         />
-      </div>
-
-      <div>
-        <p class="mb-1 text-xs font-medium text-muted">
-          Filtrar por
-        </p>
-        <USelect
-          v-model="dateField"
-          aria-label="Filtrar por"
-          :items="dateFieldOptions"
-          value-key="value"
-          class="w-full"
-        />
-        <p class="mt-1 text-xs text-muted">
-          {{ dateFieldHint }}
-        </p>
       </div>
 
       <!-- Row 2: employee + commission status + record type -->
