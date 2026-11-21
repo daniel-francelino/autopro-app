@@ -4,13 +4,7 @@ import { formatPaymentMethodLabel } from '~/utils/report-debtors'
 import {
   commissionBaseLabel,
   commissionFormula,
-  commissionStatusColor,
-  commissionStatusLabel,
-  commissionTypeLabel,
-  orderStatusBadgeColor,
-  orderStatusBadgeLabel,
-  paymentStatusBadgeColor,
-  paymentStatusBadgeLabel
+  commissionTypeLabel
 } from '~/utils/commission-display'
 
 export interface CommissionCalculationBreakdownItem {
@@ -244,11 +238,7 @@ const showFooter = computed(() => !!props.data && !props.loading && !props.error
               </p>
             </div>
             <div class="flex flex-col items-end gap-1">
-              <UBadge
-                :color="commissionStatusColor(props.data.status)"
-                variant="subtle"
-                :label="commissionStatusLabel(props.data.status)"
-              />
+              <ReportsCommissionsCommissionStatusChip :status="props.data.status" />
               <p class="text-xs text-muted">
                 Pagamento: <span class="font-medium text-highlighted">{{ formatPaymentDate(props.data.paymentDate) }}</span>
               </p>
@@ -355,18 +345,9 @@ const showFooter = computed(() => !!props.data && !props.loading && !props.error
             <div class="flex items-center justify-between gap-3 sm:col-span-2">
               <span class="text-muted">OS</span>
               <div class="flex items-center gap-2">
-                <UBadge
-                  v-if="props.data.order.status"
-                  :color="orderStatusBadgeColor(props.data.order.status)"
-                  variant="subtle"
-                  :label="orderStatusBadgeLabel(props.data.order.status)"
-                  size="xs"
-                />
-                <UBadge
-                  v-if="props.data.order.paymentStatus"
-                  :color="paymentStatusBadgeColor(props.data.order.paymentStatus)"
-                  variant="soft"
-                  :label="paymentStatusBadgeLabel(props.data.order.paymentStatus)"
+                <ReportsCommissionsOrderStatusChips
+                  :status="props.data.order.status"
+                  :payment-status="props.data.order.paymentStatus"
                   size="xs"
                 />
                 <span class="font-mono font-medium text-highlighted">
@@ -606,12 +587,7 @@ const showFooter = computed(() => !!props.data && !props.loading && !props.error
                     <p class="font-semibold text-highlighted">
                       {{ item.employeeName }}
                     </p>
-                    <UBadge
-                      :color="commissionStatusColor(item.status)"
-                      variant="subtle"
-                      :label="commissionStatusLabel(item.status)"
-                      size="xs"
-                    />
+                    <ReportsCommissionsCommissionStatusChip :status="item.status" size="xs" />
                     <UBadge
                       v-if="item.isCurrent"
                       color="primary"

@@ -37,9 +37,9 @@ describe('PAY-15: getCommissionPayErrorMessage', () => {
     expect((await load())(err)).toBe(GENERIC)
   })
 
-  it('commissions.vue usa o helper nos dois pontos de pagamento individual (varredura estática)', () => {
+  it('commissions.vue usa o helper no ponto de pagamento individual (varredura estática)', () => {
     const page = readFileSync(join(ROOT, 'app/pages/app/reports/commissions.vue'), 'utf8')
-    // dentro de um bloco catch (sem fechar chave antes do helper)
-    expect(page.match(/catch \((?:error|e|err)\) \{[^}]*getCommissionPayErrorMessage\(/g)?.length ?? 0).toBeGreaterThanOrEqual(2)
+    // Todo pagamento unitário passa pelo modal (data + conta): um único ponto, dentro de um bloco catch.
+    expect(page.match(/catch \((?:error|e|err)\) \{[^}]*getCommissionPayErrorMessage\(/g)?.length ?? 0).toBeGreaterThanOrEqual(1)
   })
 })

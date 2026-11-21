@@ -7,14 +7,6 @@ import type { CommissionReportItem } from '~/composables/useCommissionsReportLis
 import CommissionsBulkResultModal from '~/components/reports/commissions/CommissionsBulkResultModal.vue'
 import { formatPaymentDate } from '~/utils/payment-date'
 import { ActionCode } from '~/constants/action-codes'
-import {
-  commissionStatusColor,
-  commissionStatusLabel,
-  orderStatusBadgeColor,
-  orderStatusBadgeLabel,
-  paymentStatusBadgeColor,
-  paymentStatusBadgeLabel
-} from '~/utils/commission-display'
 import { commissionDaysPending, isOldCommissionReference } from '../../../../lib/utils/commission-aging'
 import { getCommissionPayErrorMessage } from '../../../../lib/utils/commission-pay-error-message'
 import {
@@ -174,11 +166,9 @@ function dateFieldHighlight(field: string) {
 const columns = computed(() => [
   ...(canUpdate.value ? [{ id: 'select', header: '', enableSorting: false }] : []),
   { accessorKey: 'reference_date', header: 'Referência', meta: dateFieldHighlight('generation') },
-  { accessorKey: 'employee_name', header: 'Funcionário' },
-  { accessorKey: 'order_number', header: 'OS', meta: { class: { th: 'min-w-[110px]', td: 'min-w-[110px] whitespace-nowrap' } } },
-  { accessorKey: 'order_entry_date', header: 'Entrada OS', enableSorting: false, meta: dateFieldHighlight('entry') },
+  { accessorKey: 'order_number', header: 'OS', meta: { class: { th: 'min-w-[150px]', td: 'min-w-[150px] whitespace-nowrap' } } },
+  { id: 'order_status_col', header: 'Status da OS', enableSorting: false },
   { accessorKey: 'payment_date', header: 'Pagamento', enableSorting: false, meta: dateFieldHighlight('payment') },
-  { id: 'order_status_col', header: 'Status / Pgto OS', enableSorting: false },
   { accessorKey: 'amount', header: 'Comissão' },
   { id: 'status_col', header: 'Status Com.' },
   { id: 'actions', header: '', enableSorting: false }
@@ -255,11 +245,14 @@ const bulkPayTotal = computed(() =>
   bulkPayItems.value.reduce((sum, item) => sum + parseFloat(String(item.amount || 0)), 0)
 )
 
+async function ensureBankAccounts() {
+  if (bankAccounts.value.length) return
+  const res = await $fetch<{ items: BankAccountItem[] }>('/api/bank-accounts', { query: { is_active: 'true' } })
+  bankAccounts.value = res.items ?? []
+}
+
 async function openBulkPay() {
-  if (!bankAccounts.value.length) {
-    const res = await $fetch<{ items: BankAccountItem[] }>('/api/bank-accounts', { query: { is_active: 'true' } })
-    bankAccounts.value = res.items ?? []
-  }
+  await ensureBankAccounts()
   bulkPayOpen.value = true
 }
 
@@ -310,13 +303,13 @@ async function refreshListSafe() {
   }
 }
 
-async function handleBulkPay(accountId: string, dateStrategy: BulkDateStrategy) {
+async function handleBulkPay(accountId: string, dateStrategy: BulkDateStrategy, paymentDate: string) {
   bulkPayLoading.value = true
   const pendingIds = bulkPayItems.value.map(item => item.id)
   try {
     const res = await $fetch<{ data?: unknown }>('/api/financial/pay-commissions-bulk', withOrigin('commission_bulk', {
       method: 'POST',
-      body: { registroIds: pendingIds, contaBancariaId: accountId, dateStrategy }
+      body: { registroIds: pendingIds, contaBancariaId: accountId, dateStrategy, dataPagamento: paymentDate || undefined }
     }))
     const summary = summarizeCommissionBulkResult('pay', res?.data, pendingIds)
     bulkPayOpen.value = false
@@ -352,32 +345,25 @@ interface PaySource {
 }
 
 async function payCommissionSource(source: PaySource) {
-  const id = source.id
-
-  // Sem referência não há como medir antiguidade: não abre o modal de comissão antiga (igual à tabela).
-  if (source.referenceDate && isOldCommission(source.referenceDate)) {
-    payConfirmTarget.value = {
-      id,
-      employeeName: source.employeeName,
-      osLabel: source.orderNumber ? `#${source.orderNumber}` : null,
-      referenceDateIso: source.referenceDate,
-      referenceDateLabel: formatDate(source.referenceDate),
-      daysPending: daysSince(source.referenceDate),
-      amount: source.amount
-    }
-    payConfirmOpen.value = true
+  // Todo pagamento unitário abre o modal (data + conta). Sem referência não há como medir antiguidade.
+  const isOld = !!source.referenceDate && isOldCommission(source.referenceDate)
+  try {
+    await ensureBankAccounts()
+  } catch {
+    toast.add({ title: 'Erro ao carregar contas bancárias', color: 'error' })
     return
   }
-
-  try {
-    await $fetch(`/api/reports/commissions/${id}/pay`, { method: 'POST' })
-    toast.add({ title: 'Comissão marcada como paga!', color: 'success' })
-    selectedIds.value = selectedIds.value.filter(v => v !== id)
-    closeDetailIfShowing(id)
-    await softRefresh()
-  } catch (error) {
-    toast.add({ title: getCommissionPayErrorMessage(error), color: 'error' })
+  payConfirmTarget.value = {
+    id: source.id,
+    employeeName: source.employeeName,
+    osLabel: source.orderNumber ? `#${source.orderNumber}` : null,
+    referenceDateIso: source.referenceDate,
+    referenceDateLabel: source.referenceDate ? formatDate(source.referenceDate) : '',
+    daysPending: isOld ? daysSince(source.referenceDate!) : 0,
+    isOld,
+    amount: source.amount
   }
+  payConfirmOpen.value = true
 }
 
 async function payCommission(id: string) {
@@ -419,12 +405,12 @@ function deleteFromDetail(id: string) {
   }
 }
 
-async function confirmPayFromModal(paymentDate: string) {
+async function confirmPayFromModal(paymentDate: string, bankAccountId: string) {
   if (!payConfirmTarget.value) return
   const id = payConfirmTarget.value.id
   payConfirmLoading.value = true
   try {
-    await $fetch(`/api/reports/commissions/${id}/pay`, { method: 'POST', body: { paymentDate } })
+    await $fetch(`/api/reports/commissions/${id}/pay`, { method: 'POST', body: { paymentDate, bankAccountId } })
     toast.add({ title: 'Comissão marcada como paga!', color: 'success' })
     payConfirmOpen.value = false
     payConfirmTarget.value = null
@@ -565,7 +551,7 @@ async function exportReport(format: 'csv' | 'pdf') {
           :employees="employees"
         />
 
-        <ReportsCommissionsStats :summary="summary" />
+        <ReportsCommissionsStats :summary="summary" :by-employee="charts.byEmployee" />
 
         <ReportsCommissionsCharts
           :by-employee="charts.byEmployee"
@@ -661,30 +647,36 @@ async function exportReport(format: 'csv' | 'pdf') {
             />
           </template>
 
-          <template #employee_name-cell="{ row }">
+          <template #order_number-cell="{ row }">
             <div class="flex items-center gap-2">
-              <div class="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10">
-                <span class="text-xs font-bold text-primary">
-                  {{ getInitials(rowItem(row).employee_name ?? '') }}
+              <UTooltip :text="rowItem(row).employee_name">
+                <div
+                  class="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10"
+                  :aria-label="rowItem(row).employee_name"
+                >
+                  <span class="text-xs font-bold text-primary">
+                    {{ getInitials(rowItem(row).employee_name ?? '') }}
+                  </span>
+                </div>
+              </UTooltip>
+              <div class="flex flex-col leading-tight">
+                <span v-if="rowItem(row).order_number" class="font-mono text-sm text-muted">
+                  #{{ rowItem(row).order_number }}
+                </span>
+                <span v-else class="text-muted">—</span>
+                <span
+                  v-if="rowItem(row).order_entry_date"
+                  class="text-xs"
+                  :class="dateField === 'entry' ? 'font-semibold text-highlighted' : 'text-muted'"
+                >
+                  {{ formatDate(rowItem(row).order_entry_date || '') }}
                 </span>
               </div>
-              <span class="truncate font-medium text-highlighted">{{ rowItem(row).employee_name }}</span>
             </div>
-          </template>
-
-          <template #order_number-cell="{ row }">
-            <span v-if="rowItem(row).order_number" class="font-mono text-sm text-muted">
-              #{{ rowItem(row).order_number }}
-            </span>
-            <span v-else class="text-muted">—</span>
           </template>
 
           <template #reference_date-cell="{ row }">
             {{ formatDate(rowItem(row).reference_date) }}
-          </template>
-
-          <template #order_entry_date-cell="{ row }">
-            {{ rowItem(row).order_entry_date ? formatDate(rowItem(row).order_entry_date || '') : '—' }}
           </template>
 
           <template #payment_date-cell="{ row }">
@@ -692,23 +684,10 @@ async function exportReport(format: 'csv' | 'pdf') {
           </template>
 
           <template #order_status_col-cell="{ row }">
-            <div v-if="rowItem(row).order_status || rowItem(row).order_payment_status" class="flex flex-wrap items-center gap-1">
-              <UBadge
-                v-if="rowItem(row).order_status"
-                :color="orderStatusBadgeColor(rowItem(row).order_status)"
-                variant="subtle"
-                :label="orderStatusBadgeLabel(rowItem(row).order_status)"
-                size="sm"
-              />
-              <UBadge
-                v-if="rowItem(row).order_payment_status"
-                :color="paymentStatusBadgeColor(rowItem(row).order_payment_status)"
-                variant="outline"
-                :label="`Pgto: ${paymentStatusBadgeLabel(rowItem(row).order_payment_status)}`"
-                size="sm"
-              />
-            </div>
-            <span v-else class="text-sm text-muted">—</span>
+            <ReportsCommissionsOrderStatusChips
+              :status="rowItem(row).order_status"
+              :payment-status="rowItem(row).order_payment_status"
+            />
           </template>
 
           <template #amount-cell="{ row }">
@@ -716,12 +695,7 @@ async function exportReport(format: 'csv' | 'pdf') {
           </template>
 
           <template #status_col-cell="{ row }">
-            <UBadge
-              :color="commissionStatusColor(rowItem(row).status)"
-              variant="subtle"
-              :label="commissionStatusLabel(rowItem(row).status)"
-              size="sm"
-            />
+            <ReportsCommissionsCommissionStatusChip :status="rowItem(row).status" />
           </template>
 
           <template #actions-cell="{ row }">
@@ -797,6 +771,7 @@ async function exportReport(format: 'csv' | 'pdf') {
   <ReportsCommissionsPayConfirmModal
     v-model:open="payConfirmOpen"
     :target="payConfirmTarget"
+    :accounts="bankAccounts"
     :loading="payConfirmLoading"
     @confirm="confirmPayFromModal"
   />

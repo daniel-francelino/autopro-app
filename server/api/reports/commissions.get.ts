@@ -50,6 +50,9 @@ interface CommissionSummary {
   pendingWithoutDate: { count: number, total: number }
   // Comissões (sem bônus) pendentes com referência há mais de OLD_COMMISSION_THRESHOLD_DAYS dias (BRT), mesmos filtros/totais do período.
   pendingOverdue: { count: number, total: number }
+  // Contagens de comissões (sem bônus) pagas/pendentes do período, para os detalhes dos cards.
+  paidCount: number
+  pendingCount: number
 }
 
 export default defineEventHandler(async (event) => {
@@ -179,6 +182,8 @@ export default defineEventHandler(async (event) => {
     totalPending: pendingCommissions,
     employeeCount: 0,
     employeeCountWithCommission: 0,
+    paidCount: commissionOnlyRecords.filter(record => record.status === 'paid').length,
+    pendingCount: commissionOnlyRecords.filter(record => record.status === 'pending').length,
     pendingOverdue: {
       count: overdueAll.length,
       total: roundMoney(overdueAll.reduce((sum, record) => sum + toNumber(record?.amount, 0), 0))
