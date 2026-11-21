@@ -16,6 +16,7 @@ const props = defineProps<{
     pendingOverdue?: { count: number, total: number }
     pendingWithoutDate?: { count: number, total: number }
     unlaunched?: { total: number, orders: number } | null
+    unlaunchedUnavailable?: boolean
   }
   byEmployee?: Array<{ name: string, total: number, paid: number, pending: number }>
 }>()
@@ -94,7 +95,14 @@ const stats = computed(() => {
             { label: 'Pendentes + a lançar', value: formatCurrency((props.summary.totalPending ?? 0) + unlaunched.value.total) }
           ] as Detail[]
         }]
-      : []),
+      : props.summary.unlaunchedUnavailable
+        ? [{
+            label: 'A lançar (estimativa)', value: '-', icon: 'i-lucide-hourglass', color: 'text-amber-500', bg: 'bg-amber-500/10',
+            description: 'indisponível no momento',
+            hint: 'Não foi possível calcular a comissão das OS ainda sem comissão lançada. Tente novamente; os demais valores não são afetados.',
+            details: [] as Detail[]
+          }]
+        : []),
     {
       label: `Pendentes há +${OLD_COMMISSION_THRESHOLD_DAYS} dias`, value: formatCurrency(overdue.value.total), icon: 'i-lucide-alarm-clock', color: 'text-error', bg: 'bg-error/10',
       description: plural(overdue.value.count, 'comissão', 'comissões'),

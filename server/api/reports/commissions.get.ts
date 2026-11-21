@@ -29,6 +29,8 @@ interface CommissionSummary {
   pendingCount: number
   // Estimativa: comissão das OS do período ainda não lançada (direito do plano menos o já lançado). null = não se aplica aos filtros.
   unlaunched: { total: number, orders: number } | null
+  // true quando o "a lançar" se aplica aos filtros mas o cálculo falhou (a tela mostra o card como indisponível).
+  unlaunchedUnavailable: boolean
 }
 
 interface CommissionsRpcResult {
@@ -131,7 +133,8 @@ export default defineEventHandler(async (event) => {
       count: toNumber(rs.pendingWithoutDate?.count, 0),
       total: roundMoney(toNumber(rs.pendingWithoutDate?.total, 0))
     },
-    unlaunched: null
+    unlaunched: null,
+    unlaunchedUnavailable: false
   }
 
   // "A lançar": só no período por Conclusão da OS (a OS ainda não tem registro de comissão, logo sem referência/pagamento)
@@ -158,6 +161,7 @@ export default defineEventHandler(async (event) => {
       })
       summary.unlaunched = { total: unlaunched, orders: unlaunchedOrders }
     } catch (err) {
+      summary.unlaunchedUnavailable = true
       console.error('[commissions] a lançar falhou:', err instanceof Error ? err.message : err)
     }
   }

@@ -85,6 +85,17 @@ describe('Comissões x Visão Geral', () => {
     const report = await getData('commissions', { status: 'paid' })
     expect(report.summary.unlaunched).toBeNull()
   })
+  it('se o cálculo do "a lançar" falhar, o relatório segue e marca o card como indisponível', async () => {
+    const original = fake.client.rpc
+    ;(fake.client as unknown as { rpc: unknown }).rpc = (name: string, args: unknown) =>
+      name === 'report_commission_base'
+        ? Promise.resolve({ data: null, error: { message: 'boom' } })
+        : (original as (n: string, a: unknown) => Promise<unknown>)(name, args)
+    const report = await getData('commissions')
+    expect(report.summary.unlaunched).toBeNull()
+    expect(report.summary.unlaunchedUnavailable).toBe(true)
+    expect(report.summary.totalPending).toBe(70)
+  })
   it('filtro por funcionário restringe o "a lançar" ao funcionário', async () => {
     const e1 = await getData('commissions', { employeeIds: 'e1' })
     const e2 = await getData('commissions', { employeeIds: 'e2' })

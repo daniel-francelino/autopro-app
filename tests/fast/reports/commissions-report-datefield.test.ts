@@ -354,6 +354,13 @@ describe('DF-19: front (estático; sem browser)', () => {
     const opts = src.match(/const dateFieldOptions = \[[\s\S]*?\r?\n\]/)?.[0] ?? ''
     expect([...opts.matchAll(/value: '(\w+)'/g)].map(m => m[1])).toEqual(['completion', 'generation'])
   })
+  it('filtros: sem opção Orçamento no status da OS; "Filtrar por" com dica em tooltip e altura h-9', () => {
+    const src = read('app/components/reports/commissions/CommissionsFilters.vue')
+    expect(src).not.toMatch(/value: 'estimate'/)
+    expect(src).toMatch(/<UTooltip :text="dateFieldHint"/)
+    expect(src).toMatch(/<USelect[\s\S]*?:ui="\{ base: 'h-9' \}"/)
+    expect(src).not.toMatch(/<p class="mt-1 text-xs text-muted">\s*\{\{ dateFieldHint \}\}/)
+  })
   it('P6-F2: subtítulo da exportação tem espaço após "):"', () => {
     expect(read('server/api/reports/export-commissions.post.ts')).toMatch(/Período \(\$\{dateFieldLabel\}\): \$\{/)
   })

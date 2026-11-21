@@ -22,6 +22,7 @@ export interface CommissionSummary {
   pendingOverdue?: { count: number, total: number }
   pendingWithoutDate?: { count: number, total: number }
   unlaunched?: { total: number, orders: number } | null
+  unlaunchedUnavailable?: boolean
   paidCount?: number
   pendingCount?: number
 }

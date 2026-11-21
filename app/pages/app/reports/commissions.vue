@@ -146,6 +146,9 @@ const {
   orderStatusFilters, paymentStatusFilters, paymentMethods, sortBy, sortOrder
 })
 
+// Seleção antiga salva no navegador (ex.: Entrada/Pagamento, que saíram do seletor) volta ao padrão.
+if (!['completion', 'generation'].includes(dateField.value)) dateField.value = 'completion'
+
 await loadCommissions()
 
 // The composable already resets the list itself for these same dependencies —

@@ -154,7 +154,8 @@ export async function loadCommissionBase(
 }
 
 const ORDER_COLUMNS = 'id, entry_date, completion_date, status, items, responsible_employees, discount, total_taxes_amount, commission_manual_adjustments_log'
-const ID_CHUNK = 200
+// Lotes pequenos: o filtro `in` vai na URL e 200 UUIDs (~7,5 KB) chegam perto do limite de 8 KB do gateway.
+const ID_CHUNK = 50
 
 /** Só as OS necessárias (ids do período), em lotes; evita baixar todas as OS da organização. */
 export async function fetchCommissionOrdersByIds(supabase: SupabaseClient, organizationId: string, ids: string[]): Promise<CommissionOrderRow[]> {

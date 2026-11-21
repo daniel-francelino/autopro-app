@@ -72,8 +72,7 @@ const orderStatusOptions: TagFilterOption[] = [
   { value: 'waiting_for_part', label: 'Aguard. peça', color: 'warning', icon: 'i-lucide-package-search' },
   { value: 'completed', label: 'Concluída', color: 'success', icon: 'i-lucide-check-circle-2' },
   { value: 'invoiced', label: 'Faturada', color: 'primary', icon: 'i-lucide-receipt' },
-  { value: 'delivered', label: 'Entregue', color: 'success', icon: 'i-lucide-truck' },
-  { value: 'estimate', label: 'Orçamento', color: 'neutral', icon: 'i-lucide-file-text' }
+  { value: 'delivered', label: 'Entregue', color: 'success', icon: 'i-lucide-truck' }
 ]
 
 const paymentStatusOptions: TagFilterOption[] = [
@@ -115,19 +114,27 @@ const paymentMethodOptions: TagFilterOption[] = [
       </div>
 
       <div>
-        <p class="mb-1 text-xs font-medium text-muted">
+        <p class="mb-1 flex items-center gap-1 text-xs font-medium text-muted">
           Filtrar por
+          <UTooltip :text="dateFieldHint" :content="{ side: 'top' }">
+            <span
+              tabindex="0"
+              role="img"
+              aria-label="Como funciona o filtro por data"
+              class="inline-flex cursor-help text-dimmed hover:text-muted focus-visible:text-muted"
+            >
+              <UIcon name="i-lucide-info" class="size-3.5" />
+            </span>
+          </UTooltip>
         </p>
         <USelect
           v-model="dateField"
           aria-label="Filtrar por"
           :items="dateFieldOptions"
           value-key="value"
+          :ui="{ base: 'h-9' }"
           class="w-full"
         />
-        <p class="mt-1 text-xs text-muted">
-          {{ dateFieldHint }}
-        </p>
       </div>
 
       <!-- Row 2: employee + commission status + record type -->
