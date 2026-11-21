@@ -1,8 +1,8 @@
 // Grupos de despesa (BL-58). Lista única compartilhada entre servidor e app.
-// `inResult`: false = o grupo não é custo/despesa do resultado (investimento, dívidas e financiamentos e
-// retirada do sócio). Usado no relatório Visão Geral (fora do Resultado, só informativo).
+// `inResult`: false = o grupo não é custo/despesa do resultado: investimento, dívidas e financiamentos, retirada do sócio
+// e peças e materiais (o custo das peças já entra pelo custo das OS finalizadas; contar a compra de novo duplicaria). Usado no relatório Visão Geral (fora do Resultado, só informativo).
 export const EXPENSE_GROUPS = [
-  { key: 'parts_materials', label: 'Peças e materiais', description: 'Peças, insumos e mercadorias para revenda', inResult: true },
+  { key: 'parts_materials', label: 'Peças e materiais', description: 'Peças, insumos e mercadorias para revenda (o custo já entra pelas OS)', inResult: false },
   { key: 'outsourced_services', label: 'Serviços terceirizados', description: 'Mão de obra de terceiros, retífica, funilaria', inResult: true },
   { key: 'personnel', label: 'Pessoal', description: 'Salários, comissões, encargos e benefícios', inResult: true },
   { key: 'facilities_utilities', label: 'Instalações e utilidades', description: 'Aluguel, água, luz, internet, condomínio', inResult: true },

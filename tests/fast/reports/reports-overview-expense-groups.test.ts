@@ -71,6 +71,22 @@ describe('overview: grupos de despesa fora do Resultado (BL-58)', () => {
     expect(c.pendingExpenses).toBe(80)
   })
 
+  it('peças e materiais não entram no custo (o custo das peças já vem das OS), só informativo', async () => {
+    fake.tables.financial_categories!.push({ id: 'g-parts', ...org, name: 'PEÇAS', type: 'expense', expense_group: 'parts_materials' })
+    fake.tables.financial_transactions!.push(exp('t9', 400, 'paid', 'g-parts'), exp('t10', 60, 'pending', 'g-parts'))
+    const { overview } = await getData('overview')
+    const c = overview.breakdown.costs
+    // Mesmos totais do cenário sem a compra de peças: 200 + 50 + peças das OS (100); a pagar 80.
+    expect(overview.totalCosts).toBe(350)
+    expect(overview.estimatedCosts).toBe(80)
+    expect(c.paidExpenses).toBe(250)
+    expect(c.pendingExpenses).toBe(80)
+    const parts = c.paidGroups.find((g: any) => g.group === 'parts_materials')
+    expect(parts).toMatchObject({ amount: 400, count: 1, inResult: false })
+    expect(c.paidOutsideResult).toBe(950 + 400)
+    expect(c.pendingOutsideResult).toBe(740 + 60)
+  })
+
   it('outros grupos entram e categoria sem grupo = unclassified entra', async () => {
     const { overview } = await getData('overview')
     const paidIn = overview.breakdown.costs.paidGroups.filter((g: any) => g.inResult)

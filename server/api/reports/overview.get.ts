@@ -126,6 +126,36 @@ export default defineEventHandler(async (event) => {
   }
   const estimatedCommissions = commissions ? roundMoney(commissions.pending + commissions.unlaunched) : 0
 
+  // Gráfico "Faturamento vs Custo": últimos 12 meses (incluindo o corrente, em Brasília), independente do período dos
+  // filtros. RPC report_overview_monthly (migration 122). Complementar: se falhar, o gráfico vem vazio.
+  const MONTH_LABELS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
+  const monthKeys: { key: string, name: string }[] = []
+  for (let i = 11; i >= 0; i--) {
+    const d = new Date(Date.UTC(curYear, curMonth - 1 - i, 1))
+    const yyyy = d.getUTCFullYear()
+    const mm = d.getUTCMonth()
+    monthKeys.push({ key: `${yyyy}-${String(mm + 1).padStart(2, '0')}-01`, name: `${MONTH_LABELS[mm]}/${String(yyyy).slice(2)}` })
+  }
+  let monthlyChart: ChartPoint[] = []
+  {
+    const { data: monthlyData, error: monthlyError } = await supabase.rpc('report_overview_monthly', {
+      p_organization_id: organizationId,
+      p_from: monthKeys[0]!.key,
+      p_to: defaultTo,
+      p_excluded_groups: EXCLUDED_EXPENSE_GROUPS
+    })
+    if (monthlyError) {
+      console.error('[overview] report_overview_monthly falhou:', monthlyError.message)
+    } else {
+      const byMonth = (monthlyData ?? {}) as Record<string, { revenue?: number, cost?: number }>
+      monthlyChart = monthKeys.map(({ key, name }) => ({
+        name,
+        revenue: roundMoney(toNumber(byMonth[key]?.revenue, 0)),
+        cost: roundMoney(toNumber(byMonth[key]?.cost, 0))
+      }))
+    }
+  }
+
   const grossRevenue = toNumber(agg.grossRevenue, 0)
   const estimatedRevenue = toNumber(agg.estimatedRevenue, 0)
   const itemsCost = toNumber(agg.itemsCost, 0)
@@ -234,6 +264,7 @@ export default defineEventHandler(async (event) => {
         breakdown,
         payments,
         chartData,
+        monthlyChart,
         topItems
       }
     }

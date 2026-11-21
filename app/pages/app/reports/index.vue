@@ -104,6 +104,7 @@ interface Overview {
   newClients: number
   breakdown: Breakdown
   chartData: ChartPoint[]
+  monthlyChart: ChartPoint[]
   topItems: TopItem[]
 }
 
@@ -118,7 +119,8 @@ const { data, status } = await useAsyncData(
 )
 
 const overview = computed(() => data.value?.data?.overview)
-const chartData = computed(() => overview.value?.chartData ?? [])
+// Gráfico: últimos 12 meses (independe do período dos filtros).
+const chartData = computed(() => overview.value?.monthlyChart ?? [])
 const topItems = computed(() => overview.value?.topItems ?? [])
 
 const barCategories = computed(() => chartData.value.map(d => d.name))
@@ -528,7 +530,7 @@ const kpiGroups = computed(() => [
                     class="size-4 text-primary shrink-0"
                   />
                   <p class="text-sm font-semibold">
-                    Faturamento vs Custo
+                    Faturamento vs Custo · últimos 12 meses
                   </p>
                 </div>
               </template>

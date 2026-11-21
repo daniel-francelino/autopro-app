@@ -5,6 +5,7 @@ import { reportOverviewReference } from './report-overview-reference'
 import { reportCustomersReference } from './report-customers-reference'
 import { reportOverviewPaymentsReference } from './report-overview-payments-reference'
 import { reportCommissionsReference, reportCommissionBaseReference } from './report-commissions-reference'
+import { reportOverviewMonthlyReference } from './report-overview-monthly-reference'
 
 type Row = Record<string, any>
 type Filter = (row: Row) => boolean
@@ -220,7 +221,9 @@ export function createFakeSupabase(seed: Record<string, Row[]> = {}): FakeSupaba
               ? { data: reportCommissionsReference(tables, args), error: null }
               : name === 'report_commission_base'
                 ? { data: reportCommissionBaseReference(tables, args), error: null }
-                : { data: null, error: { message: `fake rpc not implemented: ${name}` } })
+                : name === 'report_overview_monthly'
+                  ? { data: reportOverviewMonthlyReference(tables, args), error: null }
+                  : { data: null, error: { message: `fake rpc not implemented: ${name}` } })
     } as unknown as SupabaseClient,
     tables,
     writes,
