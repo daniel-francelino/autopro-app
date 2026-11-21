@@ -14,7 +14,6 @@ const props = defineProps<{
     paidCount?: number
     pendingCount?: number
     pendingOverdue?: { count: number, total: number }
-    pendingWithoutDate?: { count: number, total: number }
     unlaunched?: {
       total: number
       orders: number
@@ -30,6 +29,7 @@ const props = defineProps<{
     unlaunchedUnavailable?: boolean
   }
   byEmployee?: Array<{ name: string, total: number, paid: number, pending: number }>
+  dateField?: string
 }>()
 
 function formatCurrency(v: number | string) {
@@ -46,12 +46,21 @@ const averagePerEmployee = computed(() =>
   averageBase.value > 0 ? (props.summary.totalCommissions ?? 0) / averageBase.value : 0
 )
 const overdue = computed(() => props.summary.pendingOverdue ?? { count: 0, total: 0 })
-const undated = computed(() => props.summary.pendingWithoutDate ?? { count: 0, total: 0 })
 const paidCount = computed(() => props.summary.paidCount ?? 0)
 const pendingCount = computed(() => props.summary.pendingCount ?? 0)
 const employees = computed(() => props.byEmployee ?? [])
 // Estimativa de comissão das OS ainda sem comissão lançada; null quando os filtros não se aplicam (ex.: filtro por pagamento).
 const unlaunched = computed(() => props.summary.unlaunched ?? null)
+
+// Base de data que define o "Pago" (rótulo visível no KPI).
+const PAID_BASE_LABELS: Record<string, string> = {
+  completion: 'pago de OS concluídas no período (conclusão da OS)',
+  entry: 'pago de OS com entrada no período (entrada da OS)',
+  generation: 'pago de comissões com referência no período',
+  payment: 'pago no período (data do pagamento); pendentes pela conclusão da OS'
+}
+const paidBaseLabel = computed(() => PAID_BASE_LABELS[props.dateField ?? 'payment'] ?? PAID_BASE_LABELS.payment)
+const isPaymentMode = computed(() => (props.dateField ?? 'payment') === 'payment')
 
 // Top 5 funcionários por coluna (o gráfico já vem ordenado por total).
 function topEmployees(field: 'total' | 'paid' | 'pending'): Detail[] {
@@ -76,8 +85,8 @@ const stats = computed(() => {
     },
     {
       label: 'Pagas', value: formatCurrency(props.summary.totalPaid ?? 0), icon: 'i-lucide-circle-check', color: 'text-success', bg: 'bg-success/10',
-      description: 'já quitado',
-      hint: 'Comissões já pagas no período filtrado.',
+      description: paidBaseLabel.value,
+      hint: `Comissões já pagas: ${paidBaseLabel.value}. Só no filtro "Pagamento" o valor é comparável ao Custo bruto da Visão Geral, que também inclui bônus, salários e adiantamentos.`,
       details: [
         { label: 'Quantidade', value: String(paidCount.value) },
         ...topEmployees('paid')
@@ -85,13 +94,14 @@ const stats = computed(() => {
     },
     {
       label: 'Pendentes', value: formatCurrency(props.summary.totalPending ?? 0), icon: 'i-lucide-clock', color: 'text-warning', bg: 'bg-warning/10',
-      description: 'a pagar',
-      hint: 'Comissões ainda não pagas no período filtrado.',
+      description: isPaymentMode.value ? 'a pagar · por conclusão da OS' : 'a pagar',
+      hint: isPaymentMode.value
+        ? 'No filtro "Pagamento": pagas pela data de pagamento; pendentes pela data de conclusão da OS (entrada, se ainda não concluída).'
+        : 'Comissões ainda não pagas no período filtrado.',
       details: [
         { label: 'Quantidade', value: String(pendingCount.value) },
         { label: `Há +${OLD_COMMISSION_THRESHOLD_DAYS} dias`, note: plural(overdue.value.count, 'comissão', 'comissões'), value: formatCurrency(overdue.value.total) },
         { label: 'Recentes', value: formatCurrency(pendingNoOverdue) },
-        ...(undated.value.count > 0 ? [{ label: 'Sem data de pagamento', note: plural(undated.value.count, 'comissão', 'comissões'), value: formatCurrency(undated.value.total) }] : []),
         ...topEmployees('pending')
       ] as Detail[]
     },

@@ -24,8 +24,8 @@ export function useReportDateRange() {
   const selectedEmployees = useReportQueryParam('employees', [] as string[])
   const paymentMethodFilters = useReportQueryParam('paymentMethod', [] as string[])
   const clientIds = useReportQueryParam('clients', [] as string[])
-  // Data a que o período se aplica (relatório de Comissões): 'completion' (padrão) | 'generation' (referência da comissão).
-  const dateField = useReportQueryParam<string>('dateField', 'completion')
+  // Data a que o período se aplica (relatório de Comissões): 'payment' (padrão) | 'completion' | 'entry' | 'generation'.
+  const dateField = useReportQueryParam<string>('dateField', 'payment')
 
   return { dateFrom, dateTo, orderStatusFilters, paymentStatusFilters, selectedEmployees, paymentMethodFilters, clientIds, dateField }
 }

@@ -33,7 +33,7 @@ function seed() {
 }
 
 const get = async (name: string, query: Row = {}) => {
-  const r = await callHandler(R(name), fakeEvent({ cookies, query: { ...range, ...query } }))
+  const r = await callHandler(R(name), fakeEvent({ cookies, query: { ...range, ...(name === 'commissions' ? { dateField: 'completion' } : {}), ...query } }))
   expect(r.status).toBe(200)
   return (r.body as { data: any }).data
 }

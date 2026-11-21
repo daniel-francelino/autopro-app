@@ -288,7 +288,7 @@ const kpiGroups = computed(() => [
         value: formatCurrency(overview.value?.totalCosts ?? 0),
         icon: 'i-lucide-receipt',
         color: 'text-red-500',
-        hint: 'Despesas pagas (lançamentos financeiros do tipo despesa com status Pago, com vencimento no período) + custo de peças/itens das ordens finalizadas (Concluída, Faturada ou Entregue, com data de conclusão no período). As comissões pagas já estão nas despesas pagas (pela data do pagamento).'
+        hint: 'Despesas pagas (lançamentos financeiros do tipo despesa com status Pago, com vencimento no período) + custo de peças/itens das ordens finalizadas (Concluída, Faturada ou Entregue, com data de conclusão no período). As comissões pagas já estão nas despesas pagas, e o vencimento de uma comissão paga pelo sistema é o dia do pagamento. Inclui também bônus, salários e adiantamentos pagos (grupo Pessoal), que o relatório de Comissões não soma.'
       },
       {
         label: 'Custo estimado',

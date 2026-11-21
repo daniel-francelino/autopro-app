@@ -291,9 +291,11 @@ describe.each(PROCESS_TIME_ZONES)('PR-15a leitura: filtro por dia e exportação
       expect(await listIds('2026-11-15', '2026-11-15')).toEqual(['legado', 'novo'])
     })
 
-    it('P15A-35: pendente sem payment_date continua aparecendo (P6-F1 inalterado)', async () => {
+    it('P15A-35: pendente sem payment_date segue a conclusão da OS (híbrido, 2026-11-21): fora do dia do pagamento, dentro do dia da OS', async () => {
       seedFilter([frec('pend', null, { status: 'pending' }), frec('r1', '2026-11-16T00:30:00Z')])
-      expect(await listIds('2026-11-16', '2026-11-16')).toEqual(['pend'])
+      expect(await listIds('2026-11-16', '2026-11-16')).toEqual([])
+      expect(await listIds('2026-11-15', '2026-11-15')).toEqual(['r1'])
+      expect(await listIds('2026-10-10', '2026-10-10')).toEqual(['pend'])
     })
   })
 

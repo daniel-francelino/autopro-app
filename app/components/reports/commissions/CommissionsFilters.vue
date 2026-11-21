@@ -24,7 +24,7 @@ const props = withDefaults(defineProps<CommissionsFiltersProps>(), {
 
 const dateFrom = defineModel<string>('dateFrom')
 const dateTo = defineModel<string>('dateTo')
-const dateField = defineModel<string>('dateField', { default: 'completion' })
+const dateField = defineModel<string>('dateField', { default: 'payment' })
 const selectedEmployees = defineModel<string[]>('selectedEmployees', { default: () => [] })
 const commissionStatus = defineModel<string[]>('commissionStatus', { default: () => [] })
 const recordType = defineModel<string[]>('recordType', { default: () => [] })
@@ -44,17 +44,21 @@ const sortedEmployees = computed(() =>
     .sort((employeeA, employeeB) => employeeA.label.localeCompare(employeeB.label, 'pt-BR'))
 )
 
-// Opções do "Filtrar por": Conclusão da OS (padrão; sem conclusão usa a entrada) e Referência da comissão.
+// Opções do "Filtrar por": Pagamento (padrão), Conclusão da OS (sem conclusão usa a entrada), Entrada da OS e Referência da comissão.
 const dateFieldOptions = [
+  { value: 'payment', label: 'Pagamento' },
   { value: 'completion', label: 'Conclusão da OS' },
+  { value: 'entry', label: 'Entrada da OS' },
   { value: 'generation', label: 'Referência' }
 ]
 const dateFieldHints: Record<string, string> = {
-  completion: 'Usa a data de conclusão da OS; se a OS não tem conclusão, usa a data de entrada. É a mesma base da Receita bruta da Visão Geral.',
-  generation: 'Usa a data de referência da comissão; destaca a coluna "Referência".'
+  completion: 'Usa a data de conclusão da OS; se a OS não tem conclusão, usa a data de entrada. É a mesma base da Receita bruta da Visão Geral. Com Pagamento, "A lançar" também é exibido (usa a mesma base de conclusão da OS).',
+  entry: 'Usa a data de entrada da OS.',
+  generation: 'Usa a data de referência da comissão; destaca a coluna "Referência".',
+  payment: 'Padrão. Pagas pela data de pagamento; pendentes pela data de conclusão da OS (entrada, se ainda não concluída). Comparável ao Custo bruto da Visão Geral só no que foi pago.'
 }
-const dateFieldHint = computed(() => dateFieldHints[dateField.value] ?? dateFieldHints.completion)
-const dateFieldLabel = computed(() => dateFieldOptions.find(option => option.value === dateField.value)?.label ?? 'Conclusão da OS')
+const dateFieldHint = computed(() => dateFieldHints[dateField.value] ?? dateFieldHints.payment)
+const dateFieldLabel = computed(() => dateFieldOptions.find(option => option.value === dateField.value)?.label ?? 'Pagamento')
 
 const commissionStatusOptions: TagFilterOption[] = [
   { value: 'paid', label: 'Pagas', color: 'success', icon: 'i-lucide-circle-check' },

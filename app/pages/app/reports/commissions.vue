@@ -146,8 +146,8 @@ const {
   orderStatusFilters, paymentStatusFilters, paymentMethods, sortBy, sortOrder
 })
 
-// Seleção antiga salva no navegador (ex.: Entrada/Pagamento, que saíram do seletor) volta ao padrão.
-if (!['completion', 'generation'].includes(dateField.value)) dateField.value = 'completion'
+// Valor inválido salvo no navegador volta ao padrão (Pagamento).
+if (!['completion', 'entry', 'generation', 'payment'].includes(dateField.value)) dateField.value = 'payment'
 
 await loadCommissions()
 
@@ -560,7 +560,11 @@ async function exportReport(format: 'csv' | 'pdf') {
           :employees="employees"
         />
 
-        <ReportsCommissionsStats :summary="summary" :by-employee="charts.byEmployee" />
+        <ReportsCommissionsStats :summary="summary" :by-employee="charts.byEmployee" :date-field="dateField" />
+
+        <p class="text-xs text-muted">
+          Este relatório considera só comissões de OS. Bônus, salários e adiantamentos não entram aqui; o Custo bruto da Visão Geral os inclui (grupo Pessoal). Em Pagamento, as pagas seguem a data de pagamento e as pendentes, a conclusão da OS.
+        </p>
 
         <ReportsCommissionsCharts
           :by-employee="charts.byEmployee"

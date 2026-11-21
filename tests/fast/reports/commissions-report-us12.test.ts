@@ -54,7 +54,7 @@ function seed(orders: Row[], records: Row[]) {
 }
 
 const get = async (query: Row = {}) => {
-  const r = await callHandler('server/api/reports/commissions.get.ts', fakeEvent({ cookies, query: { ...range, pageSize: 100, ...query } }))
+  const r = await callHandler('server/api/reports/commissions.get.ts', fakeEvent({ cookies, query: { ...range, pageSize: 100, dateField: 'completion', ...query } }))
   expect(r.status).toBe(200)
   return (r.body as { data: any }).data
 }
@@ -140,7 +140,7 @@ describe('P7-04/05: gráfico = KPI (D-1/D-2/D-3 propostas)', () => {
       rec('n', { amount: 30, status: 'pending' }),
       rec('c', { amount: 25, status: 'cancelled' })
     ])
-    const r = await callHandler('server/api/reports/export-commissions.post.ts', fakeEvent({ method: 'POST', cookies, body: { ...range, format: 'csv' } }))
+    const r = await callHandler('server/api/reports/export-commissions.post.ts', fakeEvent({ method: 'POST', cookies, body: { ...range, format: 'csv', dateField: 'completion' } }))
     expect(r.status).toBe(200)
     const csv = Buffer.from((r.body as { data: { base64: string } }).data.base64, 'base64').toString('utf8')
     expect(csv).toMatch(/Total da Comiss.o.*130,00/)
@@ -194,7 +194,7 @@ describe('P7-06..08: filtro de forma de pagamento (D-4 proposta)', () => {
 
 describe('P7-09: exportação com as mesmas regras da tela', () => {
   const exportCsv = async (body: Row = {}) => {
-    const r = await callHandler('server/api/reports/export-commissions.post.ts', fakeEvent({ method: 'POST', cookies, body: { ...range, format: 'csv', ...body } }))
+    const r = await callHandler('server/api/reports/export-commissions.post.ts', fakeEvent({ method: 'POST', cookies, body: { ...range, format: 'csv', dateField: 'completion', ...body } }))
     expect(r.status).toBe(200)
     const b64 = (r.body as { data: { base64: string } }).data.base64
     return Buffer.from(b64, 'base64').toString('utf8')

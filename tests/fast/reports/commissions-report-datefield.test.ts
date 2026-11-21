@@ -1,6 +1,9 @@
 // PR-6 (US-05): seletor "Filtrar por" no relatório de comissões. Cenários DF-01..DF-20 de
 // docs/testing/comissoes-cenarios-pr6-pr12-pr13.md. Testes RED escritos antes da implementação.
 //
+// ATUALIZAÇÃO 2026-11-21 (decisão do responsável): o padrão é 'payment' e ele é HÍBRIDO: pago = payment_date (dia BRT);
+// pendente = conclusão da OS (fallback entrada; bônus: reference_date). Sem grupo "pendentes sem data". O texto abaixo
+// sobre 'payment' e padrão 'completion' é histórico.
 // DECISÕES ADOTADAS COMO PROPOSTA (a confirmar pelo dono do produto):
 //  - Parâmetro `dateField` (query no GET, body no POST de exportação): 'completion' (padrão desde 2026-11-21, BL-22:
 //    conclusão da OS; legado sem conclusão e OS não finalizada usam a entrada), 'entry' (data de entrada da OS),
@@ -93,30 +96,85 @@ beforeEach(() => {
   seed()
 })
 
-describe('DF-01/02/11: padrão = entrada da OS (caracterização)', () => {
-  it('DF-01: sem dateField, novembro traz só a OS-B (entrada)', async () => {
-    expect(ids(await get())).toEqual(['rB'])
+describe('DF-01/02/11: padrão = Pagamento híbrido (decisão do responsável, 2026-11-21; CA-1)', () => {
+  it('DF-01: sem dateField, novembro: rA (pago em nov) + rB (pendente, OS concluída em nov); rC (OS de out) fica fora', async () => {
+    const d = await get()
+    expect(ids(d)).toEqual(['rA', 'rB'])
+    expect(d.summary).toMatchObject({ total: 150, paid: 100, pending: 50, count: 2 })
+    expect(d.summary.pendingWithoutDate).toBeUndefined()
   })
-  it('DF-02: dateField=entry igual ao padrão', async () => {
+  it('DF-01b: "A lançar" se aplica em Pagamento e Conclusão (mesma base de conclusão da OS), não em Entrada/Referência', () => {
+    expect(read('server/api/reports/commissions.get.ts')).toMatch(/dateField === 'completion' \|\| dateField === 'payment'/)
+  })
+  it('DF-02: dateField=entry explícito segue disponível (entrada da OS)', async () => {
     expect(ids(await get({ dateField: 'entry' }))).toEqual(['rB'])
   })
-  it('DF-11: exportação sem dateField continua pela entrada (1 linha, Bruno)', async () => {
+  it('DF-11: exportação sem dateField usa Pagamento (2 linhas, igual à tela)', async () => {
     const rows = csvRows(await exportCsv())
-    expect(rows).toHaveLength(1)
-    expect(rows[0]).toContain('Bruno')
+    expect(rows).toHaveLength(2)
+    expect(rows).toHaveLength((await get()).items.length)
   })
 })
 
-describe('P6-F1: payment sem payment_date só mantém status pending', () => {
-  it('cancelado e pago legado sem payment_date saem; pendente sem data continua (unit + tela)', async () => {
+describe('CA-3/CA-5: caso de referência (OS concluída em outubro, comissão paga em novembro)', () => {
+  beforeEach(() => {
+    seed([order('A', '1', '2026-10-05', { completion_date: '2026-10-10' })], [
+      rec('rA', { service_order_id: 'A', amount: 100, status: 'paid', payment_date: '2026-11-05', reference_date: '2026-10-10' })
+    ])
+  })
+  it('Pagamento/novembro mostra o valor pago; KPI Pago = 100', async () => {
+    const d = await get({ dateField: 'payment', ...NOV })
+    expect(ids(d)).toEqual(['rA'])
+    expect(d.summary).toMatchObject({ paid: 100, total: 100 })
+  })
+  it('Conclusão/outubro mostra o valor', async () => {
+    expect(ids(await get({ dateField: 'completion', ...OCT }))).toEqual(['rA'])
+  })
+  it('Pagamento/outubro NÃO mostra o valor pago em novembro', async () => {
+    const d = await get({ dateField: 'payment', ...OCT })
+    expect(ids(d)).toEqual([])
+    expect(d.summary.paid).toBe(0)
+  })
+  it('Conclusão/novembro NÃO mostra o valor (a OS foi concluída em outubro)', async () => {
+    expect(ids(await get({ dateField: 'completion', ...NOV }))).toEqual([])
+  })
+  it('híbrido: a MESMA comissão ainda pendente aparece em Pagamento/outubro (conclusão) e não em novembro', async () => {
+    seed([order('A', '1', '2026-10-05', { completion_date: '2026-10-10' })], [
+      rec('rP', { service_order_id: 'A', amount: 100, status: 'pending' })
+    ])
+    const oct = await get({ dateField: 'payment', ...OCT })
+    expect(ids(oct)).toEqual(['rP'])
+    expect(oct.summary).toMatchObject({ pending: 100, paid: 0 })
+    expect(ids(await get({ dateField: 'payment', ...NOV }))).toEqual([])
+  })
+  it('CA-6: exportação com o mesmo filtro bate com a tela (Pagamento/nov e Pagamento/out)', async () => {
+    expect(csvRows(await exportCsv({ dateField: 'payment', ...NOV }))).toHaveLength(1)
+  })
+  it('CA-6: bônus pago em novembro não entra no total/KPI Pago (nem no export)', async () => {
+    seed([order('A', '1', '2026-10-05', { completion_date: '2026-10-10' })], [
+      rec('rA', { service_order_id: 'A', amount: 100, status: 'paid', payment_date: '2026-11-05' }),
+      rec('bz', { service_order_id: null, record_type: 'bonus', amount: 500, status: 'paid', payment_date: '2026-11-06' })
+    ])
+    const d = await get({ dateField: 'payment', ...NOV, recordType: 'all' })
+    expect(d.summary).toMatchObject({ paid: 100, total: 100 })
+    expect(csvRows(await exportCsv({ dateField: 'payment', ...NOV }))).toHaveLength(1)
+  })
+})
+
+describe('P6-F1 (híbrido): em payment, pendente usa a conclusão da OS; cancelado e pago sem payment_date saem', () => {
+  it('unit + tela', async () => {
     const day = new Date('2026-11-01T00:00:00')
     const nov = { dateFrom: day, dateTo: new Date('2026-11-30T00:00:00') }
     const m = (await import('../../../server/utils/commission-date-filter')).matchesCommissionDateField
-    expect(m({ status: 'pending', payment_date: null } as any, null, 'payment', nov)).toBe(true)
-    expect(m({ status: 'cancelled', payment_date: null } as any, null, 'payment', nov)).toBe(false)
-    expect(m({ status: 'paid', payment_date: null } as any, null, 'payment', nov)).toBe(false)
-    seed(ORDERS(), [...RECORDS(), rec('rX', { service_order_id: 'A', status: 'cancelled' }), rec('rY', { service_order_id: 'A', status: 'paid' })])
-    expect(ids(await get({ dateField: 'payment' }))).toEqual(['rA', 'rB', 'rC'])
+    const ordNov = { entry_date: '2026-11-03', status: 'completed' }
+    const ordOct = { entry_date: '2026-10-03', status: 'completed' }
+    expect(m({ status: 'pending', payment_date: null } as any, ordNov, 'payment', nov)).toBe(true)
+    expect(m({ status: 'pending', payment_date: null } as any, ordOct, 'payment', nov)).toBe(false)
+    expect(m({ status: 'pending', payment_date: null } as any, null, 'payment', nov)).toBe(false)
+    expect(m({ status: 'cancelled', payment_date: null } as any, ordNov, 'payment', nov)).toBe(false)
+    expect(m({ status: 'paid', payment_date: null } as any, ordNov, 'payment', nov)).toBe(false)
+    seed(ORDERS(), [...RECORDS(), rec('rX', { service_order_id: 'B', status: 'cancelled' }), rec('rY', { service_order_id: 'B', status: 'paid' })])
+    expect(ids(await get({ dateField: 'payment' }))).toEqual(['rA', 'rB'])
   })
 })
 
@@ -124,11 +182,11 @@ describe('DF-03..05: Pagamento', () => {
   it('DF-03: payment/nov traz a comissão paga em nov (rA) mesmo com entrada em out', async () => {
     expect(ids(await get({ dateField: 'payment' }))).toContain('rA')
   })
-  it('DF-04: pendentes (sem payment_date) continuam aparecendo com payment/nov', async () => {
-    expect(ids(await get({ dateField: 'payment' }))).toEqual(['rA', 'rB', 'rC'])
+  it('DF-04: payment/nov = pago em nov (rA) + pendente de OS concluída em nov (rB); rC (OS de out) fora', async () => {
+    expect(ids(await get({ dateField: 'payment' }))).toEqual(['rA', 'rB'])
   })
-  it('DF-05: payment/out exclui rA (pago em nov); pendentes seguem', async () => {
-    expect(ids(await get({ dateField: 'payment', ...OCT }))).toEqual(['rB', 'rC'])
+  it('DF-05: payment/out exclui rA (pago em nov) e rB; traz só o pendente de OS de out (rC)', async () => {
+    expect(ids(await get({ dateField: 'payment', ...OCT }))).toEqual(['rC'])
   })
   it('pago com payment_date fora do período é excluído (payment/dez)', async () => {
     expect(ids(await get({ dateField: 'payment', dateFrom: '2026-12-01', dateTo: '2026-12-31' }))).not.toContain('rA')
@@ -168,8 +226,8 @@ describe('DF-08: bônus (sem OS) nos 3 campos (decisão proposta)', () => {
     expect(ids(await get({ recordType: 'bonus', dateField: 'generation' }))).toEqual([])
     expect(ids(await get({ recordType: 'bonus', dateField: 'generation', ...OCT }))).toEqual(['b1', 'b2'])
   })
-  it('payment: payment_date; pendente continua em qualquer período', async () => {
-    expect(ids(await get({ recordType: 'bonus', dateField: 'payment' }))).toEqual(['b1', 'b2'])
+  it('payment (híbrido): pago por payment_date; pendente por reference_date', async () => {
+    expect(ids(await get({ recordType: 'bonus', dateField: 'payment' }))).toEqual(['b2'])
     expect(ids(await get({ recordType: 'bonus', dateField: 'payment', ...OCT }))).toEqual(['b1'])
   })
 })
@@ -187,22 +245,19 @@ describe('DF-09: KPI, gráfico e itens sobre o MESMO conjunto', () => {
     expect(sum(d.charts.byEmployee, 'paid')).toBe(d.summary.paid)
     expect(sum(d.charts.byEmployee, 'pending')).toBe(d.summary.pending)
   })
-  it('BL-24/D8 B: payment/nov: total do periodo so com o pago (100); pendentes sem data (rB+rC=70) em grupo separado', async () => {
+  it('Pagamento híbrido: payment/nov = pago 100 (rA) + pendente 50 (rB, conclusão em nov); sem grupo "sem data"', async () => {
     const d = await get({ dateField: 'payment' })
-    expect(d.summary).toMatchObject({ total: 100, paid: 100, pending: 0, count: 1, pendingWithoutDate: { count: 2, total: 70 } })
+    expect(d.summary).toMatchObject({ total: 150, paid: 100, pending: 50, count: 2 })
+    expect(d.summary.pendingWithoutDate).toBeUndefined()
     const all = await get({ dateField: 'payment', pageSize: 100 })
-    expect(all.items.filter((i: any) => i.undated_pending).map((i: any) => i.id).sort()).toEqual(['rB', 'rC'])
-    expect(all.items.map((i: any) => i.id).sort()).toEqual(['rA', 'rB', 'rC'])
-  })
-  it('BL-24/D8 B: fora do modo pagamento nao ha grupo (entry/nov: pendingWithoutDate zerado)', async () => {
-    const d = await get({ dateField: 'entry', ...NOV })
-    expect(d.summary.pendingWithoutDate).toEqual({ count: 0, total: 0 })
+    expect(all.items.map((i: any) => i.id).sort()).toEqual(['rA', 'rB'])
+    expect(all.items.some((i: any) => i.undated_pending)).toBe(false)
   })
 })
 
 describe('DF-10: exportação com o mesmo dateField', () => {
   it.each([
-    ['payment', 3],
+    ['payment', 2],
     ['generation', 2],
     ['entry', 1]
   ])('%s: linhas exportadas = itens do relatório (%i)', async (dateField, n) => {
@@ -211,22 +266,23 @@ describe('DF-10: exportação com o mesmo dateField', () => {
     expect(screen.items).toHaveLength(n)
     expect(rows).toHaveLength(screen.items.length)
   })
-  it('payment: pendente sem payment_date é exportado, igual à tela', async () => {
+  it('payment: pendente de OS concluída no período é exportado, igual à tela; sem linha "sem data"', async () => {
     const csv = await exportCsv({ dateField: 'payment' })
     expect(csv).toContain('Bruno')
+    expect(csv).not.toContain('Pendente sem data')
   })
 })
 
-describe('DF-12: valor inválido cai em entry (proposta; sem 400, sem consulta aberta)', () => {
-  it.each(['xyz', '', 'PAYMENT '])('GET dateField=%j == entry', async (dateField) => {
-    expect(ids(await get({ dateField }))).toEqual(['rB'])
+describe('DF-12: valor inválido cai em payment (padrão; sem 400, sem consulta aberta)', () => {
+  it.each(['xyz', '', 'PAYMENT '])('GET dateField=%j == payment', async (dateField) => {
+    expect(ids(await get({ dateField }))).toEqual(['rA', 'rB'])
   })
-  it('GET array de valores == entry', async () => {
-    expect(ids(await get({ dateField: ['payment', 'generation'] }))).toEqual(['rB'])
+  it('GET array de valores == payment', async () => {
+    expect(ids(await get({ dateField: ['entry', 'generation'] }))).toEqual(['rA', 'rB'])
   })
-  it('POST export com valor inválido == entry', async () => {
-    expect(csvRows(await exportCsv({ dateField: 'xyz' }))).toHaveLength(1)
-    expect(csvRows(await exportCsv({ dateField: ['payment'] }))).toHaveLength(1)
+  it('POST export com valor inválido == payment', async () => {
+    expect(csvRows(await exportCsv({ dateField: 'xyz' }))).toHaveLength(2)
+    expect(csvRows(await exportCsv({ dateField: ['entry'] }))).toHaveLength(2)
   })
 })
 
@@ -241,9 +297,9 @@ describe('DF-13: UMA função de filtro compartilhada (nome/assinatura PROPOSTOS
       expect(src, f).not.toMatch(/new Date\(`\$\{order\??\.entry_date\}/)
     }
   })
-  it('normalizeCommissionDateField: padrão completion, inválidos caem em completion', async () => {
+  it('normalizeCommissionDateField: padrão payment, inválidos caem em payment', async () => {
     const { normalizeCommissionDateField: n } = await load()
-    expect([undefined, '', 'xyz', ['payment'], null].map(n)).toEqual(['completion', 'completion', 'completion', 'completion', 'completion'])
+    expect([undefined, '', 'xyz', ['entry'], null].map(n)).toEqual(['payment', 'payment', 'payment', 'payment', 'payment'])
     expect(['completion', 'entry', 'generation', 'payment'].map(n)).toEqual(['completion', 'entry', 'generation', 'payment'])
   })
   it('matchesCommissionDateField(record, order, field, {dateFrom, dateTo}): matriz por campo, datas nulas', async () => {
@@ -255,7 +311,8 @@ describe('DF-13: UMA função de filtro compartilhada (nome/assinatura PROPOSTOS
     expect(m(r, ord, 'entry', nov)).toBe(false)
     expect(m(r, ord, 'generation', nov)).toBe(true)
     expect(m(r, ord, 'payment', nov)).toBe(true)
-    expect(m({ ...r, payment_date: null, status: 'pending' }, ord, 'payment', nov)).toBe(true)
+    expect(m({ ...r, payment_date: null, status: 'pending' }, ord, 'payment', nov)).toBe(false) // pendente: conclusão/entrada da OS (10/10)
+    expect(m({ ...r, payment_date: null, status: 'pending' }, { entry_date: '2026-11-03' }, 'payment', nov)).toBe(true)
     expect(m(r, { entry_date: null }, 'entry', nov)).toBe(false)
   })
 })
@@ -322,9 +379,10 @@ describe('DF-20: sortBy=date segue o campo escolhido', () => {
     seed([order('A', '1', '2026-11-01'), order('B', '2', '2026-11-10'), order('C', '3', '2026-11-20')], [
       rec('rA', { service_order_id: 'A', status: 'paid', payment_date: '2026-11-20' }),
       rec('rB', { service_order_id: 'B', status: 'paid', payment_date: '2026-11-05' }),
-      rec('rP', { service_order_id: 'C' })
+      rec('rP', { service_order_id: 'B' })
     ])
-    expect(order_ids(await get({ dateField: 'payment', sortBy: 'date', sortOrder: 'desc' }))).toEqual(['rA', 'rB', 'rP'])
+    // pago ordena por payment_date; pendente pela conclusão da OS (B, 10/11) no mesmo eixo de dia
+    expect(order_ids(await get({ dateField: 'payment', sortBy: 'date', sortOrder: 'desc' }))).toEqual(['rA', 'rP', 'rB'])
   })
   it('generation desc: ordena por reference_date', async () => {
     seed([order('A', '1', '2026-11-05'), order('B', '2', '2026-11-06'), order('C', '3', '2026-11-07')], [
@@ -348,11 +406,23 @@ describe('DF-19: front (estático; sem browser)', () => {
   it('P6-F3: seletor "Filtrar por" tem rótulo acessível', () => {
     expect(read('app/components/reports/commissions/CommissionsFilters.vue')).toMatch(/<USelect\s+v-model="dateField"[^>]*aria-label="Filtrar por"/)
   })
-  it('seletor oferece só Conclusão da OS (padrão) e Referência; Entrada e Pagamento ficaram de fora da tela', () => {
+  it('CA-2: seletor oferece Pagamento (padrão), Conclusão da OS, Entrada da OS e Referência', () => {
     const src = read('app/components/reports/commissions/CommissionsFilters.vue')
-    expect(src).toMatch(/defineModel<string>\('dateField', \{ default: 'completion' \}\)/)
+    expect(src).toMatch(/defineModel<string>\('dateField', \{ default: 'payment' \}\)/)
     const opts = src.match(/const dateFieldOptions = \[[\s\S]*?\r?\n\]/)?.[0] ?? ''
-    expect([...opts.matchAll(/value: '(\w+)'/g)].map(m => m[1])).toEqual(['completion', 'generation'])
+    expect([...opts.matchAll(/value: '(\w+)'/g)].map(m => m[1])).toEqual(['payment', 'completion', 'entry', 'generation'])
+  })
+  it('página não reseta Entrada/Pagamento e cai em payment para valor inválido', () => {
+    expect(read('app/pages/app/reports/commissions.vue')).toMatch(/\['completion', 'entry', 'generation', 'payment'\]\.includes\(dateField\.value\)\) dateField\.value = 'payment'/)
+  })
+  it('CA-7: KPI Pago mostra a base usada; nota de bônus em Comissões; Custo bruto diz "vencimento"', () => {
+    const stats = read('app/components/reports/commissions/CommissionsStats.vue')
+    expect(stats).toContain('pago no período (data do pagamento); pendentes pela conclusão da OS')
+    expect(stats).toContain('pago de OS concluídas no período (conclusão da OS)')
+    expect(read('app/pages/app/reports/commissions.vue')).toMatch(/Bônus, salários e adiantamentos não entram aqui/)
+    const idx = read('app/pages/app/reports/index.vue')
+    expect(idx).toMatch(/vencimento de uma comissão paga pelo sistema é o dia do pagamento/)
+    expect(idx).not.toMatch(/pela data do pagamento\)/)
   })
   it('filtros: sem opção Orçamento no status da OS; "Filtrar por" com dica em tooltip e altura h-9', () => {
     const src = read('app/components/reports/commissions/CommissionsFilters.vue')
@@ -364,8 +434,8 @@ describe('DF-19: front (estático; sem browser)', () => {
   it('P6-F2: subtítulo da exportação tem espaço após "):"', () => {
     expect(read('server/api/reports/export-commissions.post.ts')).toMatch(/Período \(\$\{dateFieldLabel\}\): \$\{/)
   })
-  it('useReportDateRange expõe dateField com padrão completion', () => {
-    expect(read('app/composables/useReportDateRange.ts')).toMatch(/dateField[\s\S]*'completion'/)
+  it('useReportDateRange expõe dateField com padrão payment', () => {
+    expect(read('app/composables/useReportDateRange.ts')).toMatch(/'dateField', 'payment'/)
   })
   it('lista do relatório envia dateField na query', () => {
     expect(read('app/composables/useCommissionsReportList.ts')).toMatch(/dateField/)

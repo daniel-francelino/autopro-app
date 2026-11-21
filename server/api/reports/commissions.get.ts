@@ -21,7 +21,6 @@ interface CommissionSummary {
   employeeCount: number
   // Funcionários com total > 0 (base da média por funcionário).
   employeeCountWithCommission: number
-  pendingWithoutDate: { count: number, total: number }
   // Comissões (sem bônus) pendentes com referência há mais de OLD_COMMISSION_THRESHOLD_DAYS dias (BRT), mesmos filtros/totais do período.
   pendingOverdue: { count: number, total: number }
   // Contagens de comissões (sem bônus) pagas/pendentes do período, para os detalhes dos cards.
@@ -44,7 +43,6 @@ interface CommissionsRpcResult {
     pendingCount?: number
     count?: number
     pendingOverdue?: { count: number, total: number }
-    pendingWithoutDate?: { count: number, total: number }
     employeeCount?: number
     employeeCountWithCommission?: number
   }
@@ -130,18 +128,15 @@ export default defineEventHandler(async (event) => {
       count: toNumber(rs.pendingOverdue?.count, 0),
       total: roundMoney(toNumber(rs.pendingOverdue?.total, 0))
     },
-    pendingWithoutDate: {
-      count: toNumber(rs.pendingWithoutDate?.count, 0),
-      total: roundMoney(toNumber(rs.pendingWithoutDate?.total, 0))
-    },
     unlaunched: null,
     unlaunchedUnavailable: false
   }
 
-  // "A lançar": só no período por Conclusão da OS (a OS ainda não tem registro de comissão, logo sem referência/pagamento)
+  // "A lançar": no período por Conclusão da OS e por Pagamento (híbrido: o não pago segue a conclusão da OS; a OS ainda não tem
+  // registro de comissão, logo sem referência/pagamento). Fora disso (Entrada, Referência) não se aplica
   // e quando os filtros não a descaracterizam (status que exclui pendente, tipo sem comissão, filtros de pagamento da OS). Mesma base e mesma função da Visão Geral. Complementar:
   // se falhar, o relatório segue sem o card.
-  const unlaunchedApplies = dateField === 'completion'
+  const unlaunchedApplies = (dateField === 'completion' || dateField === 'payment')
     && (recordTypes.length === 0 || recordTypes.includes('commission'))
     && (statusFilters.length === 0 || statusFilters.includes('pending'))
     && paymentStatusFilters.length === 0

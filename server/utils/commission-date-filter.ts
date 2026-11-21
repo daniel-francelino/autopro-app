@@ -1,12 +1,12 @@
 // Filtro único por campo de data do relatório de comissões (PR-6 / US-05).
 // Usado pela listagem/KPI/gráfico (reports/commissions.get.ts) e pela exportação geral.
 //  - completion: data de conclusão da OS (completion_date; legado sem ela e OS ainda não finalizada usam a entrada;
-//    bônus sem OS: reference_date). Padrão (BL-22), mesma base da Receita bruta da Visão Geral.
+//    bônus sem OS: reference_date). Mesma base da Receita bruta da Visão Geral. Deixou de ser o padrão (decisão do responsável, 2026-11-21).
 //  - entry: data de entrada da OS (bônus sem OS: reference_date, como antes).
 //  - generation: reference_date do registro (todos: comissões com/sem OS e bônus).
-//  - payment: payment_date; registros SEM payment_date com status 'pending' continuam na LISTA
-//    (cancelados e pagos legados sem data deixam de aparecer; P6-F1), mas BL-24 / D8 B os trata como
-//    "pendentes sem data": ficam fora dos totais/KPI (tela e exportação) e sao sinalizados.
+//  - payment: PADRÃO (decisão do responsável, 2026-11-21; valor ausente/inválido cai aqui). HÍBRIDO: pago = dia do
+//    payment_date (BRT); pendente = data de conclusão da OS (fallback entrada; bônus: reference_date), como em 'completion'.
+//    Cancelados e pagos legados sem payment_date ficam fora (P6-F1). Não existe mais o grupo "pendentes sem data" (substitui BL-24 / D8 B).
 import { dayKeyBRT } from '../../lib/utils/brazil-time'
 
 export type CommissionDateField = 'completion' | 'entry' | 'generation' | 'payment'
@@ -15,7 +15,7 @@ const FIELDS: readonly string[] = ['completion', 'entry', 'generation', 'payment
 const FINISHED_STATUSES: readonly string[] = ['completed', 'invoiced', 'delivered']
 
 export function normalizeCommissionDateField(value: unknown): CommissionDateField {
-  return typeof value === 'string' && FIELDS.includes(value) ? value as CommissionDateField : 'completion'
+  return typeof value === 'string' && FIELDS.includes(value) ? value as CommissionDateField : 'payment'
 }
 
 interface DateRecord {
@@ -53,8 +53,12 @@ export function matchesCommissionDateField(
 ): boolean {
   let day: string | null
   if (field === 'payment') {
-    if (!record?.payment_date) return String(record?.status || '') === 'pending'
-    day = toDay(record.payment_date)
+    // Híbrido (decisão do responsável, 2026-11-21): pago = dia do pagamento; pendente = competência da OS (como Conclusão).
+    // Pago sem payment_date e cancelado ficam fora (P6-F1).
+    const status = String(record?.status || '')
+    if (status === 'paid') day = toDay(record?.payment_date)
+    else if (status === 'pending') day = String(record?.record_type || '') === 'bonus' ? toDay(record?.reference_date) : commissionOrderDay(order)
+    else day = null
   } else if (field === 'generation') {
     day = toDay(record?.reference_date)
   } else if (field === 'entry') {
@@ -75,10 +79,10 @@ export function commissionSortDate(
   record: DateRecord & { order_entry_date?: string | null, order_completion_date?: string | null, order_status?: string | null },
   field: CommissionDateField
 ): string {
-  if (field === 'payment') return String(record?.payment_date || '')
-  if (field === 'generation') return String(record?.reference_date || '')
-  if (field === 'completion') {
+  if (field === 'payment' && String(record?.status || '') === 'paid') return String(record?.payment_date || '')
+  if (field === 'payment' || field === 'completion') {
     return commissionOrderDay({ entry_date: record?.order_entry_date, completion_date: record?.order_completion_date, status: record?.order_status }) || String(record?.reference_date || '')
   }
+  if (field === 'generation') return String(record?.reference_date || '')
   return String(record?.order_entry_date || record?.reference_date || '')
 }

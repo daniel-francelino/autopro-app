@@ -20,7 +20,6 @@ export interface CommissionSummary {
   employeeCountWithCommission?: number
   count?: number
   pendingOverdue?: { count: number, total: number }
-  pendingWithoutDate?: { count: number, total: number }
   unlaunched?: {
     total: number
     orders: number

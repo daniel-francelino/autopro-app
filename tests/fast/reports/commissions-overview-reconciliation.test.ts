@@ -55,11 +55,12 @@ describe('Comissões x Visão Geral', () => {
     expect(summary.unlaunched.inProgress.total).toBe(c.unlaunchedInProgress)
     expect(c).toMatchObject({ pending: 70, unlaunched: 40 })
   })
-  it('por data de pagamento: pagas do relatório = comissões pagas da Visão Geral; a lançar não se aplica', async () => {
+  it('por data de pagamento (híbrido): pagas do relatório = comissões pagas da Visão Geral; pendentes e a lançar seguem a conclusão da OS', async () => {
     const { c, summary } = await both({ dateField: 'payment' })
     expect(summary.totalPaid).toBe(c.paid)
     expect(summary.paidCount).toBe(c.paidCount)
-    expect(summary.unlaunched).toBeNull()
+    expect(summary.unlaunched).not.toBeNull()
+    expect(summary.unlaunched.total).toBe(c.unlaunched)
   })
   it('OS concluída em abril sai de março nos dois lados (pendente e a lançar acompanham a conclusão)', async () => {
     patch('B', { completion_date: '2026-04-10' }) // r2 pendente de 30 (e2) sai do período

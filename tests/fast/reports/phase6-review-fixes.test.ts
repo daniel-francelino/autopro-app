@@ -47,8 +47,8 @@ beforeEach(() => {
   auth.getUser.mockReset().mockResolvedValue({ data: { user: { id: 'u1', email: 'a@a.com' } }, error: null })
 })
 
-describe('BL-24: export x tela em dateField=payment', () => {
-  it('rodape do export = KPI da tela; pendentes sem data listados e marcados, fora do total', async () => {
+describe('Pagamento híbrido: export x tela em dateField=payment', () => {
+  it('rodape do export = KPI da tela; pago por payment_date, pendente pela conclusão da OS (sem grupo "sem data")', async () => {
     seed([order('A', '2026-10-10'), order('B', '2026-11-03')], [
       rec('rA', { amount: 100, status: 'paid', payment_date: '2026-11-05' }),
       rec('rB', { service_order_id: 'B', amount: 50, employee_id: 'e2', status: 'pending' })
@@ -56,16 +56,16 @@ describe('BL-24: export x tela em dateField=payment', () => {
     const q = { dateFrom: '2026-11-01', dateTo: '2026-11-30', dateField: 'payment' }
     const screen = await callHandler('server/api/reports/commissions.get.ts', fakeEvent({ cookies, query: { ...q, pageSize: 100 } }))
     const summary = (screen.body as { data: { summary: Record<string, any> } }).data.summary
-    expect(summary).toMatchObject({ total: 100, pendingWithoutDate: { count: 1, total: 50 } })
+    expect(summary).toMatchObject({ total: 150, paid: 100, pending: 50 })
+    expect(summary.pendingWithoutDate).toBeUndefined()
 
     const r = await callHandler('server/api/reports/export-commissions.post.ts', fakeEvent({ method: 'POST', cookies, body: { ...q, format: 'csv' } }))
     expect(r.status).toBe(200)
     const csv = Buffer.from((r.body as { data: { base64: string } }).data.base64, 'base64').toString('utf8')
     expect(csv).toContain('Bruno')
-    expect(csv).toContain('Pendente sem data')
+    expect(csv).not.toContain('Pendente sem data')
     const totalLine = csv.split('\n').find(l => l.includes('Total da Comiss')) ?? ''
-    expect(totalLine).toMatch(/100,00/)
-    expect(totalLine).not.toMatch(/150,00/)
+    expect(totalLine).toMatch(/150,00/)
   })
 })
 

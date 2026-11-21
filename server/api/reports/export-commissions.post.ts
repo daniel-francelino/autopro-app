@@ -55,7 +55,7 @@ export default defineReportExportHandler('export-commissions', async (event) => 
 
   const { dateFrom, dateTo } = parseDateRange(body?.dateFrom, body?.dateTo)
   const dateField = normalizeCommissionDateField(body?.dateField)
-  const dateFieldLabel = { entry: 'Entrada da OS', generation: 'Geração', payment: 'Pagamento' }[dateField]
+  const dateFieldLabel = { completion: 'Conclusão da OS', entry: 'Entrada da OS', generation: 'Geração', payment: 'Pagamento' }[dateField]
   const employeeIds = Array.isArray(body?.employeeIds)
     ? body.employeeIds.map((value: unknown) => String(value)).filter(Boolean)
     : []
@@ -177,15 +177,9 @@ export default defineReportExportHandler('export-commissions', async (event) => 
 
   const totalRows = items.length
   // COM-12 / D8: total = pago + pendente (canceladas fora), igual à tela.
-  // BL-24 / D8 B: em dateField=payment, pendentes sem payment_date ficam listados (marcados),
-  // mas fora do total do rodape (paridade com o KPI da tela).
-  const isUndatedPending = (record: ExportCommissionRecord) =>
-    dateField === 'payment' && !record.payment_date && record.status === 'pending'
-  const undatedPending = items.filter(record => isUndatedPending(record))
   const totalCommission = items
-    .filter(record => !isUndatedPending(record) && (record.status === 'paid' || record.status === 'pending'))
+    .filter(record => record.status === 'paid' || record.status === 'pending')
     .reduce((sum, record) => sum + toNumber(record.amount, 0), 0)
-  const undatedPendingTotal = undatedPending.reduce((sum, record) => sum + toNumber(record.amount, 0), 0)
   const generatedAt = formatDateTime(new Date())
   const columns = [
     { header: 'FUNC.', widthRatio: 0.17 },
@@ -208,7 +202,7 @@ export default defineReportExportHandler('export-commissions', async (event) => 
     formatCurrency(record.amount),
     formatStatusLabel(record.order_payment_status),
     formatStatusLabel(record.status),
-    isUndatedPending(record) ? 'Pendente sem data' : formatOptionalDate(record.payment_date)
+    formatOptionalDate(record.payment_date)
   ])
 
   const data = await buildReportDownloadData({
@@ -220,10 +214,7 @@ export default defineReportExportHandler('export-commissions', async (event) => 
     rows: dataRows,
     footerRows: [
       { label: 'Total de Linhas', value: String(totalRows) },
-      { label: 'Total da Comissão', value: formatCurrency(totalCommission) },
-      ...(undatedPending.length > 0
-        ? [{ label: 'Pendentes sem data (fora do total)', value: `${undatedPending.length} / ${formatCurrency(undatedPendingTotal)}` }]
-        : [])
+      { label: 'Total da Comissão', value: formatCurrency(totalCommission) }
     ],
     footerMetaRows: [
       {

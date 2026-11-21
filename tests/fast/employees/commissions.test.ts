@@ -36,7 +36,7 @@ type CommissionsBody = { data: { summary: Summary, items: Array<{ id: string }>,
 type ReportBody = { data: { summary: { totalCommissions: number, totalPaid: number, totalPending: number }, items: Array<{ id: string }> } }
 
 const commissions = (id: string, query: Record<string, unknown> = {}) => callHandler(COMMISSIONS, fakeEvent({ cookies, params: { id }, query }))
-const report = (employeeId: string, query: Record<string, unknown> = {}) => callHandler(REPORT, fakeEvent({ cookies, query: { employeeId, pageSize: 100, ...query } }))
+const report = (employeeId: string, query: Record<string, unknown> = {}) => callHandler(REPORT, fakeEvent({ cookies, query: { employeeId, pageSize: 100, dateField: 'completion', ...query } }))
 const MARCH = { dateFrom: '2026-03-01', dateTo: '2026-03-31' }
 
 describe('EMP-02a: totais do funcionário == relatório de comissões filtrado pelo mesmo funcionário e período', () => {
