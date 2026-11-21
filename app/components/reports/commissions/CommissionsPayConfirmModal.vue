@@ -31,7 +31,7 @@ const emit = defineEmits<{
 }>()
 
 const todayBrt = dayKeyBRT(new Date())!
-const paymentDate = ref(todayBrt)
+const paymentDate = ref<string | undefined>(todayBrt)
 const selectedAccountId = ref('')
 
 function formatCurrency(v: number) {
@@ -62,7 +62,7 @@ const isValid = computed(() => !!paymentDate.value && !!selectedAccountId.value)
 function confirm() {
   if (!isValid.value) return
   // Hoje = vazio: o servidor decide o instante atual (comportamento anterior).
-  emit('confirm', paymentDate.value === todayBrt ? '' : paymentDate.value, selectedAccountId.value)
+  emit('confirm', paymentDate.value === todayBrt ? '' : paymentDate.value!, selectedAccountId.value)
 }
 </script>
 
@@ -101,7 +101,7 @@ function confirm() {
           <p class="text-sm font-medium text-highlighted mb-1.5">
             Data do pagamento
           </p>
-          <UInput v-model="paymentDate" type="date" class="w-full" />
+          <UiDatePicker v-model="paymentDate" class="w-full" />
           <div v-if="target.isOld && canUseReferenceDate" class="mt-1.5">
             <UButton
               size="xs"

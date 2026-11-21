@@ -169,9 +169,9 @@ const columns = computed(() => [
   { accessorKey: 'reference_date', header: 'Referência', meta: dateFieldHighlight('generation') },
   { accessorKey: 'order_number', header: 'OS', meta: { class: { th: 'min-w-[150px]', td: 'min-w-[150px] whitespace-nowrap' } } },
   { id: 'order_status_col', header: 'Status da OS', enableSorting: false },
-  { accessorKey: 'payment_date', header: 'Pagamento', enableSorting: false, meta: dateFieldHighlight('payment') },
   { accessorKey: 'amount', header: 'Comissão' },
   { id: 'status_col', header: 'Status Com.' },
+  { accessorKey: 'payment_date', header: 'Pagamento', enableSorting: false, meta: dateFieldHighlight('payment') },
   { id: 'actions', header: '', enableSorting: false }
 ])
 

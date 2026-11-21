@@ -333,9 +333,11 @@ export default defineEventHandler(async (event) => {
           // employee's current configuration — a historical record must
           // keep explaining itself the same way even if the employee's
           // configuration later changes.
-          commissionValue: commission.commission_amount_snapshot != null
-            ? toNumber(commission.commission_amount_snapshot, 0)
-            : null
+          // Percentual: a taxa aplicada (commission_percentage). commission_amount_snapshot é o VALOR em R$
+          // calculado, nunca uma taxa (exibia "1138%"). Fixo: o valor em R$ do snapshot.
+          commissionValue: normalizeCommissionType(commission.commission_type) === 'percentage'
+            ? (commission.commission_percentage != null ? toNumber(commission.commission_percentage, 0) : null)
+            : (commission.commission_amount_snapshot != null ? toNumber(commission.commission_amount_snapshot, 0) : null)
         },
         order: {
           id: order ? String(order.id) : null,

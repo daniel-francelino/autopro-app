@@ -33,12 +33,12 @@ const emit = defineEmits<{
 
 const todayBrt = dayKeyBRT(new Date())!
 const selectedAccountId = ref('')
-const paymentDate = ref(todayBrt)
+const paymentDate = ref<string | undefined>(todayBrt)
 const dateStrategy = ref<BulkDateStrategy>('today')
 
 function confirm() {
   // Hoje = vazio: o servidor decide o instante atual (comportamento anterior).
-  emit('confirm', selectedAccountId.value, dateStrategy.value, paymentDate.value === todayBrt ? '' : paymentDate.value)
+  emit('confirm', selectedAccountId.value, dateStrategy.value, paymentDate.value === todayBrt ? '' : (paymentDate.value ?? ''))
 }
 
 watch(() => props.accounts, (accounts) => {
@@ -108,7 +108,7 @@ const dateStrategyOptions = computed(() => [
           <p class="text-sm font-medium text-highlighted mb-1.5">
             Data do pagamento
           </p>
-          <UInput v-model="paymentDate" type="date" class="w-full" />
+          <UiDatePicker v-model="paymentDate" class="w-full" />
         </div>
 
         <!-- Items list -->

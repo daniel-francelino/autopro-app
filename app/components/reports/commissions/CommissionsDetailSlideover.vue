@@ -241,10 +241,10 @@ const showFooter = computed(() => !!props.data && !props.loading && !props.error
             <div class="flex flex-col items-end gap-1">
               <CommissionStatusChip :status="props.data.status" />
               <p class="text-xs text-muted">
-                Pagamento: <span class="font-medium text-highlighted">{{ formatPaymentDate(props.data.paymentDate) }}</span>
+                Referência: <span class="font-medium text-highlighted">{{ formatDate(props.data.referenceDate) }}</span>
               </p>
               <p class="text-xs text-muted">
-                Referência: <span class="font-medium text-highlighted">{{ formatDate(props.data.referenceDate) }}</span>
+                Pagamento: <span class="font-medium text-highlighted">{{ formatPaymentDate(props.data.paymentDate) }}</span>
               </p>
             </div>
           </div>
@@ -255,7 +255,7 @@ const showFooter = computed(() => !!props.data && !props.loading && !props.error
               v-if="props.data.order.commissionReleaseMode === 'full'"
               color="primary"
               variant="soft"
-              size="xs"
+              size="sm"
               label="Liberada integralmente"
             />
           </div>
@@ -349,7 +349,6 @@ const showFooter = computed(() => !!props.data && !props.loading && !props.error
                 <ReportsCommissionsOrderStatusChips
                   :status="props.data.order.status"
                   :payment-status="props.data.order.paymentStatus"
-                  size="xs"
                 />
                 <span class="font-mono font-medium text-highlighted">
                   {{ props.data.order.number ? `#${props.data.order.number}` : '—' }}
@@ -485,71 +484,40 @@ const showFooter = computed(() => !!props.data && !props.loading && !props.error
             </p>
           </div>
 
-          <div class="mt-4 space-y-3">
+          <div class="mt-3 divide-y divide-default overflow-hidden rounded-lg border border-default">
             <div
               v-for="item in props.data.calculation.breakdown"
               :key="item.itemKey"
-              class="rounded-xl border p-3"
-              :class="item.isCurrentRecord ? 'border-primary/40 bg-primary/5' : 'border-default bg-elevated/20'"
+              class="px-3 py-2"
+              :class="item.isCurrentRecord ? 'bg-primary/5' : ''"
             >
-              <div class="flex flex-wrap items-start justify-between gap-3">
-                <div class="min-w-0">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <p class="truncate text-sm font-semibold text-highlighted">
-                      {{ item.itemName }}
-                    </p>
-                    <UBadge
-                      v-if="item.isCurrentRecord"
-                      color="primary"
-                      variant="subtle"
-                      label="Linha atual"
-                      size="xs"
-                    />
-                  </div>
-                  <p class="mt-1 text-xs text-muted">
-                    {{ item.quantity }} un • {{ commissionTypeLabel(item.commissionType) }} • {{ commissionBaseLabel(item.commissionBase) }}
-                    <span v-if="item.commissionType === 'percentage' && item.commissionPercentage !== null">• {{ item.commissionPercentage }}%</span>
+              <div class="flex items-center justify-between gap-3">
+                <div class="flex min-w-0 items-center gap-2">
+                  <p class="truncate text-sm font-semibold text-highlighted">
+                    {{ item.itemName }}
                   </p>
+                  <UBadge
+                    v-if="item.isCurrentRecord"
+                    color="primary"
+                    variant="subtle"
+                    label="Linha atual"
+                    size="sm"
+                  />
                 </div>
-                <p class="text-sm font-bold text-success">
+                <p class="shrink-0 text-sm font-bold text-success">
                   {{ formatCurrency(item.commissionAmount) }}
                 </p>
               </div>
-
-              <div class="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-                <div>
-                  <p class="text-xs text-muted">
-                    Unitário
-                  </p>
-                  <p class="font-medium text-highlighted">
-                    {{ formatCurrency(item.unitPrice) }}
-                  </p>
-                </div>
-                <div>
-                  <p class="text-xs text-muted">
-                    Faturamento
-                  </p>
-                  <p class="font-medium text-highlighted">
-                    {{ formatCurrency(item.saleAmount) }}
-                  </p>
-                </div>
-                <div>
-                  <p class="text-xs text-muted">
-                    Custo
-                  </p>
-                  <p class="font-medium text-highlighted">
-                    {{ formatCurrency(item.costAmount) }}
-                  </p>
-                </div>
-                <div>
-                  <p class="text-xs text-muted">
-                    Lucro
-                  </p>
-                  <p class="font-medium text-highlighted">
-                    {{ formatCurrency(item.profitAmount) }}
-                  </p>
-                </div>
-              </div>
+              <p class="text-xs text-muted">
+                {{ item.quantity }} un • {{ commissionTypeLabel(item.commissionType) }} • {{ commissionBaseLabel(item.commissionBase) }}
+                <span v-if="item.commissionType === 'percentage' && item.commissionPercentage !== null">• {{ item.commissionPercentage }}%</span>
+              </p>
+              <p class="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted">
+                <span>Unit. <span class="font-medium text-highlighted">{{ formatCurrency(item.unitPrice) }}</span></span>
+                <span>Fat. <span class="font-medium text-highlighted">{{ formatCurrency(item.saleAmount) }}</span></span>
+                <span>Custo <span class="font-medium text-highlighted">{{ formatCurrency(item.costAmount) }}</span></span>
+                <span>Lucro <span class="font-medium text-highlighted">{{ formatCurrency(item.profitAmount) }}</span></span>
+              </p>
             </div>
           </div>
         </UCard>
@@ -564,7 +532,7 @@ const showFooter = computed(() => !!props.data && !props.loading && !props.error
               :label="String(props.data.relatedCommissions.length)"
               color="neutral"
               variant="subtle"
-              size="xs"
+              size="sm"
             />
             <div class="ml-auto flex items-center gap-3 text-xs text-muted">
               <span>Pago: <span class="font-semibold text-success">{{ formatCurrency(relatedTotals.paid) }}</span></span>
@@ -588,13 +556,13 @@ const showFooter = computed(() => !!props.data && !props.loading && !props.error
                     <p class="font-semibold text-highlighted">
                       {{ item.employeeName }}
                     </p>
-                    <CommissionStatusChip :status="item.status" size="xs" />
+                    <CommissionStatusChip :status="item.status" />
                     <UBadge
                       v-if="item.isCurrent"
                       color="primary"
                       variant="soft"
                       label="Atual"
-                      size="xs"
+                      size="sm"
                     />
                   </div>
                   <p class="mt-1 text-xs text-muted">
