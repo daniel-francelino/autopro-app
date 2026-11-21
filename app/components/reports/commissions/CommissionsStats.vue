@@ -14,6 +14,8 @@ const props = defineProps<{
     paidCount?: number
     pendingCount?: number
     pendingOverdue?: { count: number, total: number }
+    // Pendentes só de OS concluídas (base do card "Pendentes"); ausente se o banco ainda não tem a migration 123.
+    pendingCompleted?: { total: number, count: number, overdue: { count: number, total: number } } | null
     unlaunched?: {
       total: number
       orders: number
@@ -28,7 +30,7 @@ const props = defineProps<{
     } | null
     unlaunchedUnavailable?: boolean
   }
-  byEmployee?: Array<{ name: string, total: number, paid: number, pending: number }>
+  byEmployee?: Array<{ name: string, total: number, paid: number, pending: number, pendingCompleted?: number }>
   dateField?: string
   // true quando a lista já está filtrada só por pendentes (card "+45 dias" ativo).
   pendingFilterActive?: boolean
@@ -69,14 +71,23 @@ const isPaymentMode = computed(() => (props.dateField ?? 'payment') === 'payment
 // Top 5 funcionários por coluna (o gráfico já vem ordenado por total).
 function topEmployees(field: 'total' | 'paid' | 'pending'): Detail[] {
   return [...employees.value]
-    .filter(e => e[field] > 0)
-    .sort((a, b) => b[field] - a[field])
+    .map(e => ({ name: e.name, value: field === 'pending' ? (e.pendingCompleted ?? e.pending) : e[field] }))
+    .filter(e => e.value > 0)
+    .sort((a, b) => b.value - a.value)
     .slice(0, 5)
-    .map(e => ({ label: e.name, value: formatCurrency(e[field]), sub: true }))
+    .map(e => ({ label: e.name, value: formatCurrency(e.value), sub: true }))
 }
 
+// Card "Pendentes": só OS concluídas (cai nos pendentes gerais se o banco não trouxe esse recorte).
+const pendingCard = computed(() => {
+  const pc = props.summary.pendingCompleted
+  return pc
+    ? { total: pc.total, count: pc.count, overdue: pc.overdue }
+    : { total: props.summary.totalPending ?? 0, count: pendingCount.value, overdue: overdue.value }
+})
+
 const stats = computed(() => {
-  const pendingNoOverdue = Math.max(0, (props.summary.totalPending ?? 0) - overdue.value.total)
+  const pendingNoOverdue = Math.max(0, pendingCard.value.total - pendingCard.value.overdue.total)
   return [
     {
       group: 'Resultado do período', label: 'Total comissões', value: formatCurrency(props.summary.totalCommissions ?? 0), icon: 'i-lucide-trending-up', color: 'text-primary', bg: 'bg-primary/10',
@@ -97,14 +108,14 @@ const stats = computed(() => {
       ] as Detail[]
     },
     {
-      group: 'Resultado do período', label: 'Pendentes', value: formatCurrency(props.summary.totalPending ?? 0), icon: 'i-lucide-clock', color: 'text-warning', bg: 'bg-warning/10',
-      description: isPaymentMode.value ? 'a pagar · por conclusão da OS' : 'a pagar',
+      group: 'Resultado do período', label: 'Pendentes', value: formatCurrency(pendingCard.value.total), icon: 'i-lucide-clock', color: 'text-warning', bg: 'bg-warning/10',
+      description: 'a pagar',
       hint: isPaymentMode.value
-        ? 'Comissões já lançadas e ainda não pagas, de OS concluídas no período (conclusão da OS; entrada, se ainda não concluída).'
+        ? 'Comissões já lançadas e ainda não pagas, de OS concluídas no período.'
         : 'Comissões já lançadas e ainda não pagas, dentro do período filtrado.',
       details: [
-        { label: 'Quantidade', value: String(pendingCount.value) },
-        { label: `Há +${OLD_COMMISSION_THRESHOLD_DAYS} dias`, note: plural(overdue.value.count, 'comissão', 'comissões'), value: formatCurrency(overdue.value.total) },
+        { label: 'Quantidade', value: String(pendingCard.value.count) },
+        { label: `Há +${OLD_COMMISSION_THRESHOLD_DAYS} dias`, note: plural(pendingCard.value.overdue.count, 'comissão', 'comissões'), value: formatCurrency(pendingCard.value.overdue.total) },
         { label: 'Recentes', value: formatCurrency(pendingNoOverdue) },
         ...topEmployees('pending')
       ] as Detail[]
@@ -118,15 +129,6 @@ const stats = computed(() => {
             details: [
               { label: 'OS concluídas sem comissão', value: String(unlaunched.value.completed.orders) },
               { label: 'Estimativa total', value: formatCurrency(unlaunched.value.completed.total) }
-            ] as Detail[]
-          },
-          {
-            group: 'A lançar (estimativa)', label: 'A lançar · OS em andamento', value: formatCurrency(unlaunched.value.inProgress.total), icon: 'i-lucide-wrench', color: 'text-amber-500', bg: 'bg-amber-500/10',
-            description: `${plural(unlaunched.value.inProgress.orders, 'OS', 'OS')} ainda não concluídas`,
-            hint: 'Comissão estimada das OS ainda em andamento (Aberta, Em andamento ou Aguardando peça). Só pode ser lançada depois que a OS for concluída, e os itens ainda podem mudar. Não inclui orçamentos nem OS canceladas.',
-            details: [
-              { label: 'OS em andamento com comissão', value: String(unlaunched.value.inProgress.orders) },
-              { label: 'Estimativa total', value: formatCurrency(unlaunched.value.inProgress.total) }
             ] as Detail[]
           }
         ]

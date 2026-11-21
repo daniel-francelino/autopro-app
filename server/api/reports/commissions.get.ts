@@ -26,6 +26,9 @@ interface CommissionSummary {
   // Contagens de comissões (sem bônus) pagas/pendentes do período, para os detalhes dos cards.
   paidCount: number
   pendingCount: number
+  // Pendentes só de OS concluídas (Concluída, Faturada ou Entregue): base do card "Pendentes" (migration 123).
+  // null = banco sem a migration 123 (a tela cai nos pendentes gerais).
+  pendingCompleted: { total: number, count: number, overdue: { count: number, total: number } } | null
   // Estimativa: comissão das OS do período ainda não lançada (direito do plano menos o já lançado). null = não se aplica aos filtros.
   // Separado em OS concluídas (liberável agora x aguardando recebimento, conforme o modo de liberação da OS) e OS em andamento.
   unlaunched: { total: number, orders: number, completed: UnlaunchedBreakdown['completed'], inProgress: UnlaunchedBreakdown['inProgress'] } | null
@@ -41,12 +44,15 @@ interface CommissionsRpcResult {
     pending?: number
     paidCount?: number
     pendingCount?: number
+    pendingCompleted?: number
+    pendingCompletedCount?: number
+    pendingCompletedOverdue?: { count: number, total: number }
     count?: number
     pendingOverdue?: { count: number, total: number }
     employeeCount?: number
     employeeCountWithCommission?: number
   }
-  byEmployee?: Array<{ name: string, total: number, paid: number, pending: number }>
+  byEmployee?: Array<{ name: string, total: number, paid: number, pending: number, pendingCompleted?: number }>
 }
 
 export default defineEventHandler(async (event) => {
@@ -128,6 +134,16 @@ export default defineEventHandler(async (event) => {
       count: toNumber(rs.pendingOverdue?.count, 0),
       total: roundMoney(toNumber(rs.pendingOverdue?.total, 0))
     },
+    pendingCompleted: rs.pendingCompleted === undefined
+      ? null
+      : {
+          total: roundMoney(toNumber(rs.pendingCompleted, 0)),
+          count: toNumber(rs.pendingCompletedCount, 0),
+          overdue: {
+            count: toNumber(rs.pendingCompletedOverdue?.count, 0),
+            total: roundMoney(toNumber(rs.pendingCompletedOverdue?.total, 0))
+          }
+        },
     unlaunched: null,
     unlaunchedUnavailable: false
   }
@@ -167,7 +183,8 @@ export default defineEventHandler(async (event) => {
     name: entry.name,
     total: roundMoney(toNumber(entry.total, 0)),
     paid: roundMoney(toNumber(entry.paid, 0)),
-    pending: roundMoney(toNumber(entry.pending, 0))
+    pending: roundMoney(toNumber(entry.pending, 0)),
+    pendingCompleted: entry.pendingCompleted === undefined ? undefined : roundMoney(toNumber(entry.pendingCompleted, 0))
   }))
 
   const statusDistribution = [

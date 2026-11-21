@@ -871,7 +871,8 @@ const statusBadgeColor: Record<string, BadgeColor> = { paid: 'success', pending:
 const statusBadgeIcon: Record<string, string> = { paid: 'i-lucide-circle-check', pending: 'i-lucide-clock' }
 
 const columns = [
-  { accessorKey: 'description', header: 'Lançamento', enableSorting: true, meta: { class: { th: 'w-[56%]', td: 'w-[56%]' } } },
+  { accessorKey: 'description', header: 'Lançamento', enableSorting: true, meta: { class: { th: 'w-[40%]', td: 'w-[40%]' } } },
+  { id: 'category_col', header: 'Categoria', enableSorting: false, meta: { class: { th: 'w-48', td: 'w-48' } } },
   { id: 'status_col', header: 'Status', enableSorting: true, meta: { class: { th: 'w-32', td: 'w-32' } } },
   { id: 'amount_col', header: 'Valor', enableSorting: true, meta: { class: { th: 'w-36 text-right', td: 'w-36 text-right whitespace-nowrap' } } },
   { id: 'actions', header: '', enableSorting: false, meta: { class: { th: 'w-40', td: 'w-40' } } }
@@ -1077,6 +1078,14 @@ const columns = [
                 </p>
               </div>
             </div>
+          </template>
+
+          <template #category_col-cell="{ row }">
+            <FinancialCategoryChip
+              :name="(row.original as Entry).category_ref?.name ?? ((row.original as Entry).category as string | undefined)"
+              :icon="(row.original as Entry).category_ref?.icon"
+              :color="(row.original as Entry).category_ref?.color"
+            />
           </template>
 
           <template #status_col-cell="{ row }">
