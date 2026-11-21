@@ -234,7 +234,7 @@ const overviewHelp: HelpContent = {
       tone: 'warning',
       items: [
         'Receita não é dinheiro recebido, e dinheiro recebido não é lucro. Este relatório mostra o valor das OS, não o que já foi pago pelo cliente (para isso veja o Relatório de Clientes).',
-        'Investimento, Retirada do sócio e Dívidas e financiamentos ficam fora de custos e lucros. Se você lançou essas despesas, o dinheiro saiu do caixa, mas elas não reduzem o lucro mostrado aqui.',
+        'Peças e materiais, Investimento, Retirada do sócio e Dívidas e financiamentos ficam fora de custos e lucros. As peças já entram pelo custo das ordens de serviço, então a compra lançada no Financeiro não é contada de novo. Se você lançou essas despesas, o dinheiro saiu do caixa, mas elas não reduzem o lucro mostrado aqui.',
         'Despesas entram pelo vencimento: uma conta paga hoje com vencimento em outro mês aparece no mês do vencimento.',
         'Despesas sem categoria ou grupo entram como "Sem classificação" e contam no resultado.',
         'Compare períodos do mesmo tamanho (mês com mês) para tirar conclusões.',

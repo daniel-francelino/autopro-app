@@ -193,8 +193,6 @@ const kpiDetails = computed<Record<string, KpiDetail[]>>(() => {
     ? [
         { label: 'Comissões pendentes', note: plural(cm.pendingCount, 'registro', 'registros'), value: formatCurrency(cm.pending) },
         { label: 'Comissões a lançar · OS concluídas', note: plural(cm.unlaunchedCompletedOrders, 'ordem', 'ordens'), value: formatCurrency(cm.unlaunchedCompleted) },
-        { label: 'Liberável agora (pelo modo da OS)', value: formatCurrency(cm.unlaunchedCompletedReleasable), sub: true },
-        { label: 'Aguardando recebimento do cliente', value: formatCurrency(cm.unlaunchedCompletedAwaiting), sub: true },
         { label: 'Comissões a lançar · OS em andamento', note: plural(cm.unlaunchedInProgressOrders, 'ordem', 'ordens'), value: formatCurrency(cm.unlaunchedInProgress) }
       ]
     : [{ label: 'Comissões', note: 'indisponível no momento', value: '-' }]
@@ -302,7 +300,7 @@ const kpiGroups = computed(() => [
         value: formatCurrency(overview.value?.projectedCosts ?? 0),
         icon: 'i-lucide-sigma',
         color: 'text-rose-600',
-        hint: 'Custo bruto + Custo estimado (Investimento, Retirada do sócio e Dívidas e financiamentos não entram).'
+        hint: 'Custo bruto + Custo estimado (Peças e materiais, Investimento, Retirada do sócio e Dívidas e financiamentos não entram; o custo das peças já vem das ordens de serviço).'
       }
     ]
   },

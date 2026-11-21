@@ -99,14 +99,11 @@ const stats = computed(() => {
       ? [
           {
             label: 'A lançar · OS concluídas', value: formatCurrency(unlaunched.value.completed.total), icon: 'i-lucide-hourglass', color: 'text-amber-500', bg: 'bg-amber-500/10',
-            description: `${plural(unlaunched.value.completed.orders, 'OS', 'OS')} · ${formatCurrency(unlaunched.value.completed.releasableNow)} liberável agora`,
-            hint: 'Comissão das OS já concluídas (Concluída, Faturada ou Entregue) que ainda não foi lançada. "Liberável agora" é o que o modo de liberação da OS já permite lançar: no modo integral, quando há plano de parcelas ou o pago cobre a OS; no modo proporcional, a parte já recebida do cliente. O restante aguarda recebimento. Previsão: não entra no Total comissões; a Visão Geral soma em "Custo estimado".',
+            description: `${plural(unlaunched.value.completed.orders, 'OS', 'OS')} concluídas sem comissão`,
+            hint: 'Comissão das OS já concluídas (Concluída, Faturada ou Entregue) que ainda não foi lançada, calculada pelo plano de comissão. Previsão: não entra no Total comissões; a Visão Geral soma em "Custo estimado".',
             details: [
-              { label: 'Liberável agora', note: 'pode ser lançada', value: formatCurrency(unlaunched.value.completed.releasableNow) },
-              { label: 'Aguardando recebimento', note: 'depende do cliente', value: formatCurrency(unlaunched.value.completed.awaitingReceipt) },
-              { label: 'OS no modo integral', value: String(unlaunched.value.completed.ordersByMode.full), sub: true },
-              { label: 'OS no modo proporcional', value: String(unlaunched.value.completed.ordersByMode.proportional), sub: true },
-              { label: 'Pendentes (já lançadas)', value: formatCurrency(props.summary.totalPending ?? 0) }
+              { label: 'OS concluídas sem comissão', value: String(unlaunched.value.completed.orders) },
+              { label: 'Estimativa total', value: formatCurrency(unlaunched.value.completed.total) }
             ] as Detail[]
           },
           {
