@@ -30,7 +30,11 @@ const props = defineProps<{
   }
   byEmployee?: Array<{ name: string, total: number, paid: number, pending: number }>
   dateField?: string
+  // true quando a lista já está filtrada só por pendentes (card "+45 dias" ativo).
+  pendingFilterActive?: boolean
 }>()
+
+const emit = defineEmits<{ 'toggle-pending-filter': [] }>()
 
 function formatCurrency(v: number | string) {
   return parseFloat(String(v || 0)).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
@@ -57,7 +61,7 @@ const PAID_BASE_LABELS: Record<string, string> = {
   completion: 'pago de OS concluídas no período (conclusão da OS)',
   entry: 'pago de OS com entrada no período (entrada da OS)',
   generation: 'pago de comissões com referência no período',
-  payment: 'pago no período (data do pagamento); pendentes pela conclusão da OS'
+  payment: 'pago no período selecionado'
 }
 const paidBaseLabel = computed(() => PAID_BASE_LABELS[props.dateField ?? 'payment'] ?? PAID_BASE_LABELS.payment)
 const isPaymentMode = computed(() => (props.dateField ?? 'payment') === 'payment')
@@ -75,7 +79,7 @@ const stats = computed(() => {
   const pendingNoOverdue = Math.max(0, (props.summary.totalPending ?? 0) - overdue.value.total)
   return [
     {
-      label: 'Total comissões', value: formatCurrency(props.summary.totalCommissions ?? 0), icon: 'i-lucide-trending-up', color: 'text-primary', bg: 'bg-primary/10',
+      group: 'Resultado do período', label: 'Total comissões', value: formatCurrency(props.summary.totalCommissions ?? 0), icon: 'i-lucide-trending-up', color: 'text-primary', bg: 'bg-primary/10',
       description: `${count.value} ${count.value === 1 ? 'registro' : 'registros'} no período`,
       hint: 'Pagas + pendentes (comissões de OS, sem bônus; canceladas ficam fora).',
       details: [
@@ -84,20 +88,20 @@ const stats = computed(() => {
       ] as Detail[]
     },
     {
-      label: 'Pagas', value: formatCurrency(props.summary.totalPaid ?? 0), icon: 'i-lucide-circle-check', color: 'text-success', bg: 'bg-success/10',
+      group: 'Resultado do período', label: 'Pagas', value: formatCurrency(props.summary.totalPaid ?? 0), icon: 'i-lucide-circle-check', color: 'text-success', bg: 'bg-success/10',
       description: paidBaseLabel.value,
-      hint: `Comissões já pagas: ${paidBaseLabel.value}. Só no filtro "Pagamento" o valor é comparável ao Custo bruto da Visão Geral, que também inclui bônus, salários e adiantamentos.`,
+      hint: `Comissões já pagas: ${paidBaseLabel.value}.`,
       details: [
         { label: 'Quantidade', value: String(paidCount.value) },
         ...topEmployees('paid')
       ] as Detail[]
     },
     {
-      label: 'Pendentes', value: formatCurrency(props.summary.totalPending ?? 0), icon: 'i-lucide-clock', color: 'text-warning', bg: 'bg-warning/10',
+      group: 'Resultado do período', label: 'Pendentes', value: formatCurrency(props.summary.totalPending ?? 0), icon: 'i-lucide-clock', color: 'text-warning', bg: 'bg-warning/10',
       description: isPaymentMode.value ? 'a pagar · por conclusão da OS' : 'a pagar',
       hint: isPaymentMode.value
-        ? 'No filtro "Pagamento": pagas pela data de pagamento; pendentes pela data de conclusão da OS (entrada, se ainda não concluída).'
-        : 'Comissões ainda não pagas no período filtrado.',
+        ? 'Comissões já lançadas e ainda não pagas, de OS concluídas no período (conclusão da OS; entrada, se ainda não concluída).'
+        : 'Comissões já lançadas e ainda não pagas, dentro do período filtrado.',
       details: [
         { label: 'Quantidade', value: String(pendingCount.value) },
         { label: `Há +${OLD_COMMISSION_THRESHOLD_DAYS} dias`, note: plural(overdue.value.count, 'comissão', 'comissões'), value: formatCurrency(overdue.value.total) },
@@ -108,18 +112,18 @@ const stats = computed(() => {
     ...(unlaunched.value
       ? [
           {
-            label: 'A lançar · OS concluídas', value: formatCurrency(unlaunched.value.completed.total), icon: 'i-lucide-hourglass', color: 'text-amber-500', bg: 'bg-amber-500/10',
+            group: 'A lançar (estimativa)', label: 'A lançar · OS concluídas', value: formatCurrency(unlaunched.value.completed.total), icon: 'i-lucide-hourglass', color: 'text-amber-500', bg: 'bg-amber-500/10',
             description: `${plural(unlaunched.value.completed.orders, 'OS', 'OS')} concluídas sem comissão`,
-            hint: 'Comissão das OS já concluídas (Concluída, Faturada ou Entregue) que ainda não foi lançada, calculada pelo plano de comissão. Previsão: não entra no Total comissões; a Visão Geral soma em "Custo estimado".',
+            hint: 'Comissão das OS já concluídas (Concluída, Faturada ou Entregue) que ainda não foi lançada, calculada pelo plano de comissão. Previsão: não entra no Total comissões;',
             details: [
               { label: 'OS concluídas sem comissão', value: String(unlaunched.value.completed.orders) },
               { label: 'Estimativa total', value: formatCurrency(unlaunched.value.completed.total) }
             ] as Detail[]
           },
           {
-            label: 'A lançar · OS em andamento', value: formatCurrency(unlaunched.value.inProgress.total), icon: 'i-lucide-wrench', color: 'text-amber-500', bg: 'bg-amber-500/10',
+            group: 'A lançar (estimativa)', label: 'A lançar · OS em andamento', value: formatCurrency(unlaunched.value.inProgress.total), icon: 'i-lucide-wrench', color: 'text-amber-500', bg: 'bg-amber-500/10',
             description: `${plural(unlaunched.value.inProgress.orders, 'OS', 'OS')} ainda não concluídas`,
-            hint: 'Comissão estimada das OS ainda em andamento (Aberta, Em andamento ou Aguardando peça). Só pode ser lançada depois que a OS for concluída, e os itens ainda podem mudar. Não inclui orçamentos nem OS canceladas. A Visão Geral soma em "Custo estimado".',
+            hint: 'Comissão estimada das OS ainda em andamento (Aberta, Em andamento ou Aguardando peça). Só pode ser lançada depois que a OS for concluída, e os itens ainda podem mudar. Não inclui orçamentos nem OS canceladas.',
             details: [
               { label: 'OS em andamento com comissão', value: String(unlaunched.value.inProgress.orders) },
               { label: 'Estimativa total', value: formatCurrency(unlaunched.value.inProgress.total) }
@@ -128,29 +132,29 @@ const stats = computed(() => {
         ]
       : props.summary.unlaunchedUnavailable
         ? [{
-            label: 'A lançar (estimativa)', value: '-', icon: 'i-lucide-hourglass', color: 'text-amber-500', bg: 'bg-amber-500/10',
+            group: 'A lançar (estimativa)', label: 'A lançar (estimativa)', value: '-', icon: 'i-lucide-hourglass', color: 'text-amber-500', bg: 'bg-amber-500/10',
             description: 'indisponível no momento',
             hint: 'Não foi possível calcular a comissão das OS ainda sem comissão lançada. Tente novamente; os demais valores não são afetados.',
             details: [] as Detail[]
           }]
         : []),
     {
-      label: `Pendentes há +${OLD_COMMISSION_THRESHOLD_DAYS} dias`, value: formatCurrency(overdue.value.total), icon: 'i-lucide-alarm-clock', color: 'text-error', bg: 'bg-error/10',
+      group: 'A lançar (estimativa)', clickable: true, label: `Pendentes há +${OLD_COMMISSION_THRESHOLD_DAYS} dias`, value: formatCurrency(overdue.value.total), icon: 'i-lucide-alarm-clock', color: 'text-error', bg: 'bg-error/10',
       description: plural(overdue.value.count, 'comissão', 'comissões'),
-      hint: `Comissões pendentes com data de referência há mais de ${OLD_COMMISSION_THRESHOLD_DAYS} dias.`,
+      hint: `Parte dos pendentes do período com data de referência há mais de ${OLD_COMMISSION_THRESHOLD_DAYS} dias. Clique para listar só as pendentes na tabela (clique de novo para limpar).`,
       details: [
         { label: 'Quantidade', value: String(overdue.value.count) },
-        { label: 'Total pendente', value: formatCurrency(props.summary.totalPending ?? 0) }
+        { label: 'Total pendente do período', value: formatCurrency(props.summary.totalPending ?? 0) }
       ] as Detail[]
     },
     {
-      label: 'Funcionários', value: employeeCount.value, icon: 'i-lucide-users', color: 'text-info', bg: 'bg-info/10',
+      group: 'Equipe', label: 'Funcionários', value: employeeCount.value, icon: 'i-lucide-users', color: 'text-info', bg: 'bg-info/10',
       description: 'com comissão',
       hint: 'Maiores totais de comissão no período.',
       details: topEmployees('total').map(d => ({ ...d, sub: false })) as Detail[]
     },
     {
-      label: 'Média por funcionário', value: formatCurrency(averagePerEmployee.value), icon: 'i-lucide-scale', color: 'text-info', bg: 'bg-info/10',
+      group: 'Equipe', label: 'Média por funcionário', value: formatCurrency(averagePerEmployee.value), icon: 'i-lucide-scale', color: 'text-info', bg: 'bg-info/10',
       description: 'total ÷ funcionários',
       hint: 'Total de comissões dividido pelos funcionários com comissão > 0.',
       details: [
@@ -160,65 +164,105 @@ const stats = computed(() => {
     }
   ]
 })
+
+const GROUP_ICONS: Record<string, string> = {
+  'Resultado do período': 'i-lucide-badge-percent',
+  'A lançar (estimativa)': 'i-lucide-hourglass',
+  'Equipe': 'i-lucide-users'
+}
+const statGroups = computed(() => {
+  const groups: Array<{ title: string, icon: string, items: typeof stats.value }> = []
+  for (const stat of stats.value) {
+    let g = groups.find(x => x.title === stat.group)
+    if (!g) {
+      g = { title: stat.group, icon: GROUP_ICONS[stat.group] ?? 'i-lucide-layout-grid', items: [] }
+      groups.push(g)
+    }
+    g.items.push(stat)
+  }
+  return groups
+})
 </script>
 
 <template>
-  <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
-    <UPopover
-      v-for="stat in stats"
-      :key="stat.label"
-      mode="hover"
-      :open-delay="150"
-      :content="{ side: 'bottom' }"
-      :ui="{ content: 'max-w-sm' }"
+  <div class="space-y-4">
+    <section
+      v-for="group in statGroups"
+      :key="group.title"
+      class="space-y-2"
     >
-      <UCard
-        tabindex="0"
-        class="cursor-help"
-        :ui="{ body: 'p-3 sm:p-4' }"
-      >
-        <div class="flex items-start gap-3">
-          <div :class="[stat.bg, 'rounded-xl p-2 shrink-0']">
-            <UIcon :name="stat.icon" :class="[stat.color, 'size-5']" />
-          </div>
-          <div>
-            <p class="text-lg font-bold leading-tight">
-              {{ stat.value }}
-            </p>
-            <p class="text-xs font-medium text-highlighted">
-              {{ stat.label }}
-            </p>
-            <p class="text-xs text-muted">
-              {{ stat.description }}
-            </p>
-          </div>
-        </div>
-      </UCard>
+      <div class="flex items-center gap-2 text-muted">
+        <UIcon :name="group.icon" class="size-4 shrink-0" />
+        <h2 class="text-xs font-semibold uppercase tracking-wide">
+          {{ group.title }}
+        </h2>
+      </div>
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <UPopover
+          v-for="stat in group.items"
+          :key="stat.label"
+          mode="hover"
+          :open-delay="150"
+          :content="{ side: 'bottom' }"
+          :ui="{ content: 'max-w-sm' }"
+        >
+          <UCard
+            tabindex="0"
+            :role="stat.clickable ? 'button' : undefined"
+            :aria-pressed="stat.clickable ? pendingFilterActive : undefined"
+            :class="[
+              stat.clickable ? 'cursor-pointer transition hover:ring-2 hover:ring-primary/40' : 'cursor-help',
+              stat.clickable && pendingFilterActive ? 'ring-2 ring-primary' : ''
+            ]"
+            :ui="{ body: 'p-3 sm:p-4' }"
+            @click="stat.clickable && emit('toggle-pending-filter')"
+            @keydown.enter.prevent="stat.clickable && emit('toggle-pending-filter')"
+            @keydown.space.prevent="stat.clickable && emit('toggle-pending-filter')"
+          >
+            <div class="flex items-start gap-3">
+              <div :class="[stat.bg, 'rounded-xl p-2 shrink-0']">
+                <UIcon :name="stat.icon" :class="[stat.color, 'size-5']" />
+              </div>
+              <div>
+                <p class="text-lg font-bold leading-tight">
+                  {{ stat.value }}
+                </p>
+                <p class="text-xs font-medium text-highlighted">
+                  {{ stat.label }}
+                </p>
+                <p class="text-xs text-muted">
+                  {{ stat.description }}
+                </p>
+              </div>
+            </div>
+          </UCard>
 
-      <template #content>
-        <div class="p-3 space-y-2 text-sm">
-          <p class="font-semibold">
-            {{ stat.label }}
-          </p>
-          <ul v-if="stat.details.length" class="divide-y divide-default">
-            <li
-              v-for="(d, idx) in stat.details"
-              :key="`${idx}-${d.label}`"
-              class="flex items-baseline justify-between gap-4 py-1"
-              :class="d.sub ? 'pl-4 text-muted text-xs' : ''"
-            >
-              <span>
-                {{ d.label }}
-                <span v-if="d.note" class="text-xs text-muted">· {{ d.note }}</span>
-              </span>
-              <span class="font-medium tabular-nums">{{ d.value }}</span>
-            </li>
-          </ul>
-          <p class="text-xs text-muted">
-            {{ stat.hint }}
-          </p>
-        </div>
-      </template>
-    </UPopover>
+          <template #content>
+            <div class="p-3 space-y-2 text-sm">
+              <p class="font-semibold">
+                {{ stat.label }}
+              </p>
+              <ul v-if="stat.details.length" class="divide-y divide-default">
+                <li
+                  v-for="(d, idx) in stat.details"
+                  :key="`${idx}-${d.label}`"
+                  class="flex items-baseline justify-between gap-4 py-1"
+                  :class="d.sub ? 'pl-4 text-muted text-xs' : ''"
+                >
+                  <span>
+                    {{ d.label }}
+                    <span v-if="d.note" class="text-xs text-muted">· {{ d.note }}</span>
+                  </span>
+                  <span class="font-medium tabular-nums">{{ d.value }}</span>
+                </li>
+              </ul>
+              <p class="text-xs text-muted">
+                {{ stat.hint }}
+              </p>
+            </div>
+          </template>
+        </UPopover>
+      </div>
+    </section>
   </div>
 </template>

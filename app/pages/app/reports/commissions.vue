@@ -49,6 +49,12 @@ const paymentMethods = paymentMethodFilters
 const commissionStatus = useReportQueryParam('commissionStatus', [] as string[])
 const recordType = useReportQueryParam('recordType', [] as string[])
 
+// Card "Pendentes há +45 dias": alterna a lista entre só pendentes e o filtro de status anterior.
+const pendingOnlyActive = computed(() => commissionStatus.value.length === 1 && commissionStatus.value[0] === 'pending')
+function togglePendingOnly() {
+  commissionStatus.value = pendingOnlyActive.value ? [] : ['pending']
+}
+
 // Pagination / sorting
 const sortByParam = useReportQueryParam<string>('sortBy', 'reference_date')
 const sortOrderParam = useReportQueryParam<string>('sortOrder', 'desc')
@@ -146,8 +152,8 @@ const {
   orderStatusFilters, paymentStatusFilters, paymentMethods, sortBy, sortOrder
 })
 
-// Valor inválido salvo no navegador volta ao padrão (Pagamento).
-if (!['completion', 'entry', 'generation', 'payment'].includes(dateField.value)) dateField.value = 'payment'
+// O período sempre segue o Pagamento (sem seletor); valor antigo salvo no navegador/URL volta ao padrão.
+if (dateField.value !== 'payment') dateField.value = 'payment'
 
 await loadCommissions()
 
@@ -550,7 +556,6 @@ async function exportReport(format: 'csv' | 'pdf') {
         <ReportsCommissionsFilters
           v-model:date-from="dateFrom"
           v-model:date-to="dateTo"
-          v-model:date-field="dateField"
           v-model:selected-employees="selectedEmployees"
           v-model:commission-status="commissionStatus"
           v-model:record-type="recordType"
@@ -560,11 +565,13 @@ async function exportReport(format: 'csv' | 'pdf') {
           :employees="employees"
         />
 
-        <ReportsCommissionsStats :summary="summary" :by-employee="charts.byEmployee" :date-field="dateField" />
-
-        <p class="text-xs text-muted">
-          Este relatório considera só comissões de OS. Bônus, salários e adiantamentos não entram aqui; o Custo bruto da Visão Geral os inclui (grupo Pessoal). Em Pagamento, as pagas seguem a data de pagamento e as pendentes, a conclusão da OS.
-        </p>
+        <ReportsCommissionsStats
+          :summary="summary"
+          :by-employee="charts.byEmployee"
+          :date-field="dateField"
+          :pending-filter-active="pendingOnlyActive"
+          @toggle-pending-filter="togglePendingOnly"
+        />
 
         <ReportsCommissionsCharts
           :by-employee="charts.byEmployee"
