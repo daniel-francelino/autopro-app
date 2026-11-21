@@ -19,7 +19,7 @@ defineProps<{
     :color="commissionStatusColor(status)"
     :label="commissionStatusLabel(status)"
     :leading-icon="ICONS[status || ''] ?? 'i-lucide-circle-dot'"
-    variant="soft"
+    variant="subtle"
     :size="size ?? 'sm'"
   />
 </template>

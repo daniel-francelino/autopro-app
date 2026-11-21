@@ -31,7 +31,7 @@ defineProps<{
       :color="PAYMENT_STATUS_COLOR[paymentStatus] ?? 'neutral'"
       :label="PAYMENT_STATUS_LABEL[paymentStatus] ?? paymentStatus"
       :leading-icon="PAYMENT_STATUS_ICON[paymentStatus] ?? 'i-lucide-credit-card'"
-      variant="soft"
+      variant="subtle"
       :size="size ?? 'sm'"
     />
   </div>

@@ -5,6 +5,7 @@ import type { PayConfirmTarget } from '~/components/reports/commissions/Commissi
 import type { BulkDateStrategy } from '~/components/reports/commissions/CommissionsBulkPayModal.vue'
 import type { CommissionReportItem } from '~/composables/useCommissionsReportList'
 import CommissionsBulkResultModal from '~/components/reports/commissions/CommissionsBulkResultModal.vue'
+import CommissionStatusChip from '~/components/reports/commissions/CommissionStatusChip.vue'
 import { formatPaymentDate } from '~/utils/payment-date'
 import { ActionCode } from '~/constants/action-codes'
 import { commissionDaysPending, isOldCommissionReference } from '../../../../lib/utils/commission-aging'
@@ -695,7 +696,7 @@ async function exportReport(format: 'csv' | 'pdf') {
           </template>
 
           <template #status_col-cell="{ row }">
-            <ReportsCommissionsCommissionStatusChip :status="rowItem(row).status" />
+            <CommissionStatusChip :status="rowItem(row).status" />
           </template>
 
           <template #actions-cell="{ row }">

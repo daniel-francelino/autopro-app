@@ -337,7 +337,7 @@ function initials(value: string | null | undefined) {
               :color="PAYMENT_STATUS_COLOR[order.payment_status] ?? 'neutral'"
               :label="PAYMENT_STATUS_LABEL[order.payment_status] ?? order.payment_status"
               :leading-icon="PAYMENT_STATUS_ICON[order.payment_status] ?? 'i-lucide-credit-card'"
-              variant="soft"
+              variant="subtle"
               size="sm"
               class="px-2.5 py-1"
             />

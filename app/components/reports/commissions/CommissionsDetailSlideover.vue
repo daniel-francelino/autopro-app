@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { formatPaymentDate } from '~/utils/payment-date'
+import CommissionStatusChip from '~/components/reports/commissions/CommissionStatusChip.vue'
 import { formatPaymentMethodLabel } from '~/utils/report-debtors'
 import {
   commissionBaseLabel,
@@ -238,7 +239,7 @@ const showFooter = computed(() => !!props.data && !props.loading && !props.error
               </p>
             </div>
             <div class="flex flex-col items-end gap-1">
-              <ReportsCommissionsCommissionStatusChip :status="props.data.status" />
+              <CommissionStatusChip :status="props.data.status" />
               <p class="text-xs text-muted">
                 Pagamento: <span class="font-medium text-highlighted">{{ formatPaymentDate(props.data.paymentDate) }}</span>
               </p>
@@ -587,7 +588,7 @@ const showFooter = computed(() => !!props.data && !props.loading && !props.error
                     <p class="font-semibold text-highlighted">
                       {{ item.employeeName }}
                     </p>
-                    <ReportsCommissionsCommissionStatusChip :status="item.status" size="xs" />
+                    <CommissionStatusChip :status="item.status" size="xs" />
                     <UBadge
                       v-if="item.isCurrent"
                       color="primary"

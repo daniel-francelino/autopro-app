@@ -104,7 +104,7 @@ function formatDate(value: string | null | undefined) {
             v-if="detail.order.payment_status"
             :color="paymentStatusColorMap[detail.order.payment_status] ?? 'neutral'"
             :label="paymentStatusLabelMap[detail.order.payment_status] ?? detail.order.payment_status"
-            variant="soft"
+            variant="subtle"
           />
         </div>
       </div>

@@ -155,7 +155,7 @@ const vehicleFields = computed<InfoField[]>(() => {
                   :color="PAYMENT_STATUS_COLOR[order.payment_status] ?? 'neutral'"
                   :label="PAYMENT_STATUS_LABEL[order.payment_status] ?? order.payment_status"
                   :leading-icon="PAYMENT_STATUS_ICON[order.payment_status]"
-                  variant="soft"
+                  variant="subtle"
                 />
                 <UBadge
                   v-if="order.is_installment && order.installment_count"
