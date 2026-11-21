@@ -134,10 +134,10 @@ export default defineEventHandler(async (event) => {
     unlaunched: null
   }
 
-  // "A lançar": só quando os filtros não a descaracterizam (data por pagamento, status que exclui pendente,
-  // tipo sem comissão, filtros de pagamento da OS). Mesma base e mesma função da Visão Geral. Complementar:
+  // "A lançar": só no período por Conclusão da OS (a OS ainda não tem registro de comissão, logo sem referência/pagamento)
+  // e quando os filtros não a descaracterizam (status que exclui pendente, tipo sem comissão, filtros de pagamento da OS). Mesma base e mesma função da Visão Geral. Complementar:
   // se falhar, o relatório segue sem o card.
-  const unlaunchedApplies = dateField !== 'payment'
+  const unlaunchedApplies = dateField === 'completion'
     && (recordTypes.length === 0 || recordTypes.includes('commission'))
     && (statusFilters.length === 0 || statusFilters.includes('pending'))
     && paymentStatusFilters.length === 0

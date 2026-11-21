@@ -49,6 +49,7 @@ interface CommissionsReportResponse {
 export interface CommissionsListFilters {
   dateFrom: Ref<string>
   dateTo: Ref<string>
+  dateField: Ref<string>
   selectedEmployees: Ref<string[]>
   commissionStatus: Ref<string[]>
   recordType: Ref<string[]>
@@ -87,6 +88,7 @@ export function useCommissionsReportList(filters: CommissionsListFilters, pageSi
         query: {
           dateFrom: filters.dateFrom.value,
           dateTo: filters.dateTo.value,
+          dateField: filters.dateField.value,
           page,
           pageSize: limit,
           employeeIds: filters.selectedEmployees.value.length ? filters.selectedEmployees.value : undefined,
@@ -112,7 +114,7 @@ export function useCommissionsReportList(filters: CommissionsListFilters, pageSi
 
   watch(
     [
-      filters.dateFrom, filters.dateTo, filters.selectedEmployees, filters.commissionStatus,
+      filters.dateFrom, filters.dateTo, filters.dateField, filters.selectedEmployees, filters.commissionStatus,
       filters.recordType, filters.orderStatusFilters, filters.paymentStatusFilters,
       filters.paymentMethods, filters.sortBy, filters.sortOrder
     ],

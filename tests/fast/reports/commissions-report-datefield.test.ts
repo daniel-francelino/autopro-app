@@ -348,6 +348,12 @@ describe('DF-19: front (estático; sem browser)', () => {
   it('P6-F3: seletor "Filtrar por" tem rótulo acessível', () => {
     expect(read('app/components/reports/commissions/CommissionsFilters.vue')).toMatch(/<USelect\s+v-model="dateField"[^>]*aria-label="Filtrar por"/)
   })
+  it('seletor oferece só Conclusão da OS (padrão) e Referência; Entrada e Pagamento ficaram de fora da tela', () => {
+    const src = read('app/components/reports/commissions/CommissionsFilters.vue')
+    expect(src).toMatch(/defineModel<string>\('dateField', \{ default: 'completion' \}\)/)
+    const opts = src.match(/const dateFieldOptions = \[[\s\S]*?\r?\n\]/)?.[0] ?? ''
+    expect([...opts.matchAll(/value: '(\w+)'/g)].map(m => m[1])).toEqual(['completion', 'generation'])
+  })
   it('P6-F2: subtítulo da exportação tem espaço após "):"', () => {
     expect(read('server/api/reports/export-commissions.post.ts')).toMatch(/Período \(\$\{dateFieldLabel\}\): \$\{/)
   })
@@ -365,11 +371,6 @@ describe('DF-19: front (estático; sem browser)', () => {
     const src = read('app/components/reports/commissions/CommissionsFilters.vue')
     expect(src).toContain('Filtrar por')
     expect(src).toMatch(/dateField/)
-  })
-  it('colunas da tabela dependem de dateField (coluna de data = campo escolhido)', () => {
-    const src = read('app/pages/app/reports/commissions.vue')
-    const cols = src.match(/const columns = computed\(\(\) => \[[\s\S]*?\n\]\)/)?.[0] ?? ''
-    expect(cols).toMatch(/dateField/)
   })
   it('exportação: coluna/subtítulo de data depende de dateField', () => {
     const src = read('server/api/reports/export-commissions.post.ts')

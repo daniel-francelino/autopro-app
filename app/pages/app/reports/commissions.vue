@@ -42,7 +42,7 @@ const { can } = useWorkshopPermissions()
 const toast = useToast()
 const canExport = computed(() => can(ActionCode.REPORTS_COMMISSIONS))
 
-const { dateFrom, dateTo, orderStatusFilters, paymentStatusFilters, selectedEmployees, paymentMethodFilters } = useReportDateRange()
+const { dateFrom, dateTo, dateField, orderStatusFilters, paymentStatusFilters, selectedEmployees, paymentMethodFilters } = useReportDateRange()
 const paymentMethods = paymentMethodFilters
 
 // Filter state
@@ -142,7 +142,7 @@ const {
   charts,
   employees
 } = useCommissionsReportList({
-  dateFrom, dateTo, selectedEmployees, commissionStatus, recordType,
+  dateFrom, dateTo, dateField, selectedEmployees, commissionStatus, recordType,
   orderStatusFilters, paymentStatusFilters, paymentMethods, sortBy, sortOrder
 })
 
@@ -151,7 +151,7 @@ await loadCommissions()
 // The composable already resets the list itself for these same dependencies —
 // this only clears the row selection, which is page-level UI state it doesn't know about.
 watch(
-  [dateFrom, dateTo, selectedEmployees, commissionStatus, recordType, orderStatusFilters, paymentStatusFilters, paymentMethods, sortBy, sortOrder],
+  [dateFrom, dateTo, dateField, selectedEmployees, commissionStatus, recordType, orderStatusFilters, paymentStatusFilters, paymentMethods, sortBy, sortOrder],
   () => { selectedIds.value = [] }
 )
 
@@ -159,9 +159,14 @@ watch(
 const canUpdate = computed(() => can(ActionCode.FINANCIAL_UPDATE))
 const canDelete = computed(() => can(ActionCode.FINANCIAL_DELETE))
 
+// Destaca a coluna de referência quando o período é filtrado pela referência da comissão.
+function dateFieldHighlight(field: string) {
+  return dateField.value === field ? { class: { th: 'text-primary', td: 'font-semibold text-highlighted' } } : undefined
+}
+
 const columns = computed(() => [
   ...(canUpdate.value ? [{ id: 'select', header: '', enableSorting: false }] : []),
-  { accessorKey: 'reference_date', header: 'Referência' },
+  { accessorKey: 'reference_date', header: 'Referência', meta: dateFieldHighlight('generation') },
   { accessorKey: 'order_number', header: 'OS', meta: { class: { th: 'min-w-[150px]', td: 'min-w-[150px] whitespace-nowrap' } } },
   { id: 'order_status_col', header: 'Status da OS', enableSorting: false },
   { accessorKey: 'amount', header: 'Comissão' },
@@ -499,6 +504,7 @@ async function exportReport(format: 'csv' | 'pdf') {
           format,
           dateFrom: dateFrom.value,
           dateTo: dateTo.value,
+          dateField: dateField.value,
           employeeIds: selectedEmployees.value.length ? selectedEmployees.value : undefined,
           status: commissionStatus.value.length ? commissionStatus.value : undefined,
           recordType: recordType.value.length ? recordType.value : undefined,
@@ -541,6 +547,7 @@ async function exportReport(format: 'csv' | 'pdf') {
         <ReportsCommissionsFilters
           v-model:date-from="dateFrom"
           v-model:date-to="dateTo"
+          v-model:date-field="dateField"
           v-model:selected-employees="selectedEmployees"
           v-model:commission-status="commissionStatus"
           v-model:record-type="recordType"
@@ -665,7 +672,8 @@ async function exportReport(format: 'csv' | 'pdf') {
                 <span v-else class="text-muted">—</span>
                 <span
                   v-if="orderDateShown(rowItem(row))"
-                  class="text-xs font-semibold text-highlighted"
+                  class="text-xs"
+                  :class="dateField === 'completion' ? 'font-semibold text-highlighted' : 'text-muted'"
                   title="Data de conclusão da OS (entrada, se ainda não concluída)"
                 >
                   {{ formatDate(orderDateShown(rowItem(row)) || '') }}

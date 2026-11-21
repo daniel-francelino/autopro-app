@@ -72,10 +72,14 @@ describe('Comissões x Visão Geral', () => {
     expect(c.unlaunched).toBe(40)
     expect(summary.unlaunched.total).toBe(40)
   })
-  it('modo "Entrada da OS" continua disponível e ignora a conclusão', async () => {
+  it('modo "Entrada da OS" (API) ignora a conclusão', async () => {
     patch('B', { completion_date: '2026-04-10' })
     const report = await getData('commissions', { dateField: 'entry' })
     expect(report.summary.totalPending).toBe(70)
+  })
+  it('período por Referência da comissão: "a lançar" não se aplica', async () => {
+    const report = await getData('commissions', { dateField: 'generation' })
+    expect(report.summary.unlaunched).toBeNull()
   })
   it('filtros que descaracterizam o "a lançar" o escondem (só pagas)', async () => {
     const report = await getData('commissions', { status: 'paid' })
