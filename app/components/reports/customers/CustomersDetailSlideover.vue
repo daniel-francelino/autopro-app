@@ -13,7 +13,7 @@ export interface CustomerOrder {
 export interface CustomerDetailData {
   client: { name: string, phone?: string, email?: string, document?: string }
   orders: CustomerOrder[]
-  stats: { totalSpent: number, totalPaid: number, totalPending: number, estimatedRevenue: number, totalOrders: number, estimatedOrders: number, averageTicket: number }
+  stats: { totalSpent: number, totalPaid: number, totalPending: number, totalOrders: number, averageTicket: number }
 }
 
 defineProps<{
@@ -25,79 +25,6 @@ defineProps<{
 defineEmits<{
   'update:open': [value: boolean]
 }>()
-
-const statusColorMap: Record<string, string> = {
-  estimate: 'neutral',
-  open: 'info',
-  in_progress: 'warning',
-  waiting_for_part: 'warning',
-  completed: 'success',
-  invoiced: 'primary',
-  delivered: 'success',
-  cancelled: 'error'
-}
-
-const statusLabelMap: Record<string, string> = {
-  estimate: 'Orçamento',
-  open: 'Aberta',
-  in_progress: 'Em andamento',
-  waiting_for_part: 'Aguard. peça',
-  completed: 'Concluída',
-  invoiced: 'Faturada',
-  delivered: 'Entregue',
-  cancelled: 'Cancelada'
-}
-
-const statusIconMap: Record<string, string> = {
-  estimate: 'i-lucide-file-text',
-  open: 'i-lucide-circle-dot',
-  in_progress: 'i-lucide-wrench',
-  waiting_for_part: 'i-lucide-package-search',
-  completed: 'i-lucide-check-circle-2',
-  invoiced: 'i-lucide-file-check-2',
-  delivered: 'i-lucide-truck',
-  cancelled: 'i-lucide-x-circle'
-}
-
-const statusBgMap: Record<string, string> = {
-  estimate: 'bg-neutral/10',
-  open: 'bg-info/10',
-  in_progress: 'bg-warning/10',
-  waiting_for_part: 'bg-warning/10',
-  completed: 'bg-success/10',
-  invoiced: 'bg-primary/10',
-  delivered: 'bg-success/10',
-  cancelled: 'bg-error/10'
-}
-
-const statusIconColorMap: Record<string, string> = {
-  estimate: 'text-muted',
-  open: 'text-info',
-  in_progress: 'text-warning',
-  waiting_for_part: 'text-warning',
-  completed: 'text-success',
-  invoiced: 'text-primary',
-  delivered: 'text-success',
-  cancelled: 'text-error'
-}
-
-const paymentColorMap: Record<string, string> = {
-  pending: 'warning',
-  paid: 'success',
-  partial: 'info'
-}
-
-const paymentLabelMap: Record<string, string> = {
-  pending: 'Pendente',
-  paid: 'Pago',
-  partial: 'Parcial'
-}
-
-const paymentIconMap: Record<string, string> = {
-  pending: 'i-lucide-clock',
-  paid: 'i-lucide-circle-check',
-  partial: 'i-lucide-split'
-}
 
 const amountColorMap: Record<string, string> = {
   paid: 'text-success',
@@ -261,17 +188,6 @@ function clientInitial(name?: string) {
             </p>
           </div>
           <div class="rounded-xl border border-default bg-gradient-to-b from-elevated/50 to-default p-3 text-center">
-            <div class="mx-auto mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-warning/15">
-              <UIcon name="i-lucide-hourglass" class="size-4 text-warning" />
-            </div>
-            <p class="text-sm font-bold text-highlighted leading-tight">
-              {{ formatCurrency(data.stats.estimatedRevenue ?? 0) }}
-            </p>
-            <p class="text-xs text-muted mt-0.5">
-              Receita estimada
-            </p>
-          </div>
-          <div class="rounded-xl border border-default bg-gradient-to-b from-elevated/50 to-default p-3 text-center">
             <div class="mx-auto mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-success/15">
               <UIcon name="i-lucide-circle-check" class="size-4 text-success" />
             </div>
@@ -338,44 +254,21 @@ function clientInitial(name?: string) {
               :key="order.id"
               class="flex items-start gap-3 px-4 py-3 text-sm hover:bg-elevated/40 transition-colors duration-100"
             >
-              <!-- Status icon -->
-              <div
-                :class="[statusBgMap[order.status] ?? 'bg-neutral/10', 'mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg']"
-              >
-                <UIcon
-                  :name="statusIconMap[order.status] ?? 'i-lucide-file'"
-                  :class="[statusIconColorMap[order.status] ?? 'text-muted', 'size-3.5']"
-                />
-              </div>
-
               <!-- Content -->
               <div class="flex-1 min-w-0">
-                <div class="flex items-center gap-2 flex-wrap">
-                  <p class="font-semibold text-highlighted leading-tight">
-                    OS #{{ order.number }}
-                  </p>
-                  <UBadge
-                    :color="(statusColorMap[order.status] as 'neutral' | 'info' | 'warning' | 'success' | 'error') ?? 'neutral'"
-                    :label="statusLabelMap[order.status] ?? order.status"
-                    variant="subtle"
+                <p class="font-semibold text-highlighted leading-tight">
+                  OS #{{ order.number }}
+                </p>
+                <div class="mt-1.5 flex items-center gap-3 flex-wrap">
+                  <ReportsCommissionsOrderStatusChips
+                    :status="order.status"
+                    :payment-status="order.payment_status"
                     size="xs"
                   />
-                </div>
-                <div class="mt-1.5 flex items-center gap-3 flex-wrap">
                   <span class="flex items-center gap-1 text-xs text-muted">
                     <UIcon name="i-lucide-calendar" class="size-3" />
                     <span :title="['completed', 'invoiced', 'delivered'].includes(order.status) ? 'Data de conclusão' : 'Data de entrada'">{{ formatDate(order.ref_date ?? order.entry_date) }}</span>
                   </span>
-                  <UBadge
-                    v-if="order.payment_status"
-                    :color="(paymentColorMap[order.payment_status] as 'warning' | 'success' | 'info') ?? 'neutral'"
-                    variant="soft"
-                    size="xs"
-                    class="gap-0.5"
-                  >
-                    <UIcon :name="paymentIconMap[order.payment_status] ?? 'i-lucide-credit-card'" class="size-3" />
-                    {{ paymentLabelMap[order.payment_status] ?? order.payment_status }}
-                  </UBadge>
                 </div>
               </div>
 

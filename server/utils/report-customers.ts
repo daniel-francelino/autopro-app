@@ -114,6 +114,7 @@ function summarize(items: CustomerReportItem[]) {
   return {
     totalRevenue,
     estimatedRevenue: items.reduce((s, i) => s + i.estimatedRevenue, 0),
+    totalPaid: roundMoney(items.reduce((s, i) => s + i.totalPaid, 0)),
     totalPending: roundMoney(items.reduce((s, i) => s + i.totalPending, 0)),
     totalActiveClients: items.length,
     totalOrders: items.reduce((s, i) => s + i.totalOrders, 0),

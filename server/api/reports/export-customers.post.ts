@@ -45,19 +45,17 @@ export default defineReportExportHandler('export-customers', async (event) => {
       : `Período: ${body?.dateFrom ? formatOptionalDate(body.dateFrom) : '-'} a ${body?.dateTo ? formatOptionalDate(body.dateTo) : '-'}`,
     fileNameBase: onlyInactive ? 'relatorio_clientes_inativos' : 'relatorio_clientes',
     columns: [
-      { header: 'CLIENTE', widthRatio: 0.24 },
-      { header: 'RECEITA TOTAL', widthRatio: 0.12, align: 'right' as const },
-      { header: 'RECEITA ESTIMADA', widthRatio: 0.12, align: 'right' as const },
-      { header: 'TOTAL PAGO', widthRatio: 0.11, align: 'right' as const },
-      { header: 'EM ABERTO', widthRatio: 0.11, align: 'right' as const },
-      { header: 'OS', widthRatio: 0.05, align: 'right' as const },
-      { header: 'TICKET MÉDIO', widthRatio: 0.11, align: 'right' as const },
-      { header: 'ÚLTIMA VISITA', widthRatio: 0.14 }
+      { header: 'CLIENTE', widthRatio: 0.28 },
+      { header: 'RECEITA TOTAL', widthRatio: 0.14, align: 'right' as const },
+      { header: 'TOTAL PAGO', widthRatio: 0.13, align: 'right' as const },
+      { header: 'EM ABERTO', widthRatio: 0.13, align: 'right' as const },
+      { header: 'OS', widthRatio: 0.06, align: 'right' as const },
+      { header: 'TICKET MÉDIO', widthRatio: 0.13, align: 'right' as const },
+      { header: 'ÚLTIMA VISITA', widthRatio: 0.13 }
     ],
     rows: items.map(i => [
       i.name,
       formatCurrency(i.totalSpent),
-      formatCurrency(i.estimatedRevenue),
       formatCurrency(i.totalPaid),
       formatCurrency(i.totalPending),
       String(i.totalOrders),

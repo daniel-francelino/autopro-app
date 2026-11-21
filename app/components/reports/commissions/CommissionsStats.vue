@@ -197,7 +197,7 @@ const statGroups = computed(() => {
           {{ group.title }}
         </h2>
       </div>
-      <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <UPopover
           v-for="stat in group.items"
           :key="stat.label"
@@ -214,24 +214,20 @@ const statGroups = computed(() => {
               stat.clickable ? 'cursor-pointer transition hover:ring-2 hover:ring-primary/40' : 'cursor-help',
               stat.clickable && pendingFilterActive ? 'ring-2 ring-primary' : ''
             ]"
-            :ui="{ body: 'p-3 sm:p-4' }"
             @click="stat.clickable && emit('toggle-pending-filter')"
             @keydown.enter.prevent="stat.clickable && emit('toggle-pending-filter')"
             @keydown.space.prevent="stat.clickable && emit('toggle-pending-filter')"
           >
-            <div class="flex items-start gap-3">
-              <div :class="[stat.bg, 'rounded-xl p-2 shrink-0']">
-                <UIcon :name="stat.icon" :class="[stat.color, 'size-5']" />
+            <div class="flex items-center gap-3">
+              <div class="size-9 rounded-xl flex items-center justify-center bg-elevated shrink-0">
+                <UIcon :name="stat.icon" class="size-5" :class="stat.color" />
               </div>
-              <div>
-                <p class="text-lg font-bold leading-tight">
+              <div class="min-w-0">
+                <p class="text-base font-bold leading-tight" :class="stat.color">
                   {{ stat.value }}
                 </p>
-                <p class="text-xs font-medium text-highlighted">
+                <p class="text-xs text-muted truncate">
                   {{ stat.label }}
-                </p>
-                <p class="text-xs text-muted">
-                  {{ stat.description }}
                 </p>
               </div>
             </div>
@@ -241,6 +237,7 @@ const statGroups = computed(() => {
             <div class="p-3 space-y-2 text-sm">
               <p class="font-semibold">
                 {{ stat.label }}
+                <span class="text-xs font-normal text-muted">· {{ stat.description }}</span>
               </p>
               <ul v-if="stat.details.length" class="divide-y divide-default">
                 <li

@@ -139,10 +139,10 @@ describe('3.8 customers', () => {
     })
     it('exportação CSV: lista completa com os mesmos filtros; sem paginação', async () => {
       const { header, rows, footer } = decodeCsv(await callPost('export-customers', { focus: '' }))
-      expect(header).toEqual(['CLIENTE', 'RECEITA TOTAL', 'RECEITA ESTIMADA', 'TOTAL PAGO', 'EM ABERTO', 'OS', 'TICKET MÉDIO', 'ÚLTIMA VISITA'])
+      expect(header).toEqual(['CLIENTE', 'RECEITA TOTAL', 'TOTAL PAGO', 'EM ABERTO', 'OS', 'TICKET MÉDIO', 'ÚLTIMA VISITA'])
       expect(rows.map(r => r[0])).toEqual(['Cliente 1', 'Cliente 2', 'Cliente 3']) // ordenado por receita total desc
       expect(brl(rows[0]![1])).toBe(1800)
-      expect(brl(rows[0]![4])).toBe(500)
+      expect(brl(rows[0]![3])).toBe(500)
       expect(footer['Total de Clientes']).toBe('3')
       expect(JSON.stringify(rows)).not.toContain('123456') // org B fora
     })

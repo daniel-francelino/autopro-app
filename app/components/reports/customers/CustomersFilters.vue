@@ -1,5 +1,13 @@
 <script setup lang="ts">
 import type { TagFilterOption } from '~/components/ui/TagFilter.vue'
+import {
+  STATUS_COLOR,
+  STATUS_ICON,
+  STATUS_LABEL,
+  PAYMENT_STATUS_COLOR,
+  PAYMENT_STATUS_ICON,
+  PAYMENT_STATUS_LABEL
+} from '~/utils/service-orders'
 
 const props = withDefaults(
   defineProps<{
@@ -24,60 +32,14 @@ const paymentStatusFilters = defineModel<string[]>('paymentStatusFilters', {
   default: () => []
 })
 
+// Mesmos rótulos, cores e ícones da listagem de Ordens de Serviço.
 const orderStatusOptions: TagFilterOption[] = [
-  {
-    value: 'open',
-    label: 'Aberta',
-    color: 'info',
-    icon: 'i-lucide-circle-dot'
-  },
-  {
-    value: 'in_progress',
-    label: 'Em andamento',
-    color: 'warning',
-    icon: 'i-lucide-wrench'
-  },
-  {
-    value: 'waiting_for_part',
-    label: 'Aguard. peça',
-    color: 'warning',
-    icon: 'i-lucide-package-search'
-  },
-  {
-    value: 'completed',
-    label: 'Concluída',
-    color: 'success',
-    icon: 'i-lucide-check-circle-2'
-  },
-  {
-    value: 'invoiced',
-    label: 'Faturada',
-    color: 'primary',
-    icon: 'i-lucide-file-check-2'
-  },
-  {
-    value: 'delivered',
-    label: 'Entregue',
-    color: 'success',
-    icon: 'i-lucide-truck'
-  }
-]
+  'open', 'in_progress', 'waiting_for_part', 'completed', 'invoiced', 'delivered'
+].map(value => ({ value, label: STATUS_LABEL[value]!, color: STATUS_COLOR[value]!, icon: STATUS_ICON[value]! }))
 
 const paymentStatusOptions: TagFilterOption[] = [
-  {
-    value: 'pending',
-    label: 'Pendente',
-    color: 'warning',
-    icon: 'i-lucide-clock'
-  },
-  {
-    value: 'paid',
-    label: 'Pago',
-    color: 'success',
-    icon: 'i-lucide-circle-check'
-  },
-  { value: 'partial', label: 'Parcial', color: 'info', icon: 'i-lucide-split' }
-]
+  'pending', 'paid', 'partial'
+].map(value => ({ value, label: PAYMENT_STATUS_LABEL[value]!, color: PAYMENT_STATUS_COLOR[value]!, icon: PAYMENT_STATUS_ICON[value]! }))
 </script>
 
 <template>

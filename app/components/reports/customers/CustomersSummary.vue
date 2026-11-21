@@ -3,10 +3,9 @@ type CustomersFocus = 'pending' | 'inactive' | 'new' | 'top10' | ''
 
 interface CustomersSummaryData {
   totalRevenue?: number
-  estimatedRevenue?: number
-  estimatedOrders?: number
   totalActiveClients?: number
   totalOrders?: number
+  totalPaid?: number
   totalPending?: number
   pendingClients?: number
   topPending?: Array<{ name: string, value: number }>
@@ -41,31 +40,6 @@ function formatCurrency(v: number | string) {
   })
 }
 
-function formatDay(v?: string) {
-  if (!v) return ''
-  const [y, m, d] = v.split('-')
-  return `${d}/${m}/${y}`
-}
-
-type Delta = { text: string, color: string, icon: string } | null
-
-// Variação contra o período anterior equivalente. Sem base (anterior zerado) mostra "sem base", não um % enganoso.
-function delta(current = 0, previous?: number): Delta {
-  if (!props.previousSummary || previous === undefined) return null
-  if (previous === 0 && current === 0) return { text: 'igual ao anterior', color: 'text-muted', icon: 'i-lucide-minus' }
-  if (previous === 0) return { text: 'sem base anterior', color: 'text-muted', icon: 'i-lucide-sparkles' }
-  const pct = ((current - previous) / Math.abs(previous)) * 100
-  if (Math.abs(pct) < 0.05) return { text: 'igual ao anterior', color: 'text-muted', icon: 'i-lucide-minus' }
-  return pct > 0
-    ? { text: `+${pct.toFixed(1).replace('.', ',')}% vs anterior`, color: 'text-success', icon: 'i-lucide-trending-up' }
-    : { text: `${pct.toFixed(1).replace('.', ',')}% vs anterior`, color: 'text-error', icon: 'i-lucide-trending-down' }
-}
-
-const previousLabel = computed(() => {
-  const p = props.previousSummary?.period
-  return p ? `Variação comparada a ${formatDay(p.from)} – ${formatDay(p.to)}` : ''
-})
-
 interface Detail { label: string, value: string, note?: string }
 interface Card {
   label: string
@@ -74,7 +48,6 @@ interface Card {
   color: string
   hint: string
   details?: Detail[]
-  delta?: Delta
   /** Preenchido nos cards que filtram a tabela. */
   focusKey?: Exclude<CustomersFocus, ''>
   focusHint?: string
@@ -88,22 +61,42 @@ const revenueCards = computed<Card[]>(() => [
     value: formatCurrency(s.value.totalRevenue ?? 0),
     icon: 'i-lucide-trending-up',
     color: 'text-success',
-    hint: 'Soma do valor das ordens de serviço concluídas (Concluída, Faturada ou Entregue) com data de conclusão dentro do período (OS antigas sem data de conclusão usam a data de entrada). Não é dinheiro recebido: veja "Em aberto". Orçamentos e ordens canceladas não entram.',
+    hint: 'Soma do valor das ordens de serviço concluídas (Concluída, Faturada ou Entregue) com data de conclusão dentro do período. Orçamentos e ordens canceladas não entram.',
     details: [
       { label: 'Ordens concluídas', value: String(s.value.totalOrders ?? 0) },
       { label: 'Em aberto', value: formatCurrency(s.value.totalPending ?? 0), note: 'ainda a receber' }
-    ],
-    delta: delta(s.value.totalRevenue, props.previousSummary?.totalRevenue)
+    ]
   },
   {
-    label: 'Receita estimada',
-    value: formatCurrency(s.value.estimatedRevenue ?? 0),
-    icon: 'i-lucide-hourglass',
-    color: 'text-warning',
-    hint: 'Soma das ordens ainda em andamento (Aberta, Em andamento ou Aguardando peça) com data de entrada no período. É uma previsão: ainda pode mudar. Não inclui orçamentos nem canceladas.',
-    // Sem comparação com o período anterior: é previsão, não faz sentido compará-la.
-    details: [{ label: 'Ordens em andamento', value: String(s.value.estimatedOrders ?? 0) }]
+    label: 'Pagamentos recebido',
+    value: formatCurrency(s.value.totalPaid ?? 0),
+    icon: 'i-lucide-circle-check',
+    color: 'text-success',
+    hint: 'Quanto das ordens concluídas no período já foi pago pelos clientes. Soma os recebimentos registrados em cada OS (nunca acima do valor da OS).'
   },
+  {
+    label: 'Pagamentos em aberto',
+    value: formatCurrency(s.value.totalPending ?? 0),
+    icon: 'i-lucide-clock',
+    color: 'text-warning',
+    focusKey: 'pending',
+    focusHint: 'Clique para listar só os clientes com valor em aberto.',
+    hint: 'O que as ordens concluídas já valem e ainda não foi pago: Receita total − Recebido. O pago vem dos recebimentos registrados em cada OS (nunca acima do valor da OS).',
+    details: [
+      { label: 'Clientes devendo', value: String(s.value.pendingClients ?? 0) },
+      ...(s.value.topPending ?? []).map(t => ({ label: t.name, value: formatCurrency(t.value) }))
+    ]
+  },
+  {
+    label: 'Total de OS',
+    value: s.value.totalOrders ?? 0,
+    icon: 'i-lucide-clipboard-list',
+    color: 'text-info',
+    hint: 'Quantidade de ordens de serviço concluídas no período. As ordens em andamento não entram nessa conta.'
+  }
+])
+
+const portfolioCards = computed<Card[]>(() => [
   {
     label: 'Clientes ativos',
     value: s.value.totalActiveClients ?? 0,
@@ -113,31 +106,6 @@ const revenueCards = computed<Card[]>(() => [
     details: [
       { label: 'Novos', value: String(s.value.newClients ?? 0), note: 'primeira OS no período' },
       { label: 'Recorrentes', value: String(s.value.recurringClients ?? 0), note: 'já tinham OS antes' }
-    ],
-    delta: delta(s.value.totalActiveClients, props.previousSummary?.totalActiveClients)
-  },
-  {
-    label: 'Total de OS',
-    value: s.value.totalOrders ?? 0,
-    icon: 'i-lucide-clipboard-list',
-    color: 'text-info',
-    hint: 'Quantidade de ordens de serviço concluídas no período. As ordens em andamento não entram nessa conta.',
-    delta: delta(s.value.totalOrders, props.previousSummary?.totalOrders)
-  }
-])
-
-const portfolioCards = computed<Card[]>(() => [
-  {
-    label: 'Em aberto',
-    value: formatCurrency(s.value.totalPending ?? 0),
-    icon: 'i-lucide-clock',
-    color: 'text-warning',
-    focusKey: 'pending',
-    focusHint: 'Clique para listar só os clientes com valor em aberto.',
-    hint: 'O que as ordens concluídas já valem e ainda não foi pago: Receita total − Total pago. O pago vem dos recebimentos registrados em cada OS (nunca acima do valor da OS). Para ver vencimentos e parcelas, use o relatório Devedores.',
-    details: [
-      { label: 'Clientes devendo', value: String(s.value.pendingClients ?? 0) },
-      ...(s.value.topPending ?? []).map(t => ({ label: t.name, value: formatCurrency(t.value) }))
     ]
   },
   {
@@ -227,14 +195,6 @@ function toggle(card: Card) {
                 <p class="text-xs text-muted truncate">
                   {{ card.label }}
                 </p>
-                <p
-                  v-if="card.delta"
-                  class="mt-0.5 flex items-center gap-1 text-xs font-medium"
-                  :class="card.delta.color"
-                >
-                  <UIcon :name="card.delta.icon" class="size-3.5 shrink-0" />
-                  <span class="truncate">{{ card.delta.text }}</span>
-                </p>
               </div>
             </div>
           </UCard>
@@ -268,8 +228,5 @@ function toggle(card: Card) {
         </UPopover>
       </div>
     </section>
-    <p v-if="previousLabel" class="text-xs text-muted">
-      {{ previousLabel }}
-    </p>
   </div>
 </template>

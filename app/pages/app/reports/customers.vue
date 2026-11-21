@@ -216,7 +216,6 @@ const emptyDescription = computed(() => {
 const columns = [
   { accessorKey: 'name', header: 'Cliente' },
   { accessorKey: 'totalSpent', header: 'Receita total' },
-  { accessorKey: 'estimatedRevenue', header: 'Receita estimada' },
   { accessorKey: 'totalPaid', header: 'Total pago' },
   { accessorKey: 'totalPending', header: 'Em aberto' },
   { accessorKey: 'totalOrders', header: 'OS' },
@@ -295,9 +294,6 @@ const columns = [
           </template>
           <template #totalSpent-cell="{ row }">
             <span class="font-medium">{{ formatCurrency(row.original.totalSpent as number) }}</span>
-          </template>
-          <template #estimatedRevenue-cell="{ row }">
-            <span class="text-warning">{{ formatCurrency((row.original.estimatedRevenue as number) ?? 0) }}</span>
           </template>
           <template #totalPaid-cell="{ row }">
             {{ formatCurrency(row.original.totalPaid as number) }}

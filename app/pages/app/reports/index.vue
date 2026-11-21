@@ -43,37 +43,15 @@ interface StatusRow {
 }
 interface Breakdown {
   completedByStatus: StatusRow[]
-  estimatedByStatus: StatusRow[]
   costs: {
     paidExpenses: number
     paidExpensesCount: number
     itemsCost: number
     itemsCostOrders: number
     completedWithoutCompletionDate: number
-    pendingExpenses: number
-    pendingExpensesCount: number
-    estimatedItemsCost: number
-    estimatedItemsCostOrders: number
-    commissions: {
-      paid: number
-      paidCount: number
-      pending: number
-      pendingCount: number
-      unlaunched: number
-      unlaunchedOrders: number
-      unlaunchedCompleted: number
-      unlaunchedCompletedReleasable: number
-      unlaunchedCompletedAwaiting: number
-      unlaunchedCompletedOrders: number
-      unlaunchedInProgress: number
-      unlaunchedInProgressOrders: number
-    } | null
     paidGroups: CostGroup[]
-    pendingGroups: CostGroup[]
     paidOutsideResult: number
     paidOutsideResultCount: number
-    pendingOutsideResult: number
-    pendingOutsideResultCount: number
   }
 }
 interface PaymentsSummary {
@@ -88,14 +66,7 @@ interface PaymentsSummary {
 interface Overview {
   payments: PaymentsSummary | null
   grossRevenue: number
-  estimatedRevenue: number
-  projectedRevenue: number
   totalCosts: number
-  estimatedCosts: number
-  projectedCosts: number
-  estimatedProfit: number
-  projectedProfit: number
-  projectedProfitMargin: number
   netProfit: number
   profitMargin: number
   averageTicket: number
@@ -167,59 +138,21 @@ const kpiDetails = computed<Record<string, KpiDetail[]>>(() => {
   const b = overview.value?.breakdown
   const c = b?.costs
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
-  const mergeGroups = (...lists: CostGroup[][]): CostGroup[] => {
-    const map = new Map<string, CostGroup>()
-    for (const g of lists.flat()) {
-      const cur = map.get(g.group) ?? { ...g, count: 0, amount: 0 }
-      cur.count += g.count
-      cur.amount += g.amount
-      map.set(g.group, cur)
-    }
-    return [...map.values()].sort((a, b) => b.amount - a.amount)
-  }
   const groupLines = (groups: CostGroup[]): KpiDetail[] => groups.map(g => ({
     label: g.label,
     note: plural(g.count, 'registro', 'registros'),
     value: formatCurrency(g.amount),
     sub: true
   }))
-  const cm = c?.commissions
-  const costLines = (orders: number, ordersCount: number, expenses: number, expensesCount: number, groups: CostGroup[], ordersLabel: string, expensesLabel: string, extra: KpiDetail[] = []): KpiDetail[] => [
+  const costLines = (orders: number, ordersCount: number, expenses: number, expensesCount: number, groups: CostGroup[], ordersLabel: string, expensesLabel: string): KpiDetail[] => [
     { label: ordersLabel, note: plural(ordersCount, 'ordem', 'ordens'), value: formatCurrency(orders) },
     { label: expensesLabel, note: plural(expensesCount, 'registro', 'registros'), value: formatCurrency(expenses) },
-    ...groupLines(groups.filter(g => g.inResult)),
-    ...extra
+    ...groupLines(groups.filter(g => g.inResult))
   ]
-  // Comissões pagas já estão nas despesas pagas (grupo Pessoal): sem linha própria. Pendentes e a lançar somam no estimado.
-  const estimatedCommissionLines: KpiDetail[] = cm
-    ? [
-        { label: 'Comissões pendentes', note: plural(cm.pendingCount, 'registro', 'registros'), value: formatCurrency(cm.pending) },
-        { label: 'Comissões a lançar · OS concluídas', note: plural(cm.unlaunchedCompletedOrders, 'ordem', 'ordens'), value: formatCurrency(cm.unlaunchedCompleted) },
-        { label: 'Comissões a lançar · OS em andamento', note: plural(cm.unlaunchedInProgressOrders, 'ordem', 'ordens'), value: formatCurrency(cm.unlaunchedInProgress) }
-      ]
-    : [{ label: 'Comissões', note: 'indisponível no momento', value: '-' }]
   return {
     ...paymentDetails.value,
-    'Receita bruta': [
-      ...statusDetails(b?.completedByStatus),
-      ...((c?.completedWithoutCompletionDate ?? 0) > 0
-        ? [{ label: 'OS sem data de conclusão (usada a entrada)', note: plural(c!.completedWithoutCompletionDate, 'ordem', 'ordens'), value: '', sub: true }]
-        : [])
-    ],
-    'Receita estimada': statusDetails(b?.estimatedByStatus),
-    'Receita total prevista': statusDetails([...(b?.completedByStatus ?? []), ...(b?.estimatedByStatus ?? [])]),
-    'Custo bruto': costLines(c?.itemsCost ?? 0, c?.itemsCostOrders ?? 0, c?.paidExpenses ?? 0, c?.paidExpensesCount ?? 0, c?.paidGroups ?? [], 'Peças das OS finalizadas', 'Financeiro'),
-    'Custo estimado': costLines(c?.estimatedItemsCost ?? 0, c?.estimatedItemsCostOrders ?? 0, c?.pendingExpenses ?? 0, c?.pendingExpensesCount ?? 0, c?.pendingGroups ?? [], 'Peças das OS em andamento', 'Financeiro', estimatedCommissionLines),
-    'Custo total previsto': costLines(
-      (c?.itemsCost ?? 0) + (c?.estimatedItemsCost ?? 0),
-      (c?.itemsCostOrders ?? 0) + (c?.estimatedItemsCostOrders ?? 0),
-      (c?.paidExpenses ?? 0) + (c?.pendingExpenses ?? 0),
-      (c?.paidExpensesCount ?? 0) + (c?.pendingExpensesCount ?? 0),
-      mergeGroups(c?.paidGroups ?? [], c?.pendingGroups ?? []),
-      'Peças das OS',
-      'Financeiro',
-      estimatedCommissionLines
-    )
+    'Receita bruta': statusDetails(b?.completedByStatus),
+    'Custo bruto': costLines(c?.itemsCost ?? 0, c?.itemsCostOrders ?? 0, c?.paidExpenses ?? 0, c?.paidExpensesCount ?? 0, c?.paidGroups ?? [], 'Peças das OS finalizadas', 'Financeiro')
   }
 })
 
@@ -253,8 +186,8 @@ const paymentDetails = computed<Record<string, KpiDetail[]>>(() => {
 
 const kpiGroups = computed(() => [
   {
-    title: 'Receitas',
-    icon: 'i-lucide-wallet',
+    title: 'Resultado',
+    icon: 'i-lucide-scale',
     items: [
       {
         label: 'Receita bruta',
@@ -264,52 +197,12 @@ const kpiGroups = computed(() => [
         hint: 'Soma do valor total das ordens de serviço finalizadas (status Concluída, Faturada ou Entregue) cuja data de conclusão está dentro do período selecionado.'
       },
       {
-        label: 'Receita estimada',
-        value: formatCurrency(overview.value?.estimatedRevenue ?? 0),
-        icon: 'i-lucide-hourglass',
-        color: 'text-amber-500',
-        hint: 'Soma do valor total das ordens ainda em andamento (status Aberta, Em andamento ou Aguardando peça) com data de entrada no período. Não inclui orçamentos, ordens canceladas nem finalizadas (essas já estão na Receita bruta). É uma previsão e não entra no Lucro líquido.'
-      },
-      {
-        label: 'Receita total prevista',
-        value: formatCurrency(overview.value?.projectedRevenue ?? 0),
-        icon: 'i-lucide-sigma',
-        color: 'text-teal-600',
-        hint: 'Receita bruta + Receita estimada: o que já foi faturado em ordens finalizadas somado ao que ainda deve entrar das ordens em andamento no período. Orçamentos e ordens canceladas não entram.'
-      }
-    ]
-  },
-  {
-    title: 'Custos',
-    icon: 'i-lucide-receipt',
-    items: [
-      {
         label: 'Custo bruto',
         value: formatCurrency(overview.value?.totalCosts ?? 0),
         icon: 'i-lucide-receipt',
         color: 'text-red-500',
-        hint: 'Despesas pagas (lançamentos financeiros do tipo despesa com status Pago, com vencimento no período) + custo de peças/itens das ordens finalizadas (Concluída, Faturada ou Entregue, com data de conclusão no período). As comissões pagas já estão nas despesas pagas, e o vencimento de uma comissão paga pelo sistema é o dia do pagamento. Inclui também bônus, salários e adiantamentos pagos (grupo Pessoal), que o relatório de Comissões não soma.'
+        hint: 'Despesas pagas (lançamentos financeiros do tipo despesa com status Pago, com vencimento no período) + custo de peças/itens das ordens finalizadas (Concluída, Faturada ou Entregue, com data de conclusão no período). As comissões pagas já estão nas despesas pagas, e o vencimento de uma comissão paga pelo sistema é o dia do pagamento.'
       },
-      {
-        label: 'Custo estimado',
-        value: formatCurrency(overview.value?.estimatedCosts ?? 0),
-        icon: 'i-lucide-clock-alert',
-        color: 'text-orange-600',
-        hint: 'Despesas ainda a pagar (status Pendente, Parcial ou Vencido, com vencimento no período) + custo de peças/itens das ordens em andamento (Aberta, Em andamento ou Aguardando peça, com data de entrada no período) + comissões ainda não pagas das OS do período (Concluída, Faturada ou Entregue pela data de conclusão; Aberta, Em andamento ou Aguardando peça pela data de entrada): as já lançadas como pendentes e o valor calculado das OS cuja comissão ainda não foi lançada. Não inclui OS canceladas nem orçamentos, nem bônus. Em despesas parciais, considera o valor total do lançamento.'
-      },
-      {
-        label: 'Custo total previsto',
-        value: formatCurrency(overview.value?.projectedCosts ?? 0),
-        icon: 'i-lucide-sigma',
-        color: 'text-rose-600',
-        hint: 'Custo bruto + Custo estimado (Peças e materiais, Investimento, Retirada do sócio e Dívidas e financiamentos não entram; o custo das peças já vem das ordens de serviço).'
-      }
-    ]
-  },
-  {
-    title: 'Lucro',
-    icon: 'i-lucide-scale',
-    items: [
       {
         label: 'Lucro líquido',
         value: formatCurrency(overview.value?.netProfit ?? 0),
@@ -318,25 +211,11 @@ const kpiGroups = computed(() => [
         hint: 'Receita bruta − Custo bruto (despesas pagas + custo das OS finalizadas). Fica negativo quando os custos superam o faturamento das ordens finalizadas.'
       },
       {
-        label: 'Lucro estimado',
-        value: formatCurrency(overview.value?.estimatedProfit ?? 0),
-        icon: 'i-lucide-hourglass',
-        color: 'text-amber-500',
-        hint: 'Receita estimada − Custo estimado: o resultado previsto das ordens em andamento e das despesas ainda a pagar no período.'
-      },
-      {
-        label: 'Lucro total previsto',
-        value: formatCurrency(overview.value?.projectedProfit ?? 0),
-        icon: 'i-lucide-sigma',
-        color: 'text-teal-600',
-        hint: 'Lucro líquido + Lucro estimado, ou seja, Receita total prevista − Custo total previsto.'
-      },
-      {
-        label: 'Margem de lucro previsto',
-        value: (overview.value?.projectedRevenue ?? 0) > 0 ? formatPercent(overview.value?.projectedProfitMargin ?? 0) : '-',
+        label: 'Margem de lucro',
+        value: (overview.value?.grossRevenue ?? 0) > 0 ? formatPercent(overview.value?.profitMargin ?? 0) : '-',
         icon: 'i-lucide-percent',
         color: 'text-purple-600',
-        hint: 'Lucro total previsto ÷ Receita total prevista × 100. Exibe "-" quando não há receita prevista no período.'
+        hint: 'Lucro líquido ÷ Receita bruta × 100. Exibe "-" quando não há receita bruta no período.'
       }
     ]
   },
