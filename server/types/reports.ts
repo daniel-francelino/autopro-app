@@ -128,7 +128,7 @@ export type EmployeeReportOrderRecord = Pick<ServiceOrderRecord,
 
 /** profit reports and costs-profit (service_orders select '*', reads only these columns) */
 export type ProfitOrderRecord = Pick<ServiceOrderRecord,
-  'number' | 'entry_date' | 'status' | 'payment_status' | 'total_amount' | 'total_cost_amount' | 'total_taxes_amount' | 'commission_amount'>
+  'number' | 'entry_date' | 'completion_date' | 'status' | 'payment_status' | 'total_amount' | 'total_cost_amount' | 'total_taxes_amount' | 'commission_amount'>
 
 // --- financial transactions ----------------------------------------------------------------------
 
@@ -155,4 +155,5 @@ export interface FinancialCategoryNameRecord {
   name: string
   icon: string
   color: string
+  expense_group?: string | null
 }

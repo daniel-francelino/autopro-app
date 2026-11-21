@@ -30,6 +30,15 @@ interface CostsSummary {
   totalRevenue?: number
   netProfit?: number
   profitMargin?: number
+  completedWithoutCompletionDate?: number
+}
+
+interface ExpenseGroupRow {
+  group: string
+  label: string
+  inResult: boolean
+  count: number
+  amount: number
 }
 
 interface CostsPagination {
@@ -40,6 +49,7 @@ interface CostsReportResponse {
   data?: {
     costsReport?: {
       availableCategories?: CategoryOption[]
+      expensesByGroup?: { paid?: ExpenseGroupRow[], pending?: ExpenseGroupRow[] }
       summary?: CostsSummary
       charts?: {
         categories?: CategoryRow[]
@@ -131,6 +141,8 @@ const evolution = computed<EvolutionPoint[]>(() => costsReport.value?.charts?.ev
 const items = computed<CategoryRow[]>(() => costsReport.value?.table?.items ?? [])
 const pagination = computed<CostsPagination | null>(() => costsReport.value?.table?.pagination ?? null)
 const availableCategories = computed<CategoryOption[]>(() => costsReport.value?.availableCategories ?? [])
+const paidGroups = computed<ExpenseGroupRow[]>(() => costsReport.value?.expensesByGroup?.paid ?? [])
+const pendingGroups = computed<ExpenseGroupRow[]>(() => costsReport.value?.expensesByGroup?.pending ?? [])
 
 const columns = [
   { id: 'category', header: 'Categoria', enableSorting: true },
@@ -212,6 +224,35 @@ watch([dateFrom, dateTo, debouncedSearch, selectedCategories, statusFilters], as
           :summary="summary"
           :category-count="pagination?.totalItems ?? items.length"
         />
+
+        <UCard
+          v-if="paidGroups.length || pendingGroups.length"
+          :ui="{ body: 'p-3 sm:p-4' }"
+        >
+          <p class="mb-3 text-sm font-semibold text-highlighted">
+            Despesas por grupo
+          </p>
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div v-for="block in [{ title: 'Pagas', rows: paidGroups }, { title: 'Pendentes', rows: pendingGroups }]" :key="block.title">
+              <p class="mb-1 text-xs font-medium uppercase text-muted">
+                {{ block.title }}
+              </p>
+              <p v-if="!block.rows.length" class="text-xs text-muted">
+                Nenhuma despesa.
+              </p>
+              <ul v-else class="space-y-1">
+                <li v-for="g in block.rows" :key="g.group" class="flex items-center justify-between gap-2 text-sm">
+                  <span class="text-default">
+                    {{ g.label }}
+                    <span v-if="!g.inResult" class="text-xs text-muted">(fora do Resultado)</span>
+                    <span class="text-xs text-muted">· {{ g.count }}</span>
+                  </span>
+                  <span class="font-medium text-highlighted">{{ formatCurrency(g.amount) }}</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </UCard>
 
         <ReportsCostsCharts
           :categories="chartCategories"

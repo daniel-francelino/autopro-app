@@ -530,7 +530,7 @@ const kpiGroups = computed(() => [
                     class="size-4 text-primary shrink-0"
                   />
                   <p class="text-sm font-semibold">
-                    Faturamento vs Custo · últimos 12 meses
+                    Faturamento vs Custo
                   </p>
                 </div>
               </template>

@@ -5,8 +5,11 @@ import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
 import type { FinancialCategoryNameRecord, FinancialTransactionRecord, ProfitOrderRecord } from '../../types/reports'
-import { assertValidDateRange, toNumber, qArr, normalizeStatusFilters, matchesStatusFilters, paginate, sortFactor, normalizeReportStatus } from '../../utils/report-helpers'
+import { assertValidDateRange, toNumber, qArr, normalizeStatusFilters, paginate, sortFactor, normalizeReportStatus } from '../../utils/report-helpers'
 import { enforceReportAccess } from '../../utils/license'
+import { calcRevenue } from '../../utils/report-revenue-base'
+import { dayKeyBRT } from '../../../lib/utils/brazil-time'
+import { DEFAULT_EXPENSE_GROUP, EXPENSE_GROUPS, expenseGroupLabel, isExpenseGroupKey } from '../../../lib/utils/expense-groups'
 
 const UNCATEGORIZED_KEY = 'uncategorized'
 const UNCATEGORIZED_META = { name: 'Sem categoria', icon: 'i-lucide-circle-help', color: '#64748b' }
@@ -53,7 +56,7 @@ export default defineEventHandler(async (event) => {
     fetchAllOrganizationRows<FinancialCategoryNameRecord>(supabase, {
       table: 'financial_categories',
       organizationId,
-      columns: 'id, name, icon, color',
+      columns: 'id, name, icon, color, expense_group',
       nullColumns: ['deleted_at']
     })
   ])
@@ -75,15 +78,20 @@ export default defineEventHandler(async (event) => {
     return true
   })
 
-  const availableCategories = (Array.from(new Set(expenseList.map((t: FinancialTransactionRecord) => String(t?.category_id || UNCATEGORIZED_KEY)))) as string[])
-    .map(categoryId => ({ id: categoryId, ...categoryMeta(categoryId) }))
-    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }))
-
-  const filteredExpenses = expenseList.filter((t: FinancialTransactionRecord) => {
+  // Despesas do período (e do filtro de status). Base das categorias disponíveis (CUS-10).
+  const periodExpenses = expenseList.filter((t: FinancialTransactionRecord) => {
     const dueDate = t?.due_date ? new Date(`${t.due_date}T00:00:00`) : null
     if (!dueDate || Number.isNaN(dueDate.getTime())) return false
     if (dateFrom && dueDate < dateFrom) return false
     if (dateTo && dueDate > dateTo) return false
+    return true
+  })
+
+  const availableCategories = (Array.from(new Set(periodExpenses.map((t: FinancialTransactionRecord) => String(t?.category_id || UNCATEGORIZED_KEY)))) as string[])
+    .map(categoryId => ({ id: categoryId, ...categoryMeta(categoryId) }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }))
+
+  const filteredExpenses = periodExpenses.filter((t: FinancialTransactionRecord) => {
     const cat = String(t?.category_id || UNCATEGORIZED_KEY)
     if (combinedCategoryIds.length > 0 && !combinedCategoryIds.includes(cat)) return false
     if (categoryFilter && cat !== categoryFilter) return false
@@ -95,17 +103,40 @@ export default defineEventHandler(async (event) => {
     return true
   })
 
-  const filteredOrders = orders.filter((o: ProfitOrderRecord) => {
-    const entryDate = o?.entry_date ? new Date(`${o.entry_date}T00:00:00`) : null
-    if (!entryDate || Number.isNaN(entryDate.getTime())) return false
-    if (dateFrom && entryDate < dateFrom) return false
-    if (dateTo && entryDate > dateTo) return false
-    if (!(o?.status === 'completed' || o?.status === 'invoiced' || o?.status === 'delivered')) return false
-    return matchesStatusFilters(o?.payment_status, statusFilters)
+  // Receita: mesma base da Visão Geral (report-revenue-base): OS finalizadas por data de conclusão (fallback: entrada),
+  // dia civil BRT. O filtro de status vale só para a despesa, não para a receita (D1.3/D1.4).
+  const revenue = calcRevenue(orders, {
+    from: (query.dateFrom ? dayKeyBRT(String(query.dateFrom)) : null) ?? '0000-01-01',
+    to: (query.dateTo ? dayKeyBRT(String(query.dateTo)) : null) ?? '9999-12-31'
   })
 
   const totalCosts = filteredExpenses.reduce((s: number, t: FinancialTransactionRecord) => s + toNumber(t?.amount, 0), 0)
-  const totalRevenue = filteredOrders.reduce((s: number, o: ProfitOrderRecord) => s + toNumber(o?.total_amount, 0), 0)
+  const totalRevenue = revenue.revenue
+
+  // Despesas por grupo (BL-58), pagas x pendentes, como na Visão Geral. Informativo: não altera totalCosts.
+  const groupAcc = new Map<string, { status: 'paid' | 'pending', group: string, count: number, amount: number }>()
+  for (const t of filteredExpenses) {
+    const cat = String(t?.category_id || UNCATEGORIZED_KEY)
+    const rawGroup = cat === UNCATEGORIZED_KEY ? null : categoriesById.get(cat)?.expense_group
+    const group = isExpenseGroupKey(rawGroup) ? rawGroup : DEFAULT_EXPENSE_GROUP
+    const status = normalizeReportStatus(t?.status) === 'paid' ? 'paid' : 'pending'
+    const key = `${status}:${group}`
+    const row = groupAcc.get(key) ?? { status, group, count: 0, amount: 0 }
+    row.count += 1
+    row.amount += toNumber(t?.amount, 0)
+    groupAcc.set(key, row)
+  }
+  const groupRows = (status: 'paid' | 'pending') => [...groupAcc.values()]
+    .filter(r => r.status === status)
+    .map(r => ({
+      group: r.group,
+      label: expenseGroupLabel(r.group),
+      inResult: EXPENSE_GROUPS.find(g => g.key === r.group)?.inResult !== false,
+      count: r.count,
+      amount: r.amount
+    }))
+    .sort((a, b) => b.amount - a.amount || a.label.localeCompare(b.label))
+  const expensesByGroup = { paid: groupRows('paid'), pending: groupRows('pending') }
   const netProfit = totalRevenue - totalCosts
   const profitMargin = totalRevenue > 0 ? (netProfit / totalRevenue) * 100 : 0
 
@@ -148,7 +179,8 @@ export default defineEventHandler(async (event) => {
   const responseData: Record<string, unknown> = {
     costsReport: {
       availableCategories,
-      summary: { totalCosts, totalRevenue, netProfit, profitMargin },
+      summary: { totalCosts, totalRevenue, netProfit, profitMargin, completedWithoutCompletionDate: revenue.basis.entryDateFallback },
+      expensesByGroup,
       charts: { categories: categoryRows, evolution: evolutionData },
       table: {
         items: categoryPage,

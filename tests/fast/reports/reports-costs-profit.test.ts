@@ -81,11 +81,23 @@ describe('3.5 costs-profit', () => {
   it('[ATUAL] sem filtro: custos 330, receita 2950, lucro 2620', async () => {
     expect(await summary()).toMatchObject({ totalCosts: 330, totalRevenue: 2950, netProfit: 2620 })
   })
-  it('[ATUAL] status=paid: 250 / 1450 / 1200', async () => {
-    expect(await summary({ status: 'paid' })).toMatchObject({ totalCosts: 250, totalRevenue: 1450, netProfit: 1200 })
+  it('[D1.4] status=paid: só a despesa filtra (250); receita não muda (2950)', async () => {
+    expect(await summary({ status: 'paid' })).toMatchObject({ totalCosts: 250, totalRevenue: 2950, netProfit: 2700 })
   })
-  it('[ATUAL] status=pending: custos 80; receita 1500 inclui B parcial (classificada como pendente)', async () => {
-    expect(await summary({ status: 'pending' })).toMatchObject({ totalCosts: 80, totalRevenue: 1500, netProfit: 1420 })
+  it('[D1.4] status=pending: custos 80; receita segue 2950', async () => {
+    expect(await summary({ status: 'pending' })).toMatchObject({ totalCosts: 80, totalRevenue: 2950, netProfit: 2870 })
+  })
+  it('[1.4] despesas por grupo: pagas+pendentes somam o total de custos; pendente 80 separada', async () => {
+    const { costsReport } = await getData('costs-profit')
+    const g = costsReport.expensesByGroup
+    const sum = (rows: any[]) => rows.reduce((s, r) => s + r.amount, 0)
+    expect(sum(g.paid)).toBe(250)
+    expect(sum(g.pending)).toBe(80)
+    expect(sum(g.paid) + sum(g.pending)).toBe(costsReport.summary.totalCosts)
+  })
+  it('[0.3] availableCategories respeita o período (fora do período: vazio)', async () => {
+    const { costsReport } = await getData('costs-profit', { dateFrom: '2020-01-01', dateTo: '2020-01-31' })
+    expect(costsReport.availableCategories).toEqual([])
   })
   it('[ATUAL] categorias: Aluguel 230, Salários 60, Sem categoria 40; soma 100%', async () => {
     const { costsReport } = await getData('costs-profit')
