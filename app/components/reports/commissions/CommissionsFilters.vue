@@ -49,6 +49,12 @@ const dateFieldOptions = [
   { value: 'generation', label: 'Geração' },
   { value: 'payment', label: 'Pagamento' }
 ]
+const dateFieldHints: Record<string, string> = {
+  entry: 'Usa a data de entrada da OS; destaca a coluna "Entrada OS".',
+  generation: 'Usa a data de geração da comissão; destaca a coluna "Referência".',
+  payment: 'Usa a data de pagamento da comissão; destaca a coluna "Pagamento".'
+}
+const dateFieldHint = computed(() => dateFieldHints[dateField.value] ?? dateFieldHints.entry)
 const dateFieldLabel = computed(() => dateFieldOptions.find(option => option.value === dateField.value)?.label ?? 'Entrada da OS')
 
 const commissionStatusOptions: TagFilterOption[] = [
@@ -120,6 +126,9 @@ const paymentMethodOptions: TagFilterOption[] = [
           value-key="value"
           class="w-full"
         />
+        <p class="mt-1 text-xs text-muted">
+          {{ dateFieldHint }}
+        </p>
       </div>
 
       <!-- Row 2: employee + commission status + record type -->

@@ -6,6 +6,7 @@ import { resolveOrganizationId } from '../../utils/organization'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
 import { parseDateRange, toNumber, qArr, paginate, sortFactor, normalizeReportStatus, normalizeStatusFilters, roundMoney, matchesPaymentMethodFilter } from '../../utils/report-helpers'
 import { matchesCommissionDateField, normalizeCommissionDateField, commissionSortDate } from '../../utils/commission-date-filter'
+import { isOldCommissionReference } from '../../../lib/utils/commission-aging'
 import type { EmployeeNameRecord, CommissionReportOrderRecord } from '../../types/reports'
 
 interface EmployeeFinancialRecord {
@@ -44,7 +45,11 @@ interface CommissionSummary {
   totalPaid: number
   totalPending: number
   employeeCount: number
+  // Funcionários com total > 0 (base da média por funcionário).
+  employeeCountWithCommission: number
   pendingWithoutDate: { count: number, total: number }
+  // Comissões (sem bônus) pendentes com referência há mais de OLD_COMMISSION_THRESHOLD_DAYS dias (BRT), mesmos filtros/totais do período.
+  pendingOverdue: { count: number, total: number }
 }
 
 export default defineEventHandler(async (event) => {
@@ -156,6 +161,11 @@ export default defineEventHandler(async (event) => {
   const pendingCommissions = roundMoney(commissionOnlyRecords
     .filter(record => record.status === 'pending')
     .reduce((sum, record) => sum + toNumber(record?.amount, 0), 0))
+  const overdueCommissions = commissionOnlyRecords
+    .filter(record => record.status === 'pending' && isOldCommissionReference(record?.reference_date))
+  // Modo "pagamento": pendentes sem payment_date ficam fora do periodo, mas continuam contando como atrasadas pela reference_date.
+  const overdueUndated = undatedPendingCommissions.filter(record => isOldCommissionReference(record?.reference_date))
+  const overdueAll = [...overdueCommissions, ...overdueUndated]
   // COM-12 / D8: total = pago + pendente (canceladas fora).
   const totalCommissions = roundMoney(paidCommissions + pendingCommissions)
 
@@ -168,6 +178,11 @@ export default defineEventHandler(async (event) => {
     totalPaid: paidCommissions,
     totalPending: pendingCommissions,
     employeeCount: 0,
+    employeeCountWithCommission: 0,
+    pendingOverdue: {
+      count: overdueAll.length,
+      total: roundMoney(overdueAll.reduce((sum, record) => sum + toNumber(record?.amount, 0), 0))
+    },
     pendingWithoutDate: {
       count: undatedPendingCommissions.length,
       total: roundMoney(undatedPendingCommissions.reduce((sum, record) => sum + toNumber(record?.amount, 0), 0))
@@ -199,6 +214,7 @@ export default defineEventHandler(async (event) => {
     pending: roundMoney(entry.pending)
   })).sort((employeeA, employeeB) => employeeB.total - employeeA.total)
   summary.employeeCount = employeeChartData.length
+  summary.employeeCountWithCommission = employeeChartData.filter(entry => entry.total > 0).length
 
   const statusDistribution = [
     { name: 'Pagas', value: paidCommissions, color: '#22c55e' },

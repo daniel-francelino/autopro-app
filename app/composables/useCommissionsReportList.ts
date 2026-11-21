@@ -16,7 +16,9 @@ export interface CommissionSummary {
   totalPaid?: number
   totalPending?: number
   employeeCount?: number
+  employeeCountWithCommission?: number
   count?: number
+  pendingOverdue?: { count: number, total: number }
 }
 
 export interface CommissionCharts {

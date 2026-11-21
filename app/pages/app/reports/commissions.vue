@@ -7,7 +7,15 @@ import type { CommissionReportItem } from '~/composables/useCommissionsReportLis
 import CommissionsBulkResultModal from '~/components/reports/commissions/CommissionsBulkResultModal.vue'
 import { formatPaymentDate } from '~/utils/payment-date'
 import { ActionCode } from '~/constants/action-codes'
-import type { BadgeColor } from '~/types/ui'
+import {
+  commissionStatusColor,
+  commissionStatusLabel,
+  orderStatusBadgeColor,
+  orderStatusBadgeLabel,
+  paymentStatusBadgeColor,
+  paymentStatusBadgeLabel
+} from '~/utils/commission-display'
+import { commissionDaysPending, isOldCommissionReference } from '../../../../lib/utils/commission-aging'
 import { getCommissionPayErrorMessage } from '../../../../lib/utils/commission-pay-error-message'
 import {
   summarizeCommissionBulkResult,
@@ -15,22 +23,8 @@ import {
   type CommissionBulkSummary
 } from '../../../../lib/utils/commission-bulk-result'
 
-// A commission pending for longer than this is flagged so the user can
-// choose to backdate the payment to when the OS was actually completed,
-// instead of silently recording it against today's competência.
-const OLD_COMMISSION_THRESHOLD_DAYS = 45
-
-function daysSince(dateIso: string): number {
-  const [y, m, d] = dateIso.split('-').map(Number)
-  const date = new Date(y!, (m ?? 1) - 1, d)
-  const now = new Date()
-  now.setHours(0, 0, 0, 0)
-  return Math.floor((now.getTime() - date.getTime()) / (1000 * 60 * 60 * 24))
-}
-
-function isOldCommission(referenceDate: string): boolean {
-  return daysSince(referenceDate) > OLD_COMMISSION_THRESHOLD_DAYS
-}
+const daysSince = (dateIso: string) => commissionDaysPending(dateIso)
+const isOldCommission = (referenceDate: string) => isOldCommissionReference(referenceDate)
 
 interface BankAccountItem {
   id: string
@@ -93,6 +87,8 @@ const bulkPayLoading = ref(false)
 const detailOpen = ref(false)
 const detailLoading = ref(false)
 const detailData = ref<CommissionDetailData | null>(null)
+const detailError = ref(false)
+const detailRequestedId = ref<string | null>(null)
 const payConfirmOpen = ref(false)
 const payConfirmTarget = ref<PayConfirmTarget | null>(null)
 const payConfirmLoading = ref(false)
@@ -166,22 +162,6 @@ watch(
   () => { selectedIds.value = [] }
 )
 
-// Status maps
-const commissionStatusColorMap: Record<string, BadgeColor> = { pending: 'warning', paid: 'success', cancelled: 'error' }
-const commissionStatusLabelMap: Record<string, string> = { pending: 'Pendente', paid: 'Pago', cancelled: 'Cancelado' }
-
-const orderStatusColorMap: Record<string, BadgeColor> = {
-  open: 'info', in_progress: 'warning', waiting_for_part: 'warning',
-  completed: 'success', invoiced: 'primary', delivered: 'success', estimate: 'neutral'
-}
-const orderStatusLabelMap: Record<string, string> = {
-  open: 'Aberta', in_progress: 'Em andamento', waiting_for_part: 'Aguard. peça',
-  completed: 'Concluída', invoiced: 'Faturada', delivered: 'Entregue', estimate: 'Orçamento'
-}
-
-const paymentStatusColorMap: Record<string, BadgeColor> = { pending: 'warning', paid: 'success', partial: 'info' }
-const paymentStatusLabelMap: Record<string, string> = { pending: 'Pendente', paid: 'Pago', partial: 'Parcial' }
-
 // Columns
 const canUpdate = computed(() => can(ActionCode.FINANCIAL_UPDATE))
 const canDelete = computed(() => can(ActionCode.FINANCIAL_DELETE))
@@ -198,8 +178,7 @@ const columns = computed(() => [
   { accessorKey: 'order_number', header: 'OS', meta: { class: { th: 'min-w-[110px]', td: 'min-w-[110px] whitespace-nowrap' } } },
   { accessorKey: 'order_entry_date', header: 'Entrada OS', enableSorting: false, meta: dateFieldHighlight('entry') },
   { accessorKey: 'payment_date', header: 'Pagamento', enableSorting: false, meta: dateFieldHighlight('payment') },
-  { id: 'order_status_col', header: 'Status OS', enableSorting: false },
-  { id: 'order_payment_col', header: 'Pgto OS', enableSorting: false },
+  { id: 'order_status_col', header: 'Status / Pgto OS', enableSorting: false },
   { accessorKey: 'amount', header: 'Comissão' },
   { id: 'status_col', header: 'Status Com.' },
   { id: 'actions', header: '', enableSorting: false }
@@ -261,6 +240,17 @@ const bulkPayItems = computed(() =>
     }))
 )
 
+const selectedSummary = computed(() => {
+  const selected = accumulatedItems.value.filter(item => selectedIds.value.includes(item.id))
+  const sum = (items: CommissionReportItem[]) => items.reduce((acc, item) => acc + (parseFloat(String(item.amount || 0)) || 0), 0)
+  return {
+    count: selectedIds.value.length,
+    loadedCount: selected.length,
+    total: sum(selected),
+    pending: sum(selected.filter(item => item.status === 'pending'))
+  }
+})
+
 const bulkPayTotal = computed(() =>
   bulkPayItems.value.reduce((sum, item) => sum + parseFloat(String(item.amount || 0)), 0)
 )
@@ -273,22 +263,38 @@ async function openBulkPay() {
   bulkPayOpen.value = true
 }
 
-async function openDetail(row: CommissionReportItem) {
+async function openDetail(row: { id: string }) {
   detailOpen.value = true
   detailLoading.value = true
+  detailError.value = false
   detailData.value = null
+  detailRequestedId.value = row.id
 
   try {
     const response = await $fetch<CommissionDetailResponse>(`/api/reports/commissions/${row.id}`)
+    if (detailRequestedId.value !== row.id) return
     if (!response.data?.detail)
       throw new Error('Commission detail not found')
-    detailData.value = response.data?.detail ?? null
+    detailData.value = response.data.detail
   } catch {
+    if (detailRequestedId.value !== row.id) return
+    detailError.value = true
     toast.add({ title: 'Erro ao carregar detalhes da comissão', color: 'error' })
-    detailOpen.value = false
   } finally {
-    detailLoading.value = false
+    if (detailRequestedId.value === row.id) detailLoading.value = false
   }
+}
+
+function closeDetail() {
+  detailOpen.value = false
+  detailData.value = null
+  detailError.value = false
+  detailRequestedId.value = null
+}
+
+// Após pagar/excluir pelo painel: fecha o painel se ele estava mostrando esse registro.
+function closeDetailIfShowing(id: string) {
+  if (detailOpen.value && detailRequestedId.value === id) closeDetail()
 }
 
 const bulkResultLabels = computed(() => Object.fromEntries(
@@ -337,18 +343,27 @@ async function handleBulkPay(accountId: string, dateStrategy: BulkDateStrategy) 
 }
 
 // Row actions
-async function payCommission(id: string) {
-  const item = accumulatedItems.value.find(candidate => candidate.id === id)
+interface PaySource {
+  id: string
+  employeeName: string
+  orderNumber: string | null
+  referenceDate: string | null
+  amount: number
+}
 
-  if (item && isOldCommission(item.reference_date)) {
+async function payCommissionSource(source: PaySource) {
+  const id = source.id
+
+  // Sem referência não há como medir antiguidade: não abre o modal de comissão antiga (igual à tabela).
+  if (source.referenceDate && isOldCommission(source.referenceDate)) {
     payConfirmTarget.value = {
-      id: item.id,
-      employeeName: item.employee_name,
-      osLabel: item.order_number ? `#${item.order_number}` : null,
-      referenceDateIso: item.reference_date,
-      referenceDateLabel: formatDate(item.reference_date),
-      daysPending: daysSince(item.reference_date),
-      amount: item.amount
+      id,
+      employeeName: source.employeeName,
+      osLabel: source.orderNumber ? `#${source.orderNumber}` : null,
+      referenceDateIso: source.referenceDate,
+      referenceDateLabel: formatDate(source.referenceDate),
+      daysPending: daysSince(source.referenceDate),
+      amount: source.amount
     }
     payConfirmOpen.value = true
     return
@@ -358,9 +373,49 @@ async function payCommission(id: string) {
     await $fetch(`/api/reports/commissions/${id}/pay`, { method: 'POST' })
     toast.add({ title: 'Comissão marcada como paga!', color: 'success' })
     selectedIds.value = selectedIds.value.filter(v => v !== id)
+    closeDetailIfShowing(id)
     await softRefresh()
   } catch (error) {
     toast.add({ title: getCommissionPayErrorMessage(error), color: 'error' })
+  }
+}
+
+async function payCommission(id: string) {
+  const item = accumulatedItems.value.find(candidate => candidate.id === id)
+  if (!item) return
+  await payCommissionSource({
+    id: item.id,
+    employeeName: item.employee_name,
+    orderNumber: item.order_number ?? null,
+    referenceDate: item.reference_date,
+    amount: item.amount
+  })
+}
+
+// Mesmo fluxo da tabela (inclui o modal de confirmação para comissão antiga).
+async function payFromDetail(id: string) {
+  const detail = detailData.value
+  if (!detail || detail.id !== id) return
+  await payCommissionSource({
+    id: detail.id,
+    employeeName: detail.employee.name,
+    orderNumber: detail.order.number ?? null,
+    referenceDate: detail.referenceDate,
+    amount: detail.amount
+  })
+}
+
+function deleteFromDetail(id: string) {
+  const detail = detailData.value
+  if (!detail || detail.id !== id) return
+  deleteReason.value = ''
+  deleteTarget.value = {
+    id: detail.id,
+    employeeName: detail.employee.name,
+    amount: detail.amount,
+    referenceDate: detail.referenceDate ?? '',
+    orderNumber: detail.order.number ?? null,
+    status: detail.status
   }
 }
 
@@ -374,6 +429,7 @@ async function confirmPayFromModal(paymentDate: string) {
     payConfirmOpen.value = false
     payConfirmTarget.value = null
     selectedIds.value = selectedIds.value.filter(v => v !== id)
+    closeDetailIfShowing(id)
     await softRefresh()
   } catch (error) {
     toast.add({ title: getCommissionPayErrorMessage(error), color: 'error' })
@@ -392,6 +448,7 @@ async function confirmDelete() {
     deleteTarget.value = null
     deleteReason.value = ''
     selectedIds.value = selectedIds.value.filter(v => v !== targetId)
+    closeDetailIfShowing(targetId)
     await refreshListSafe()
   } catch (error) {
     toast.add({ title: deleteErrorMessage(error, 'Erro ao excluir comissão'), color: 'error' })
@@ -515,6 +572,28 @@ async function exportReport(format: 'csv' | 'pdf') {
           :status-distribution="charts.statusDistribution"
         />
 
+        <div
+          v-if="hasSelection"
+          class="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm"
+        >
+          <span class="font-medium text-highlighted">
+            {{ selectedSummary.count }} {{ selectedSummary.count === 1 ? 'selecionada' : 'selecionadas' }}
+          </span>
+          <span class="text-muted">Total: <span class="font-semibold text-highlighted">{{ formatCurrency(selectedSummary.total) }}</span></span>
+          <span class="text-muted">A pagar (pendentes): <span class="font-semibold text-warning">{{ formatCurrency(selectedSummary.pending) }}</span></span>
+          <span v-if="selectedSummary.loadedCount !== selectedSummary.count" class="text-xs text-muted">
+            (soma das {{ selectedSummary.loadedCount }} linhas carregadas)
+          </span>
+          <UButton
+            label="Limpar seleção"
+            color="neutral"
+            variant="link"
+            size="xs"
+            class="ml-auto"
+            @click="selectedIds = []"
+          />
+        </div>
+
         <AppDataTableInfinite
           v-model:sorting="sorting"
           :columns="columns"
@@ -613,24 +692,22 @@ async function exportReport(format: 'csv' | 'pdf') {
           </template>
 
           <template #order_status_col-cell="{ row }">
-            <UBadge
-              v-if="rowItem(row).order_status"
-              :color="orderStatusColorMap[rowItem(row).order_status || ''] ?? 'neutral'"
-              variant="subtle"
-              :label="orderStatusLabelMap[rowItem(row).order_status || ''] ?? String(rowItem(row).order_status)"
-              size="sm"
-            />
-            <span v-else class="text-sm text-muted">—</span>
-          </template>
-
-          <template #order_payment_col-cell="{ row }">
-            <UBadge
-              v-if="rowItem(row).order_payment_status"
-              :color="paymentStatusColorMap[rowItem(row).order_payment_status || ''] ?? 'neutral'"
-              variant="subtle"
-              :label="paymentStatusLabelMap[rowItem(row).order_payment_status || ''] ?? String(rowItem(row).order_payment_status)"
-              size="sm"
-            />
+            <div v-if="rowItem(row).order_status || rowItem(row).order_payment_status" class="flex flex-wrap items-center gap-1">
+              <UBadge
+                v-if="rowItem(row).order_status"
+                :color="orderStatusBadgeColor(rowItem(row).order_status)"
+                variant="subtle"
+                :label="orderStatusBadgeLabel(rowItem(row).order_status)"
+                size="sm"
+              />
+              <UBadge
+                v-if="rowItem(row).order_payment_status"
+                :color="paymentStatusBadgeColor(rowItem(row).order_payment_status)"
+                variant="outline"
+                :label="`Pgto: ${paymentStatusBadgeLabel(rowItem(row).order_payment_status)}`"
+                size="sm"
+              />
+            </div>
             <span v-else class="text-sm text-muted">—</span>
           </template>
 
@@ -640,9 +717,9 @@ async function exportReport(format: 'csv' | 'pdf') {
 
           <template #status_col-cell="{ row }">
             <UBadge
-              :color="commissionStatusColorMap[rowItem(row).status] ?? 'neutral'"
+              :color="commissionStatusColor(rowItem(row).status)"
               variant="subtle"
-              :label="commissionStatusLabelMap[rowItem(row).status] ?? String(rowItem(row).status)"
+              :label="commissionStatusLabel(rowItem(row).status)"
               size="sm"
             />
           </template>
@@ -652,6 +729,7 @@ async function exportReport(format: 'csv' | 'pdf') {
               <UTooltip text="Ver detalhes">
                 <UButton
                   icon="i-lucide-eye"
+                  aria-label="Ver detalhes"
                   color="neutral"
                   variant="ghost"
                   size="xs"
@@ -687,7 +765,15 @@ async function exportReport(format: 'csv' | 'pdf') {
     :open="detailOpen"
     :loading="detailLoading"
     :data="detailData"
-    @update:open="value => { detailOpen = value; if (!value) detailData = null }"
+    :error="detailError"
+    :can-update="canUpdate"
+    :can-delete="canDelete"
+    :action-loading="payConfirmLoading || deleteLoading"
+    @update:open="value => { if (value) detailOpen = true; else closeDetail() }"
+    @pay="payFromDetail"
+    @delete="deleteFromDetail"
+    @open-detail="id => openDetail({ id })"
+    @retry="detailRequestedId && openDetail({ id: detailRequestedId })"
   />
 
   <!-- Bulk pay modal -->
