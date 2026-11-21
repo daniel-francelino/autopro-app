@@ -57,7 +57,17 @@ interface Breakdown {
     pendingOutsideResultCount: number
   }
 }
+interface PaymentsSummary {
+  receivedCompleted: number
+  pendingCompleted: number
+  ordersPaid: number
+  ordersPartial: number
+  ordersUnpaid: number
+  advancesInProgress: number
+  advanceOrders: number
+}
 interface Overview {
+  payments: PaymentsSummary | null
   grossRevenue: number
   estimatedRevenue: number
   projectedRevenue: number
@@ -103,6 +113,10 @@ function formatCurrency(v: number | string) {
     style: 'currency',
     currency: 'BRL'
   })
+}
+// Valor dos cards de pagamento: "-" quando a consulta complementar não respondeu.
+function paymentsValue(v?: number) {
+  return overview.value?.payments ? formatCurrency(v ?? 0) : '-'
 }
 function formatPercent(v: number) {
   return `${parseFloat(String(v || 0)).toFixed(1)}%`
@@ -154,6 +168,7 @@ const kpiDetails = computed<Record<string, KpiDetail[]>>(() => {
     ...groupLines(groups.filter(g => g.inResult))
   ]
   return {
+    ...paymentDetails.value,
     'Receita bruta': statusDetails(b?.completedByStatus),
     'Receita estimada': statusDetails(b?.estimatedByStatus),
     'Receita total prevista': statusDetails([...(b?.completedByStatus ?? []), ...(b?.estimatedByStatus ?? [])]),
@@ -168,6 +183,34 @@ const kpiDetails = computed<Record<string, KpiDetail[]>>(() => {
       'Peças das OS',
       'Financeiro'
     )
+  }
+})
+
+// Pagamentos das OS finalizadas: o que a Receita bruta já virou dinheiro e o que ainda falta receber.
+const paymentDetails = computed<Record<string, KpiDetail[]>>(() => {
+  const p = overview.value?.payments
+  if (!p) return {}
+  const orders = p.ordersPaid + p.ordersPartial + p.ordersUnpaid
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+  const gross = overview.value?.grossRevenue ?? 0
+  return {
+    'Recebido das OS': [
+      { label: 'Receita bruta', value: formatCurrency(gross), note: plural(orders, 'ordem', 'ordens') },
+      { label: 'Já recebido', value: formatCurrency(p.receivedCompleted) },
+      { label: 'Falta receber', value: formatCurrency(p.pendingCompleted) }
+    ],
+    'A receber das OS': [
+      { label: 'Ordens com pagamento parcial', value: String(p.ordersPartial) },
+      { label: 'Ordens sem nenhum pagamento', value: String(p.ordersUnpaid) }
+    ],
+    'OS quitadas': [
+      { label: 'Quitadas', value: String(p.ordersPaid) },
+      { label: 'Pagamento parcial', value: String(p.ordersPartial) },
+      { label: 'Sem pagamento', value: String(p.ordersUnpaid) }
+    ],
+    'Adiantamentos em andamento': [
+      { label: 'OS com valor já recebido', value: String(p.advanceOrders) }
+    ]
   }
 })
 
@@ -257,6 +300,42 @@ const kpiGroups = computed(() => [
         icon: 'i-lucide-percent',
         color: 'text-purple-600',
         hint: 'Lucro total previsto ÷ Receita total prevista × 100. Exibe "-" quando não há receita prevista no período.'
+      }
+    ]
+  },
+  {
+    title: 'Pagamentos',
+    icon: 'i-lucide-hand-coins',
+    items: [
+      {
+        label: 'Recebido das OS',
+        value: paymentsValue(overview.value?.payments?.receivedCompleted),
+        icon: 'i-lucide-circle-check',
+        color: 'text-green-600',
+        hint: 'Quanto das ordens finalizadas (Concluída, Faturada ou Entregue, com data de entrada no período) já foi pago pelos clientes. Soma os recebimentos registrados em cada OS (direto ou pelas parcelas), nunca acima do valor da OS.'
+      },
+      {
+        label: 'A receber das OS',
+        value: paymentsValue(overview.value?.payments?.pendingCompleted),
+        icon: 'i-lucide-clock',
+        color: 'text-amber-500',
+        hint: 'Receita bruta − Recebido das OS: o que as ordens finalizadas do período já valem e ainda não foi pago. Inclui parcelas vencidas e a vencer. Não inclui ordens em andamento.'
+      },
+      {
+        label: 'OS quitadas',
+        value: overview.value?.payments
+          ? `${overview.value.payments.ordersPaid} de ${overview.value.payments.ordersPaid + overview.value.payments.ordersPartial + overview.value.payments.ordersUnpaid}`
+          : '-',
+        icon: 'i-lucide-badge-check',
+        color: 'text-primary',
+        hint: 'Quantas ordens finalizadas do período estão totalmente pagas, em relação ao total de ordens finalizadas. As demais têm pagamento parcial ou nenhum pagamento (veja o detalhe).'
+      },
+      {
+        label: 'Adiantamentos em andamento',
+        value: paymentsValue(overview.value?.payments?.advancesInProgress),
+        icon: 'i-lucide-piggy-bank',
+        color: 'text-teal-600',
+        hint: 'Valor já recebido (entrada ou adiantamento) em ordens que ainda estão em andamento (Aberta, Em andamento ou Aguardando peça). Informativo: não soma na Receita bruta nem no Lucro líquido, pois a ordem ainda não foi finalizada.'
       }
     ]
   },

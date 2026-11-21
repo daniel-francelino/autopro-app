@@ -3,8 +3,8 @@
 export type Persona = 'owner' | 'admin' | 'emp-sem' | 'emp-upd'
 
 export const USERS: Record<Persona, { id: string, email: string }> = {
-  owner: { id: 'u-owner', email: 'owner@a.com' },
-  admin: { id: 'u-admin', email: 'admin@a.com' },
+  'owner': { id: 'u-owner', email: 'owner@a.com' },
+  'admin': { id: 'u-admin', email: 'admin@a.com' },
   'emp-sem': { id: 'u-emp', email: 'emp@a.com' },
   // só tem bonuses.update (sem delete, sem read): é o caso "emp-sem bonuses.delete" do BON-06k
   'emp-upd': { id: 'u-empupd', email: 'empupd@a.com' }

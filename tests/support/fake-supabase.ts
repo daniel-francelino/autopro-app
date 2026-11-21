@@ -3,6 +3,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { reportOverviewReference } from './report-overview-reference'
 import { reportCustomersReference } from './report-customers-reference'
+import { reportOverviewPaymentsReference } from './report-overview-payments-reference'
 
 type Row = Record<string, any>
 type Filter = (row: Row) => boolean
@@ -212,7 +213,9 @@ export function createFakeSupabase(seed: Record<string, Row[]> = {}): FakeSupaba
         ? { data: reportOverviewReference(tables, args), error: null }
         : name === 'report_customers'
           ? { data: reportCustomersReference(tables, args), error: null }
-          : { data: null, error: { message: `fake rpc not implemented: ${name}` } })
+          : name === 'report_overview_payments'
+            ? { data: reportOverviewPaymentsReference(tables, args), error: null }
+            : { data: null, error: { message: `fake rpc not implemented: ${name}` } })
     } as unknown as SupabaseClient,
     tables,
     writes,

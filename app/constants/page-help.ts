@@ -137,6 +137,39 @@ const overviewHelp: HelpContent = {
       ]
     },
     {
+      title: 'Pagamentos das OS',
+      icon: 'i-lucide-hand-coins',
+      description: 'A Receita bruta é o valor das OS finalizadas, não dinheiro no caixa. Estes cards mostram quanto dela já foi pago e quanto ainda falta receber, para as mesmas OS do período.',
+      metrics: [
+        {
+          label: 'Recebido das OS',
+          icon: 'i-lucide-circle-check',
+          what: 'Quanto das OS finalizadas do período os clientes já pagaram.',
+          how: 'Soma dos recebimentos registrados em cada OS (direto ou pelas parcelas), nunca acima do valor da OS. OS marcada como paga sem recebimento registrado (casos antigos) conta o valor total.',
+          read: 'É a parte da Receita bruta que já virou dinheiro. Não é lucro: os custos ainda não foram descontados.'
+        },
+        {
+          label: 'A receber das OS',
+          icon: 'i-lucide-clock',
+          what: 'O que as OS finalizadas do período valem e ainda não foi pago.',
+          how: 'Receita bruta − Recebido das OS. Inclui parcelas vencidas e a vencer.',
+          read: 'Esta tela ainda não separa vencido de a vencer. Para ver vencimentos e cobrar clientes, use o relatório Devedores.'
+        },
+        {
+          label: 'OS quitadas',
+          icon: 'i-lucide-badge-check',
+          what: 'Quantas OS finalizadas estão totalmente pagas, em relação ao total de OS finalizadas.',
+          read: 'O detalhe mostra quantas têm pagamento parcial e quantas não têm nenhum pagamento.'
+        },
+        {
+          label: 'Adiantamentos em andamento',
+          icon: 'i-lucide-piggy-bank',
+          what: 'Valor já recebido (entrada ou adiantamento) em OS que ainda estão em andamento.',
+          read: 'Só informativo: não entra na Receita bruta nem no Lucro líquido, porque a OS ainda não foi finalizada.'
+        }
+      ]
+    },
+    {
       title: 'Operação',
       icon: 'i-lucide-wrench',
       metrics: [
