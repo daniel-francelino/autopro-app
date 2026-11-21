@@ -134,12 +134,7 @@ async function save() {
             value-key="value"
             :search-input="false"
             class="w-full"
-          >
-            <template #item-label="{ item }">
-              <span>{{ item.label }}</span>
-              <span class="ml-2 text-xs text-muted">{{ item.description }}</span>
-            </template>
-          </USelectMenu>
+          />
         </UFormField>
 
         <div class="flex items-center gap-3 rounded-lg border border-default p-3">

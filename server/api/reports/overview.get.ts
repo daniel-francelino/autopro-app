@@ -3,7 +3,7 @@ import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
-import { parseDateRange, toNumber, formatDateKey, formatDayLabel, todayKeyBRT } from '../../utils/report-helpers'
+import { parseDateRange, toNumber, roundMoney, formatDateKey, formatDayLabel, todayKeyBRT } from '../../utils/report-helpers'
 import { dayKeyBRT } from '../../../lib/utils/brazil-time'
 import { EXPENSE_GROUPS, expenseGroupLabel } from '../../../lib/utils/expense-groups'
 
@@ -13,6 +13,15 @@ const ESTIMATED_STATUSES = ['open', 'in_progress', 'waiting_for_part']
 const EXCLUDED_EXPENSE_GROUPS: string[] = EXPENSE_GROUPS.filter(g => !g.inResult).map(g => g.key)
 
 interface ExpenseGroupAggregate { status: 'paid' | 'pending', group: string, count: number, amount: number, inResult: boolean }
+interface OverviewPayments {
+  receivedCompleted: number
+  pendingCompleted: number
+  ordersPaid: number
+  ordersPartial: number
+  ordersUnpaid: number
+  advancesInProgress: number
+  advanceOrders: number
+}
 interface StatusAggregate { count: number, revenue: number, cost: number }
 interface ChartPoint { name: string, revenue: number, cost: number }
 interface OverviewAggregates {
@@ -76,6 +85,31 @@ export default defineEventHandler(async (event) => {
     })
     if (error) throw createError({ statusCode: 500, statusMessage: 'Erro ao calcular a visão geral' })
     agg = { ...EMPTY_AGGREGATES, ...(rpcData as Partial<OverviewAggregates> | null) }
+  }
+
+  // Pagamentos das OS (RPC report_overview_payments, migration 120). Complementar: se falhar, os cards de
+  // pagamento ficam vazios ("-") e o restante da Visão Geral continua funcionando.
+  let payments: OverviewPayments | null = null
+  if (rangeOk) {
+    const { data: payData, error: payError } = await supabase.rpc('report_overview_payments', {
+      p_organization_id: organizationId,
+      p_from: fromKey,
+      p_to: toKey
+    })
+    if (payError) {
+      console.error('[overview] report_overview_payments falhou:', payError.message)
+    } else {
+      const p = (payData ?? {}) as Record<string, unknown>
+      payments = {
+        receivedCompleted: roundMoney(toNumber(p.receivedCompleted, 0)),
+        pendingCompleted: roundMoney(toNumber(p.pendingCompleted, 0)),
+        ordersPaid: toNumber(p.ordersPaid, 0),
+        ordersPartial: toNumber(p.ordersPartial, 0),
+        ordersUnpaid: toNumber(p.ordersUnpaid, 0),
+        advancesInProgress: roundMoney(toNumber(p.advancesInProgress, 0)),
+        advanceOrders: toNumber(p.advanceOrders, 0)
+      }
+    }
   }
 
   const grossRevenue = toNumber(agg.grossRevenue, 0)
@@ -182,6 +216,7 @@ export default defineEventHandler(async (event) => {
         totalOrders,
         newClients: toNumber(agg.newClients, 0),
         breakdown,
+        payments,
         chartData,
         topItems
       }
