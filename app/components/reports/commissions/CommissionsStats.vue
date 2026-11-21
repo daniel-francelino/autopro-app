@@ -15,7 +15,18 @@ const props = defineProps<{
     pendingCount?: number
     pendingOverdue?: { count: number, total: number }
     pendingWithoutDate?: { count: number, total: number }
-    unlaunched?: { total: number, orders: number } | null
+    unlaunched?: {
+      total: number
+      orders: number
+      completed: {
+        total: number
+        releasableNow: number
+        awaitingReceipt: number
+        orders: number
+        ordersByMode: { full: number, proportional: number }
+      }
+      inProgress: { total: number, orders: number }
+    } | null
     unlaunchedUnavailable?: boolean
   }
   byEmployee?: Array<{ name: string, total: number, paid: number, pending: number }>
@@ -85,16 +96,29 @@ const stats = computed(() => {
       ] as Detail[]
     },
     ...(unlaunched.value
-      ? [{
-          label: 'A lançar (estimativa)', value: formatCurrency(unlaunched.value.total), icon: 'i-lucide-hourglass', color: 'text-amber-500', bg: 'bg-amber-500/10',
-          description: plural(unlaunched.value.orders, 'OS sem comissão lançada', 'OS sem comissão lançada'),
-          hint: 'Comissão calculada pelo plano das OS do período (finalizadas ou em andamento, sem canceladas e orçamentos) que ainda não foi lançada. É uma previsão e não entra no Total comissões. A Visão Geral soma este valor e as pendentes em "Custo estimado".',
-          details: [
-            { label: 'OS com comissão a lançar', value: String(unlaunched.value.orders) },
-            { label: 'Pendentes (já lançadas)', value: formatCurrency(props.summary.totalPending ?? 0) },
-            { label: 'Pendentes + a lançar', value: formatCurrency((props.summary.totalPending ?? 0) + unlaunched.value.total) }
-          ] as Detail[]
-        }]
+      ? [
+          {
+            label: 'A lançar · OS concluídas', value: formatCurrency(unlaunched.value.completed.total), icon: 'i-lucide-hourglass', color: 'text-amber-500', bg: 'bg-amber-500/10',
+            description: `${plural(unlaunched.value.completed.orders, 'OS', 'OS')} · ${formatCurrency(unlaunched.value.completed.releasableNow)} liberável agora`,
+            hint: 'Comissão das OS já concluídas (Concluída, Faturada ou Entregue) que ainda não foi lançada. "Liberável agora" é o que o modo de liberação da OS já permite lançar: no modo integral, quando há plano de parcelas ou o pago cobre a OS; no modo proporcional, a parte já recebida do cliente. O restante aguarda recebimento. Previsão: não entra no Total comissões; a Visão Geral soma em "Custo estimado".',
+            details: [
+              { label: 'Liberável agora', note: 'pode ser lançada', value: formatCurrency(unlaunched.value.completed.releasableNow) },
+              { label: 'Aguardando recebimento', note: 'depende do cliente', value: formatCurrency(unlaunched.value.completed.awaitingReceipt) },
+              { label: 'OS no modo integral', value: String(unlaunched.value.completed.ordersByMode.full), sub: true },
+              { label: 'OS no modo proporcional', value: String(unlaunched.value.completed.ordersByMode.proportional), sub: true },
+              { label: 'Pendentes (já lançadas)', value: formatCurrency(props.summary.totalPending ?? 0) }
+            ] as Detail[]
+          },
+          {
+            label: 'A lançar · OS em andamento', value: formatCurrency(unlaunched.value.inProgress.total), icon: 'i-lucide-wrench', color: 'text-amber-500', bg: 'bg-amber-500/10',
+            description: `${plural(unlaunched.value.inProgress.orders, 'OS', 'OS')} ainda não concluídas`,
+            hint: 'Comissão estimada das OS ainda em andamento (Aberta, Em andamento ou Aguardando peça). Só pode ser lançada depois que a OS for concluída, e os itens ainda podem mudar. Não inclui orçamentos nem OS canceladas. A Visão Geral soma em "Custo estimado".',
+            details: [
+              { label: 'OS em andamento com comissão', value: String(unlaunched.value.inProgress.orders) },
+              { label: 'Estimativa total', value: formatCurrency(unlaunched.value.inProgress.total) }
+            ] as Detail[]
+          }
+        ]
       : props.summary.unlaunchedUnavailable
         ? [{
             label: 'A lançar (estimativa)', value: '-', icon: 'i-lucide-hourglass', color: 'text-amber-500', bg: 'bg-amber-500/10',

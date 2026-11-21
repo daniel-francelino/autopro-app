@@ -151,7 +151,20 @@ export function reportCommissionBaseReference(tables: Record<string, Row[]>, arg
     launched.set(key, cur)
   }
   const sum = (rows: Row[]) => rows.reduce((s, r) => s + num(r.amount), 0)
+  const installments = (tables.service_order_installments ?? []).filter(i => live(i))
+  const orderStates = [...periodOrderIds].map((id) => {
+    const order = (tables.service_orders ?? []).find(o => String(o.id) === id)!
+    const mine = installments.filter(i => String(i.service_order_id) === id)
+    return {
+      orderId: id,
+      mode: order.commission_release_mode ?? 'proportional',
+      total: num(order.total_amount),
+      received: mine.filter(i => i.status === 'paid').reduce((s, i) => s + num(i.amount), 0),
+      hasPlan: mine.some(i => i.kind === 'installment')
+    }
+  })
   return {
+    orderStates,
     paid: sum(paidInPeriod),
     paidCount: paidInPeriod.length,
     pending: sum(pendingInPeriod),

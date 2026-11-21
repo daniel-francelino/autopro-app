@@ -6,7 +6,7 @@ import { resolveOrganizationId } from '../../utils/organization'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
 import { parseDateRange, formatDateKey, toNumber, qArr, normalizeStatusFilters, roundMoney } from '../../utils/report-helpers'
 import { normalizeCommissionDateField } from '../../utils/commission-date-filter'
-import { computeUnlaunchedCommissions, fetchCommissionOrdersByIds, loadCommissionBase } from '../../utils/report-overview-commissions'
+import { computeUnlaunchedCommissions, fetchCommissionOrdersByIds, loadCommissionBase, type UnlaunchedBreakdown } from '../../utils/report-overview-commissions'
 import { OLD_COMMISSION_THRESHOLD_DAYS } from '../../../lib/utils/commission-aging'
 import type { EmployeeNameRecord } from '../../types/reports'
 
@@ -28,7 +28,8 @@ interface CommissionSummary {
   paidCount: number
   pendingCount: number
   // Estimativa: comissão das OS do período ainda não lançada (direito do plano menos o já lançado). null = não se aplica aos filtros.
-  unlaunched: { total: number, orders: number } | null
+  // Separado em OS concluídas (liberável agora x aguardando recebimento, conforme o modo de liberação da OS) e OS em andamento.
+  unlaunched: { total: number, orders: number, completed: UnlaunchedBreakdown['completed'], inProgress: UnlaunchedBreakdown['inProgress'] } | null
   // true quando o "a lançar" se aplica aos filtros mas o cálculo falhou (a tela mostra o card como indisponível).
   unlaunchedUnavailable: boolean
 }
@@ -153,13 +154,14 @@ export default defineEventHandler(async (event) => {
         employeeFilter = employeeFilter ? new Set([...employeeFilter].filter(id => byName.has(id))) : byName
       }
       const base = await loadCommissionBase(supabase, organizationId, fromKey, toKey, orderStatusFilters)
-      const { unlaunched, unlaunchedOrders } = await computeUnlaunchedCommissions(supabase, organizationId, {
+      const u = await computeUnlaunchedCommissions(supabase, organizationId, {
         orders: await fetchCommissionOrdersByIds(supabase, organizationId, base.orderIds),
         launched: base.launched,
+        orderStates: base.orderStates,
         activeEmployeeIds: new Set(employees.map(e => String(e.id))),
         employeeFilter
       })
-      summary.unlaunched = { total: unlaunched, orders: unlaunchedOrders }
+      summary.unlaunched = { total: u.unlaunched, orders: u.unlaunchedOrders, completed: u.completed, inProgress: u.inProgress }
     } catch (err) {
       summary.unlaunchedUnavailable = true
       console.error('[commissions] a lançar falhou:', err instanceof Error ? err.message : err)

@@ -61,6 +61,12 @@ interface Breakdown {
       pendingCount: number
       unlaunched: number
       unlaunchedOrders: number
+      unlaunchedCompleted: number
+      unlaunchedCompletedReleasable: number
+      unlaunchedCompletedAwaiting: number
+      unlaunchedCompletedOrders: number
+      unlaunchedInProgress: number
+      unlaunchedInProgressOrders: number
     } | null
     paidGroups: CostGroup[]
     pendingGroups: CostGroup[]
@@ -186,7 +192,10 @@ const kpiDetails = computed<Record<string, KpiDetail[]>>(() => {
   const estimatedCommissionLines: KpiDetail[] = cm
     ? [
         { label: 'Comissões pendentes', note: plural(cm.pendingCount, 'registro', 'registros'), value: formatCurrency(cm.pending) },
-        { label: 'Comissões a lançar', note: plural(cm.unlaunchedOrders, 'ordem', 'ordens'), value: formatCurrency(cm.unlaunched) }
+        { label: 'Comissões a lançar · OS concluídas', note: plural(cm.unlaunchedCompletedOrders, 'ordem', 'ordens'), value: formatCurrency(cm.unlaunchedCompleted) },
+        { label: 'Liberável agora (pelo modo da OS)', value: formatCurrency(cm.unlaunchedCompletedReleasable), sub: true },
+        { label: 'Aguardando recebimento do cliente', value: formatCurrency(cm.unlaunchedCompletedAwaiting), sub: true },
+        { label: 'Comissões a lançar · OS em andamento', note: plural(cm.unlaunchedInProgressOrders, 'ordem', 'ordens'), value: formatCurrency(cm.unlaunchedInProgress) }
       ]
     : [{ label: 'Comissões', note: 'indisponível no momento', value: '-' }]
   return {

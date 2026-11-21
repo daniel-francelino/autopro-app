@@ -26,6 +26,13 @@ export interface OverviewCommissions {
   pendingCount: number
   unlaunched: number
   unlaunchedOrders: number
+  // "A lançar" separado: OS concluídas (liberável agora x aguardando recebimento) e OS em andamento.
+  unlaunchedCompleted: number
+  unlaunchedCompletedReleasable: number
+  unlaunchedCompletedAwaiting: number
+  unlaunchedCompletedOrders: number
+  unlaunchedInProgress: number
+  unlaunchedInProgressOrders: number
 }
 
 export interface CommissionOrderRow {
@@ -39,6 +46,48 @@ export interface CommissionOrderRow {
   total_taxes_amount?: unknown
   commission_manual_adjustments_log?: unknown
 }
+
+/** Estado de liberação da OS (report_commission_base): modo da OS, total, recebido (parcelas pagas) e se há plano de parcelas. */
+export interface CommissionOrderState {
+  mode: string | null
+  total: number
+  received: number
+  hasPlan: boolean
+}
+
+export interface UnlaunchedBreakdown {
+  unlaunched: number
+  unlaunchedOrders: number
+  completed: {
+    total: number
+    /** Já devida pelo modo da OS e ainda não lançada. */
+    releasableNow: number
+    /** Depende de recebimentos futuros do cliente (modo proporcional) ou do plano de parcelas (modo integral). */
+    awaitingReceipt: number
+    orders: number
+    ordersByMode: { full: number, proportional: number }
+  }
+  inProgress: { total: number, orders: number }
+}
+
+const FINISHED_STATUSES = ['completed', 'invoiced', 'delivered']
+
+/**
+ * Razão de liberação da OS (espelha loadCommissionRecalcState em service-order-commissions.ts):
+ *  - 'full': 1 quando existe plano de parcelas (linha `installment`) ou o pago cobre o total da OS; senão 0.
+ *  - 'proportional' (padrão): recebido / total, entre 0 e 1.
+ */
+export function commissionReleaseRatio(state: CommissionOrderState | undefined): number {
+  if (!state) return 0
+  const total = Number(state.total) || 0
+  const received = Number(state.received) || 0
+  if (state.mode === 'full') {
+    const coveredByPaid = total > 0 && received >= total - 0.01
+    return state.hasPlan || coveredByPaid ? 1 : 0
+  }
+  return total > 0 ? Math.min(1, Math.max(0, received / total)) : 0
+}
+
 function responsibleIds(order: CommissionOrderRow): string[] {
   return Array.isArray(order.responsible_employees)
     ? (order.responsible_employees as { employee_id?: string | null }[])
@@ -59,12 +108,21 @@ export async function computeUnlaunchedCommissions(
     orders: CommissionOrderRow[]
     /** Já lançado (pago + pendente) por `${orderId}|${employeeId}`; vem de report_commission_base. */
     launched: Map<string, number>
+    /** Estado de liberação por OS (modo/recebido/plano), de report_commission_base. */
+    orderStates?: Map<string, CommissionOrderState>
     activeEmployeeIds: Set<string>
     employeeFilter?: Set<string> | null
   }
-): Promise<{ unlaunched: number, unlaunchedOrders: number }> {
+): Promise<UnlaunchedBreakdown> {
   const { orders, launched, activeEmployeeIds, employeeFilter } = input
-  if (orders.length === 0) return { unlaunched: 0, unlaunchedOrders: 0 }
+  const orderStates = input.orderStates ?? new Map<string, CommissionOrderState>()
+  const empty: UnlaunchedBreakdown = {
+    unlaunched: 0,
+    unlaunchedOrders: 0,
+    completed: { total: 0, releasableNow: 0, awaitingReceipt: 0, orders: 0, ordersByMode: { full: 0, proportional: 0 } },
+    inProgress: { total: 0, orders: 0 }
+  }
+  if (orders.length === 0) return empty
 
   const employeeIds = [...new Set(orders.flatMap(responsibleIds))].filter(id => activeEmployeeIds.has(id))
   const monthOf = (o: CommissionOrderRow) => toCommissionMonthStart(String(o.entry_date).slice(0, 10))
@@ -74,8 +132,12 @@ export async function computeUnlaunchedCommissions(
   }))
 
   const planRulesCache = new Map<string, ResolvedCommissionRule[]>()
-  let unlaunched = 0
-  let unlaunchedOrders = 0
+  let completedTotal = 0
+  let completedReleasable = 0
+  let completedOrders = 0
+  const ordersByMode = { full: 0, proportional: 0 }
+  let inProgressTotal = 0
+  let inProgressOrders = 0
   for (const order of orders) {
     const referenceDate = monthOf(order)
     const log = Array.isArray(order.commission_manual_adjustments_log)
@@ -95,18 +157,38 @@ export async function computeUnlaunchedCommissions(
       activeEmployeeIds,
       rulesByEmployeeId: rules
     })
-    let orderUnlaunched = 0
+    const finished = FINISHED_STATUSES.includes(String(order.status))
+    const state = orderStates.get(String(order.id))
+    const ratio = finished ? commissionReleaseRatio(state) : 0
+    let orderRemaining = 0
+    let orderReleasable = 0
     for (const ent of entitlements) {
       if (employeeFilter && !employeeFilter.has(ent.employeeId)) continue
       const already = launched.get(`${order.id}|${ent.employeeId}`) ?? 0
-      orderUnlaunched += Math.max(0, ent.totalAmount - already)
+      const remaining = Math.max(0, ent.totalAmount - already)
+      orderRemaining += remaining
+      // Liberável agora = o que o modo da OS já permite (total x razão) menos o já lançado; o resto aguarda recebimento.
+      orderReleasable += Math.min(remaining, Math.max(0, roundMoney(Math.min(ent.totalAmount, ent.totalAmount * ratio)) - already))
     }
-    if (roundMoney(orderUnlaunched) > 0) {
-      unlaunched += orderUnlaunched
-      unlaunchedOrders += 1
+    if (roundMoney(orderRemaining) <= 0) continue
+    if (finished) {
+      completedTotal += orderRemaining
+      completedReleasable += orderReleasable
+      completedOrders += 1
+      ordersByMode[state?.mode === 'full' ? 'full' : 'proportional'] += 1
+    } else {
+      inProgressTotal += orderRemaining
+      inProgressOrders += 1
     }
   }
-  return { unlaunched: roundMoney(unlaunched), unlaunchedOrders }
+  const completed = roundMoney(completedTotal)
+  const releasable = roundMoney(completedReleasable)
+  return {
+    unlaunched: roundMoney(completedTotal + inProgressTotal),
+    unlaunchedOrders: completedOrders + inProgressOrders,
+    completed: { total: completed, releasableNow: releasable, awaitingReceipt: roundMoney(completed - releasable), orders: completedOrders, ordersByMode },
+    inProgress: { total: roundMoney(inProgressTotal), orders: inProgressOrders }
+  }
 }
 
 export interface CommissionBase {
@@ -116,6 +198,7 @@ export interface CommissionBase {
   pendingCount: number
   orderIds: string[]
   launched: Map<string, number>
+  orderStates: Map<string, CommissionOrderState>
 }
 
 /** RPC report_commission_base (migration 121): pago/pendente do período, ids das OS e o já lançado por OS/funcionário. */
@@ -139,17 +222,23 @@ export async function loadCommissionBase(
     pending?: number
     pendingCount?: number
     orderIds?: string[]
+    orderStates?: { orderId: string, mode: string | null, total: number, received: number, hasPlan: boolean }[]
     launched?: { orderId: string, employeeId: string, amount: number }[]
   }
   const launched = new Map<string, number>()
   for (const l of d.launched ?? []) launched.set(`${l.orderId}|${l.employeeId}`, toNumber(l.amount, 0))
+  const orderStates = new Map<string, CommissionOrderState>()
+  for (const o of d.orderStates ?? []) {
+    orderStates.set(String(o.orderId), { mode: o.mode, total: toNumber(o.total, 0), received: toNumber(o.received, 0), hasPlan: !!o.hasPlan })
+  }
   return {
     paid: roundMoney(toNumber(d.paid, 0)),
     paidCount: toNumber(d.paidCount, 0),
     pending: roundMoney(toNumber(d.pending, 0)),
     pendingCount: toNumber(d.pendingCount, 0),
     orderIds: (d.orderIds ?? []).map(String),
-    launched
+    launched,
+    orderStates
   }
 }
 
@@ -190,9 +279,10 @@ export async function computeOverviewCommissions(
     })
   ])
 
-  const { unlaunched, unlaunchedOrders } = await computeUnlaunchedCommissions(supabase, organizationId, {
+  const u = await computeUnlaunchedCommissions(supabase, organizationId, {
     orders,
     launched: base.launched,
+    orderStates: base.orderStates,
     activeEmployeeIds: new Set(employees.map(e => String(e.id)))
   })
 
@@ -201,7 +291,13 @@ export async function computeOverviewCommissions(
     paidCount: base.paidCount,
     pending: base.pending,
     pendingCount: base.pendingCount,
-    unlaunched,
-    unlaunchedOrders
+    unlaunched: u.unlaunched,
+    unlaunchedOrders: u.unlaunchedOrders,
+    unlaunchedCompleted: u.completed.total,
+    unlaunchedCompletedReleasable: u.completed.releasableNow,
+    unlaunchedCompletedAwaiting: u.completed.awaitingReceipt,
+    unlaunchedCompletedOrders: u.completed.orders,
+    unlaunchedInProgress: u.inProgress.total,
+    unlaunchedInProgressOrders: u.inProgress.orders
   }
 }

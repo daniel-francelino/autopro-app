@@ -50,7 +50,9 @@ describe('Comissões x Visão Geral', () => {
     const { c, summary } = await both()
     expect(summary.totalPending).toBe(c.pending)
     expect(summary.pendingCount).toBe(c.pendingCount)
-    expect(summary.unlaunched).toEqual({ total: c.unlaunched, orders: c.unlaunchedOrders })
+    expect(summary.unlaunched).toMatchObject({ total: c.unlaunched, orders: c.unlaunchedOrders })
+    expect(summary.unlaunched.completed.total).toBe(c.unlaunchedCompleted)
+    expect(summary.unlaunched.inProgress.total).toBe(c.unlaunchedInProgress)
     expect(c).toMatchObject({ pending: 70, unlaunched: 40 })
   })
   it('por data de pagamento: pagas do relatório = comissões pagas da Visão Geral; a lançar não se aplica', async () => {
@@ -101,5 +103,60 @@ describe('Comissões x Visão Geral', () => {
     const e2 = await getData('commissions', { employeeIds: 'e2' })
     expect(e1.summary.unlaunched.total).toBe(40)
     expect(e2.summary.unlaunched.total).toBe(0)
+  })
+})
+
+describe('"A lançar" por modo de liberação da OS (concluídas x em andamento)', () => {
+  // OS I (faturada, 400, responsável e1, plano 10% = 40): sem comissão lançada para isolar o cálculo.
+  const clearLaunched = () => {
+    fake.tables.employee_financial_records = fake.tables.employee_financial_records!.filter(r => r.id !== 'r6')
+  }
+  const completed = async () => (await getData('commissions')).summary.unlaunched.completed
+  const markPaid = () => Object.assign(fake.tables.service_order_installments!.find(i => i.id === 'iI1')!, { status: 'paid' })
+
+  it('separa OS em andamento (F = 40) das concluídas (I sem comissão lançada = 40)', async () => {
+    clearLaunched()
+    const report = await getData('commissions')
+    expect(report.summary.unlaunched.inProgress).toEqual({ total: 40, orders: 1 })
+    expect(report.summary.unlaunched.completed).toMatchObject({ total: 40, orders: 1 })
+    expect(report.summary.unlaunched.total).toBe(80)
+  })
+  it('modo integral com plano de parcelas: tudo liberável agora', async () => {
+    clearLaunched()
+    patch('I', { commission_release_mode: 'full' })
+    expect(await completed()).toMatchObject({ total: 40, releasableNow: 40, awaitingReceipt: 0, ordersByMode: { full: 1, proportional: 0 } })
+  })
+  it('modo integral sem plano e sem pagamento: nada liberável, tudo aguardando', async () => {
+    clearLaunched()
+    patch('I', { commission_release_mode: 'full' })
+    fake.tables.service_order_installments = fake.tables.service_order_installments!.filter(i => i.service_order_id !== 'I')
+    expect(await completed()).toMatchObject({ total: 40, releasableNow: 0, awaitingReceipt: 40 })
+  })
+  it('modo proporcional sem recebimento: tudo aguardando recebimento', async () => {
+    clearLaunched()
+    patch('I', { commission_release_mode: 'proportional' })
+    expect(await completed()).toMatchObject({ total: 40, releasableNow: 0, awaitingReceipt: 40, ordersByMode: { full: 0, proportional: 1 } })
+  })
+  it('modo proporcional com 150 de 400 recebidos: libera 37,5% (15) e aguarda 25', async () => {
+    clearLaunched()
+    patch('I', { commission_release_mode: 'proportional' })
+    markPaid()
+    expect(await completed()).toMatchObject({ total: 40, releasableNow: 15, awaitingReceipt: 25 })
+  })
+  it('o já lançado abate do liberável (proporcional, 15 lançados de 40 com 150/400 recebidos): liberável 0, aguardando 25', async () => {
+    clearLaunched()
+    patch('I', { commission_release_mode: 'proportional' })
+    markPaid()
+    fake.tables.employee_financial_records!.push({ id: 'rI', organization_id: 'org-a', employee_id: 'e1', service_order_id: 'I', record_type: 'commission', amount: 15, status: 'pending', reference_date: '2026-03-08' })
+    expect(await completed()).toMatchObject({ total: 25, releasableNow: 0, awaitingReceipt: 25 })
+  })
+  it('Visão Geral usa a mesma divisão e a soma não muda', async () => {
+    clearLaunched()
+    patch('I', { commission_release_mode: 'proportional' })
+    markPaid()
+    const { overview } = await getData('overview')
+    const c = overview.breakdown.costs.commissions
+    expect(c).toMatchObject({ unlaunchedCompleted: 40, unlaunchedCompletedReleasable: 15, unlaunchedCompletedAwaiting: 25, unlaunchedInProgress: 40 })
+    expect(c.unlaunched).toBe(c.unlaunchedCompleted + c.unlaunchedInProgress)
   })
 })
