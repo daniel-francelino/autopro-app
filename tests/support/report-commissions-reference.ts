@@ -57,14 +57,12 @@ export function reportCommissionsReference(tables: Record<string, Row[]>, args: 
     return true
   }).map(record => ({ ...record, status: normalizeReportStatus(record.status) }))
 
-  const isUndated = (r: Row) => dateField === 'payment' && !r.payment_date && r.status === 'pending'
-  const period = filtered.filter(r => !isUndated(r))
-  const undated = filtered.filter(r => isUndated(r) && String(r.record_type || '') === 'commission')
+  const period = filtered
   const commissionOnly = period.filter(r => String(r.record_type || '') === 'commission')
   const sumOf = (rows: Row[]) => rows.reduce((s, r) => s + num(r.amount), 0)
   const paid = commissionOnly.filter(r => r.status === 'paid')
   const pending = commissionOnly.filter(r => r.status === 'pending')
-  const overdue = [...pending, ...undated].filter(r => isOldCommissionReference(r.reference_date))
+  const overdue = pending.filter(r => isOldCommissionReference(r.reference_date))
 
   const byName: Record<string, { name: string, total: number, paid: number, pending: number }> = {}
   for (const r of commissionOnly) {
@@ -80,7 +78,6 @@ export function reportCommissionsReference(tables: Record<string, Row[]>, args: 
     const order = record.service_order_id ? ordersMap.get(String(record.service_order_id)) : null
     return {
       ...record,
-      undated_pending: isUndated(record),
       employee_name: String(employeesMap.get(String(record.employee_id || ''))?.name || 'Unknown'),
       order_number: order?.number || 'N/A',
       order_status: order?.status || null,
@@ -112,7 +109,6 @@ export function reportCommissionsReference(tables: Record<string, Row[]>, args: 
       pendingCount: pending.length,
       count: period.length,
       pendingOverdue: { count: overdue.length, total: roundMoney(sumOf(overdue)) },
-      pendingWithoutDate: { count: undated.length, total: roundMoney(sumOf(undated)) },
       employeeCount: byEmployee.length,
       employeeCountWithCommission: byEmployee.filter(e => e.total > 0).length
     },
