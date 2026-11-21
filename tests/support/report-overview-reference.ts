@@ -25,9 +25,14 @@ export function reportOverviewReference(tables: Record<string, Row[]>, args: { p
   const excluded = args.p_excluded_groups ?? []
   const inRange = (day: string | null) => !!day && day >= from && day <= to
 
+  // Data de competência: conclusão (fallback entry_date no legado) nas finalizadas; entrada nas em andamento.
+  const refDate = (o: Row): string | null => {
+    const raw = COMPLETED.includes(o.status) ? (o.completion_date ?? o.entry_date) : o.entry_date
+    return raw ? String(raw).slice(0, 10) : null
+  }
   const orders = (tables.service_orders ?? []).filter(o =>
     o.organization_id === org && o.deleted_at == null
-    && inRange(o.entry_date ? String(o.entry_date).slice(0, 10) : null)
+    && inRange(refDate(o))
     && [...COMPLETED, ...ESTIMATED].includes(o.status))
   const completed = orders.filter(o => COMPLETED.includes(o.status))
   const estimated = orders.filter(o => ESTIMATED.includes(o.status))
@@ -59,7 +64,7 @@ export function reportOverviewReference(tables: Record<string, Row[]>, args: { p
   const daily: Record<string, { revenue: number, cost: number }> = {}
   const bucket = (day: string) => (daily[day] ??= { revenue: 0, cost: 0 })
   for (const o of completed) {
-    const b = bucket(String(o.entry_date).slice(0, 10))
+    const b = bucket(refDate(o)!)
     b.revenue += num(o.total_amount)
     b.cost += num(o.total_cost_amount)
   }
@@ -94,6 +99,7 @@ export function reportOverviewReference(tables: Record<string, Row[]>, args: { p
     itemsCost: sum(completed, 'total_cost_amount'),
     estimatedItemsCost: sum(estimated, 'total_cost_amount'),
     totalOrders: completed.length,
+    completedWithoutCompletionDate: completed.filter(o => !o.completion_date).length,
     activeClients: new Set(completed.map(o => String(o.client_id ?? ''))).size,
     paidExpenses: sum(paid, 'amount'),
     pendingExpenses: sum(pending, 'amount'),

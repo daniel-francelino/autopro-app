@@ -27,7 +27,7 @@ export function reportOverviewPaymentsReference(tables: Record<string, Row[]>, a
 
   const rows = (tables.service_orders ?? [])
     .filter((o) => {
-      const day = dayKeyBRT(o.entry_date)
+      const day = dayKeyBRT(COMPLETED.includes(o.status) ? (o.completion_date ?? o.entry_date) : o.entry_date)
       return live(o) && !!day && day >= args.p_from && day <= args.p_to && [...COMPLETED, ...ESTIMATED].includes(o.status)
     })
     .map((o) => {

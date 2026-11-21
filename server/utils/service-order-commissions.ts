@@ -162,7 +162,7 @@ function isMissingCommissionSnapshotColumn(error: { message?: string } | null | 
  * (commissionPlanId is still filled in when every contributing rule shares
  * the same plan, even if the rules themselves differ).
  */
-function computeEmployeeEntitlements({
+export function computeEmployeeEntitlements({
   order,
   activeEmployeeIds,
   rulesByEmployeeId

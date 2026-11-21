@@ -3,6 +3,7 @@ export interface CustomerOrder {
   id: string
   number: string | number
   entry_date: string
+  ref_date?: string | null
   status: string
   payment_status: string
   total_amount: number
@@ -363,7 +364,7 @@ function clientInitial(name?: string) {
                 <div class="mt-1.5 flex items-center gap-3 flex-wrap">
                   <span class="flex items-center gap-1 text-xs text-muted">
                     <UIcon name="i-lucide-calendar" class="size-3" />
-                    {{ formatDate(order.entry_date) }}
+                    <span :title="['completed', 'invoiced', 'delivered'].includes(order.status) ? 'Data de conclusão' : 'Data de entrada'">{{ formatDate(order.ref_date ?? order.entry_date) }}</span>
                   </span>
                   <UBadge
                     v-if="order.payment_status"

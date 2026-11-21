@@ -88,7 +88,7 @@ const revenueCards = computed<Card[]>(() => [
     value: formatCurrency(s.value.totalRevenue ?? 0),
     icon: 'i-lucide-trending-up',
     color: 'text-success',
-    hint: 'Soma do valor das ordens de serviço concluídas (Concluída, Faturada ou Entregue) com data de entrada dentro do período. Não é dinheiro recebido: veja "Em aberto". Orçamentos e ordens canceladas não entram.',
+    hint: 'Soma do valor das ordens de serviço concluídas (Concluída, Faturada ou Entregue) com data de conclusão dentro do período (OS antigas sem data de conclusão usam a data de entrada). Não é dinheiro recebido: veja "Em aberto". Orçamentos e ordens canceladas não entram.',
     details: [
       { label: 'Ordens concluídas', value: String(s.value.totalOrders ?? 0) },
       { label: 'Em aberto', value: formatCurrency(s.value.totalPending ?? 0), note: 'ainda a receber' }

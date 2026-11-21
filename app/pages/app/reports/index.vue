@@ -45,10 +45,19 @@ interface Breakdown {
     paidExpensesCount: number
     itemsCost: number
     itemsCostOrders: number
+    completedWithoutCompletionDate: number
     pendingExpenses: number
     pendingExpensesCount: number
     estimatedItemsCost: number
     estimatedItemsCostOrders: number
+    commissions: {
+      paid: number
+      paidCount: number
+      pending: number
+      pendingCount: number
+      unlaunched: number
+      unlaunchedOrders: number
+    } | null
     paidGroups: CostGroup[]
     pendingGroups: CostGroup[]
     paidOutsideResult: number
@@ -162,18 +171,32 @@ const kpiDetails = computed<Record<string, KpiDetail[]>>(() => {
     value: formatCurrency(g.amount),
     sub: true
   }))
-  const costLines = (orders: number, ordersCount: number, expenses: number, expensesCount: number, groups: CostGroup[], ordersLabel: string, expensesLabel: string): KpiDetail[] => [
+  const cm = c?.commissions
+  const costLines = (orders: number, ordersCount: number, expenses: number, expensesCount: number, groups: CostGroup[], ordersLabel: string, expensesLabel: string, extra: KpiDetail[] = []): KpiDetail[] => [
     { label: ordersLabel, note: plural(ordersCount, 'ordem', 'ordens'), value: formatCurrency(orders) },
     { label: expensesLabel, note: plural(expensesCount, 'registro', 'registros'), value: formatCurrency(expenses) },
-    ...groupLines(groups.filter(g => g.inResult))
+    ...groupLines(groups.filter(g => g.inResult)),
+    ...extra
   ]
+  // Comissões pagas já estão nas despesas pagas (grupo Pessoal): sem linha própria. Pendentes e a lançar somam no estimado.
+  const estimatedCommissionLines: KpiDetail[] = cm
+    ? [
+        { label: 'Comissões pendentes', note: plural(cm.pendingCount, 'registro', 'registros'), value: formatCurrency(cm.pending) },
+        { label: 'Comissões a lançar', note: plural(cm.unlaunchedOrders, 'ordem', 'ordens'), value: formatCurrency(cm.unlaunched) }
+      ]
+    : [{ label: 'Comissões', note: 'indisponível no momento', value: '-' }]
   return {
     ...paymentDetails.value,
-    'Receita bruta': statusDetails(b?.completedByStatus),
+    'Receita bruta': [
+      ...statusDetails(b?.completedByStatus),
+      ...((c?.completedWithoutCompletionDate ?? 0) > 0
+        ? [{ label: 'OS sem data de conclusão (usada a entrada)', note: plural(c!.completedWithoutCompletionDate, 'ordem', 'ordens'), value: '', sub: true }]
+        : [])
+    ],
     'Receita estimada': statusDetails(b?.estimatedByStatus),
     'Receita total prevista': statusDetails([...(b?.completedByStatus ?? []), ...(b?.estimatedByStatus ?? [])]),
-    'Custo bruto': costLines(c?.itemsCost ?? 0, c?.itemsCostOrders ?? 0, c?.paidExpenses ?? 0, c?.paidExpensesCount ?? 0, c?.paidGroups ?? [], 'Peças das OS finalizadas', 'Financeiro (despesas pagas)'),
-    'Custo estimado': costLines(c?.estimatedItemsCost ?? 0, c?.estimatedItemsCostOrders ?? 0, c?.pendingExpenses ?? 0, c?.pendingExpensesCount ?? 0, c?.pendingGroups ?? [], 'Peças das OS em andamento', 'Financeiro (despesas a pagar)'),
+    'Custo bruto': costLines(c?.itemsCost ?? 0, c?.itemsCostOrders ?? 0, c?.paidExpenses ?? 0, c?.paidExpensesCount ?? 0, c?.paidGroups ?? [], 'Peças das OS finalizadas', 'Financeiro'),
+    'Custo estimado': costLines(c?.estimatedItemsCost ?? 0, c?.estimatedItemsCostOrders ?? 0, c?.pendingExpenses ?? 0, c?.pendingExpensesCount ?? 0, c?.pendingGroups ?? [], 'Peças das OS em andamento', 'Financeiro', estimatedCommissionLines),
     'Custo total previsto': costLines(
       (c?.itemsCost ?? 0) + (c?.estimatedItemsCost ?? 0),
       (c?.itemsCostOrders ?? 0) + (c?.estimatedItemsCostOrders ?? 0),
@@ -181,7 +204,8 @@ const kpiDetails = computed<Record<string, KpiDetail[]>>(() => {
       (c?.paidExpensesCount ?? 0) + (c?.pendingExpensesCount ?? 0),
       mergeGroups(c?.paidGroups ?? [], c?.pendingGroups ?? []),
       'Peças das OS',
-      'Financeiro'
+      'Financeiro',
+      estimatedCommissionLines
     )
   }
 })
@@ -224,7 +248,7 @@ const kpiGroups = computed(() => [
         value: formatCurrency(overview.value?.grossRevenue ?? 0),
         icon: 'i-lucide-trending-up',
         color: 'text-green-600',
-        hint: 'Soma do valor total das ordens de serviço finalizadas (status Concluída, Faturada ou Entregue) cuja data de entrada está dentro do período selecionado.'
+        hint: 'Soma do valor total das ordens de serviço finalizadas (status Concluída, Faturada ou Entregue) cuja data de conclusão está dentro do período selecionado.'
       },
       {
         label: 'Receita estimada',
@@ -251,14 +275,14 @@ const kpiGroups = computed(() => [
         value: formatCurrency(overview.value?.totalCosts ?? 0),
         icon: 'i-lucide-receipt',
         color: 'text-red-500',
-        hint: 'Despesas pagas (lançamentos financeiros do tipo despesa com status Pago, com vencimento no período) + custo de peças/itens das ordens finalizadas (Concluída, Faturada ou Entregue, com data de entrada no período).'
+        hint: 'Despesas pagas (lançamentos financeiros do tipo despesa com status Pago, com vencimento no período) + custo de peças/itens das ordens finalizadas (Concluída, Faturada ou Entregue, com data de conclusão no período). As comissões pagas já estão nas despesas pagas (pela data do pagamento).'
       },
       {
         label: 'Custo estimado',
         value: formatCurrency(overview.value?.estimatedCosts ?? 0),
         icon: 'i-lucide-clock-alert',
         color: 'text-orange-600',
-        hint: 'Despesas ainda a pagar (status Pendente, Parcial ou Vencido, com vencimento no período) + custo de peças/itens das ordens em andamento (Aberta, Em andamento ou Aguardando peça, com data de entrada no período). Em despesas parciais, considera o valor total do lançamento.'
+        hint: 'Despesas ainda a pagar (status Pendente, Parcial ou Vencido, com vencimento no período) + custo de peças/itens das ordens em andamento (Aberta, Em andamento ou Aguardando peça, com data de entrada no período) + comissões ainda não pagas das OS do período (Aberta, Em andamento, Aguardando peça, Concluída, Faturada ou Entregue, pela data de entrada): as já lançadas como pendentes e o valor calculado das OS cuja comissão ainda não foi lançada. Não inclui OS canceladas nem orçamentos, nem bônus. Em despesas parciais, considera o valor total do lançamento.'
       },
       {
         label: 'Custo total previsto',
@@ -312,7 +336,7 @@ const kpiGroups = computed(() => [
         value: paymentsValue(overview.value?.payments?.receivedCompleted),
         icon: 'i-lucide-circle-check',
         color: 'text-green-600',
-        hint: 'Quanto das ordens finalizadas (Concluída, Faturada ou Entregue, com data de entrada no período) já foi pago pelos clientes. Soma os recebimentos registrados em cada OS (direto ou pelas parcelas), nunca acima do valor da OS.'
+        hint: 'Quanto das ordens finalizadas (Concluída, Faturada ou Entregue, com data de conclusão no período) já foi pago pelos clientes. Soma os recebimentos registrados em cada OS (direto ou pelas parcelas), nunca acima do valor da OS.'
       },
       {
         label: 'A receber das OS',
@@ -362,7 +386,7 @@ const kpiGroups = computed(() => [
         value: String(overview.value?.totalOrders ?? 0),
         icon: 'i-lucide-check-circle-2',
         color: 'text-green-600',
-        hint: 'Quantidade de ordens com status Concluída, Faturada ou Entregue e data de entrada dentro do período.'
+        hint: 'Quantidade de ordens com status Concluída, Faturada ou Entregue e data de conclusão dentro do período.'
       },
       {
         label: 'Novos clientes',

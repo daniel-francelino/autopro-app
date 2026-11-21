@@ -701,6 +701,17 @@ async function exportReport(format: 'csv' | 'pdf') {
 
           <template #actions-cell="{ row }">
             <div class="flex items-center justify-end gap-1">
+              <UTooltip v-if="canUpdate && rowItem(row).status === 'pending'" text="Marcar como pago">
+                <UButton
+                  icon="i-lucide-circle-check"
+                  color="success"
+                  variant="ghost"
+                  size="xs"
+                  @click="payCommission(rowItem(row).id)"
+                />
+              </UTooltip>
+              <!-- Reserva o espaço do botão Pagar nas linhas sem ele, para Detalhes ficar alinhado entre as linhas. -->
+              <span v-else-if="canUpdate" class="size-6 shrink-0" aria-hidden="true" />
               <UTooltip text="Ver detalhes">
                 <UButton
                   icon="i-lucide-eye"
@@ -709,15 +720,6 @@ async function exportReport(format: 'csv' | 'pdf') {
                   variant="ghost"
                   size="xs"
                   @click="openDetail(rowItem(row))"
-                />
-              </UTooltip>
-              <UTooltip v-if="canUpdate && rowItem(row).status === 'pending'" text="Marcar como pago">
-                <UButton
-                  icon="i-lucide-circle-check"
-                  color="success"
-                  variant="ghost"
-                  size="xs"
-                  @click="payCommission(rowItem(row).id)"
                 />
               </UTooltip>
               <UTooltip v-if="canDelete" text="Excluir comissão">

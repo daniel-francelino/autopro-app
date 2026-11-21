@@ -6,6 +6,7 @@ import { resolveOrganizationId } from '../../utils/organization'
 import { parseDateRange, toNumber, roundMoney, formatDateKey, formatDayLabel, todayKeyBRT } from '../../utils/report-helpers'
 import { dayKeyBRT } from '../../../lib/utils/brazil-time'
 import { EXPENSE_GROUPS, expenseGroupLabel } from '../../../lib/utils/expense-groups'
+import { computeOverviewCommissions, type OverviewCommissions } from '../../utils/report-overview-commissions'
 
 const COMPLETED_STATUSES = ['completed', 'invoiced', 'delivered']
 const ESTIMATED_STATUSES = ['open', 'in_progress', 'waiting_for_part']
@@ -30,6 +31,7 @@ interface OverviewAggregates {
   itemsCost: number
   estimatedItemsCost: number
   totalOrders: number
+  completedWithoutCompletionDate: number
   activeClients: number
   paidExpenses: number
   pendingExpenses: number
@@ -42,7 +44,7 @@ interface OverviewAggregates {
   topItems: Array<{ name: string, count: number }>
 }
 const EMPTY_AGGREGATES: OverviewAggregates = {
-  grossRevenue: 0, estimatedRevenue: 0, itemsCost: 0, estimatedItemsCost: 0, totalOrders: 0,
+  grossRevenue: 0, estimatedRevenue: 0, itemsCost: 0, estimatedItemsCost: 0, totalOrders: 0, completedWithoutCompletionDate: 0,
   activeClients: 0, paidExpenses: 0, pendingExpenses: 0, paidExpensesCount: 0, pendingExpensesCount: 0, newClients: 0, expensesByGroup: [], byStatus: {}, daily: {}, topItems: []
 }
 
@@ -112,6 +114,18 @@ export default defineEventHandler(async (event) => {
     }
   }
 
+  // Comissões (sem bônus): pagas já estão em paidExpenses; pendentes e "a lançar" (OS sem comissão lançada)
+  // entram no Custo estimado. Complementar: se falhar, segue sem elas (commissions = null, o app avisa).
+  let commissions: OverviewCommissions | null = null
+  if (rangeOk) {
+    try {
+      commissions = await computeOverviewCommissions(supabase, organizationId, fromKey, toKey)
+    } catch (err) {
+      console.error('[overview] comissões falharam:', err instanceof Error ? err.message : err)
+    }
+  }
+  const estimatedCommissions = commissions ? roundMoney(commissions.pending + commissions.unlaunched) : 0
+
   const grossRevenue = toNumber(agg.grossRevenue, 0)
   const estimatedRevenue = toNumber(agg.estimatedRevenue, 0)
   const itemsCost = toNumber(agg.itemsCost, 0)
@@ -122,8 +136,8 @@ export default defineEventHandler(async (event) => {
 
   // Custos totais = despesas pagas + custo (peças) das OS finalizadas.
   const totalCosts = paidExpenses + itemsCost
-  // Custo estimado = despesas a pagar + custo (peças) das OS em andamento.
-  const estimatedCosts = pendingExpenses + estimatedItemsCost
+  // Custo estimado = despesas a pagar + custo (peças) das OS em andamento + comissões pendentes e a lançar.
+  const estimatedCosts = pendingExpenses + estimatedItemsCost + estimatedCommissions
   const projectedCosts = totalCosts + estimatedCosts
   const netProfit = grossRevenue - totalCosts
   const estimatedProfit = estimatedRevenue - estimatedCosts
@@ -167,10 +181,12 @@ export default defineEventHandler(async (event) => {
       paidExpensesCount: toNumber(agg.paidExpensesCount, 0),
       itemsCost,
       itemsCostOrders: totalOrders,
+      completedWithoutCompletionDate: toNumber(agg.completedWithoutCompletionDate, 0),
       pendingExpenses,
       pendingExpensesCount: toNumber(agg.pendingExpensesCount, 0),
       estimatedItemsCost,
       estimatedItemsCostOrders: estimatedOrdersCount,
+      commissions,
       paidGroups,
       pendingGroups,
       // Fora do Resultado: só informativo (não soma em custos/lucros).

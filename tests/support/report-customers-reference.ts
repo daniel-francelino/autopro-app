@@ -41,14 +41,16 @@ export function reportCustomersReference(tables: Record<string, Row[]>, args: {
     received.set(String(orderId), (received.get(String(orderId)) ?? 0) + num(t.amount))
   }
 
+  // Data de competência: conclusão (fallback entry_date no legado) nas finalizadas; entrada nas em andamento.
+  const refDate = (o: Row): string | null => dayKeyBRT(COMPLETED.includes(o.status) ? (o.completion_date ?? o.entry_date) : o.entry_date)
   const orders = (tables.service_orders ?? []).filter(o =>
     live(o) && o.client_id != null
     && [...COMPLETED, ...ESTIMATED].includes(o.status)
     && (!clientId || o.client_id === clientId)
     && (statuses.length === 0 || statuses.includes(o.status))
     && (payments.length === 0 || payments.includes(normPayment(o.payment_status)))
-    && (!from || (!!o.entry_date && dayKeyBRT(o.entry_date)! >= from))
-    && (!to || (!!o.entry_date && dayKeyBRT(o.entry_date)! <= to)))
+    && (!from || (!!refDate(o) && refDate(o)! >= from))
+    && (!to || (!!refDate(o) && refDate(o)! <= to)))
   const withPaid = orders.map((o) => {
     const total = num(o.total_amount)
     const paid = normPayment(o.payment_status) === 'paid' ? total : Math.min(total, received.get(String(o.id)) ?? 0)
@@ -60,7 +62,7 @@ export function reportCustomersReference(tables: Record<string, Row[]>, args: {
   for (const o of (tables.service_orders ?? [])) {
     if (!live(o) || o.client_id == null || ![...COMPLETED, ...ESTIMATED].includes(o.status)) continue
     if (clientId && o.client_id !== clientId) continue
-    const day = dayKeyBRT(o.entry_date)
+    const day = refDate(o)
     if (!day) continue
     const h = history.get(String(o.client_id)) ?? { lastVisitAll: null, firstOrderDate: null }
     if (COMPLETED.includes(o.status) && (!h.lastVisitAll || day > h.lastVisitAll)) h.lastVisitAll = day
@@ -82,7 +84,7 @@ export function reportCustomersReference(tables: Record<string, Row[]>, args: {
       totalPaid: done.reduce((s, r) => s + r.paid, 0),
       totalOrders: done.length,
       estimatedOrders: est.length,
-      lastVisit: rows.map(r => String(r.o.entry_date)).sort().at(-1) ?? null,
+      lastVisit: rows.map(r => refDate(r.o)!).sort().at(-1) ?? null,
       lastVisitAll: history.get(id)?.lastVisitAll ?? null,
       firstOrderDate: history.get(id)?.firstOrderDate ?? null
     }
@@ -90,8 +92,8 @@ export function reportCustomersReference(tables: Record<string, Row[]>, args: {
 
   const detail = clientId
     ? withPaid
-        .map(r => ({ id: r.o.id, number: r.o.number, entry_date: r.o.entry_date, status: r.o.status, payment_status: r.o.payment_status, total_amount: r.total, amount_paid: r.paid }))
-        .sort((a, b) => String(b.entry_date).localeCompare(String(a.entry_date)) || String(b.number).localeCompare(String(a.number)))
+        .map(r => ({ id: r.o.id, number: r.o.number, entry_date: r.o.entry_date, completion_date: r.o.completion_date ?? null, ref_date: refDate(r.o), status: r.o.status, payment_status: r.o.payment_status, total_amount: r.total, amount_paid: r.paid }))
+        .sort((a, b) => String(b.ref_date).localeCompare(String(a.ref_date)) || String(b.number).localeCompare(String(a.number)))
     : []
   return { clients, orders: detail }
 }
