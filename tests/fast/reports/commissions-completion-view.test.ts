@@ -81,7 +81,7 @@ describe('CommissionsCompletionView (estático)', () => {
     const src = view()
     expect(src).toMatch(/canExport = computed\(\(\) => can\(ActionCode\.REPORTS_COMMISSIONS\)\)/)
     expect(src).toMatch(/v-if="canExport"/)
-    expect(src).toContain("'/api/reports/export-commissions'")
+    expect(src).toContain('\'/api/reports/export-commissions\'')
     expect(src).toMatch(/view: 'completion'/)
     // A exportação da Visão 1 (página) nunca roda na aba completion.
     expect(page()).toMatch(/if \(view\.value === 'completion'\) return/)
@@ -89,8 +89,8 @@ describe('CommissionsCompletionView (estático)', () => {
 
   it('composable chama só o endpoint da Visão 2 e descarta respostas antigas', () => {
     const src = composable()
-    expect(src).toContain("'/api/reports/commissions-by-completion'")
-    expect(src).not.toContain("'/api/reports/commissions'")
+    expect(src).toContain('\'/api/reports/commissions-by-completion\'')
+    expect(src).not.toContain('\'/api/reports/commissions\'')
     expect(src).toMatch(/current !== requestId/)
     expect(src).toMatch(/AbortController/)
   })

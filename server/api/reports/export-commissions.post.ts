@@ -66,7 +66,6 @@ const COMPLETION_STATE_LABELS: Record<CompletionItem['state'], string> = { launc
 
 const VIEW_LABELS = { payment: 'Por pagamento', completion: 'Por conclusão da OS' } as const
 
-
 async function exportCompletionView(ctx: { body: Record<string, unknown>, format: 'csv' | 'pdf', supabase: ReturnType<typeof getSupabaseAdminClient>, organizationId: string }) {
   const { body, format, supabase, organizationId } = ctx
   const fromKey = String(body.dateFrom ?? '').trim()

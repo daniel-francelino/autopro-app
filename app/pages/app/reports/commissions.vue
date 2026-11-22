@@ -323,7 +323,6 @@ const bulkResultLabels = computed(() => Object.fromEntries(
   accumulatedItems.value.map(item => [item.id, item.order_number ? `${item.employee_name} · OS ${item.order_number}` : item.employee_name])
 ))
 
-// Refresh pós-mutação: a operação já foi feita; falha ao recarregar só avisa, nunca vira "Erro ao ...".
 // Editar vigência (modal) direto da lista: mesmo gate do "Pagar" (financial.update); canceladas ficam de fora.
 const dueDateTarget = ref<CommissionReportItem | null>(null)
 const dueDateOpen = computed({
@@ -333,11 +332,12 @@ const dueDateOpen = computed({
 function canEditDueDate(item: CommissionReportItem) {
   return canUpdate.value && item.status !== 'cancelled'
 }
-async function onDueDateSaved() {
+async function onListDueDateSaved() {
   await refreshListSafe()
   if (detailOpen.value && detailRequestedId.value) await openDetail({ id: detailRequestedId.value })
 }
 
+// Refresh pós-mutação: a operação já foi feita; falha ao recarregar só avisa, nunca vira "Erro ao ...".
 async function refreshListSafe() {
   try {
     await softRefresh()
@@ -829,7 +829,7 @@ async function exportReport(format: 'csv' | 'pdf') {
     :commission-id="dueDateTarget?.id ?? ''"
     :due-date="dueDateTarget?.due_date_is_stored === false ? null : dueDateTarget?.due_date"
     :reference-date="dueDateTarget?.reference_date"
-    @saved="onDueDateSaved"
+    @saved="onListDueDateSaved"
   />
 
   <ReportsCommissionsDetailSlideover

@@ -13,7 +13,6 @@ vi.mock('stripe', () => ({ default: class {} }))
 installNitroGlobals()
 await installServerUtilsGlobals()
 
-
 type Row = Record<string, unknown>
 const cookies = { 'sb-access-token': 'tok' }
 const range = { dateFrom: '2026-03-01', dateTo: '2026-03-31' }

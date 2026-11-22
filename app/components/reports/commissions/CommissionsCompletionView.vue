@@ -197,7 +197,9 @@ const page = ref(1)
 const pageSize = ref(20)
 const pagedItems = computed(() => items.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 // Nova carga ou nova ordenação: volta à primeira página; tamanho de página menor: nunca fica numa página inexistente.
-watch([items, pageSize], () => { page.value = 1 })
+watch([items, pageSize], () => {
+  page.value = 1
+})
 
 function rowItem(row: { original: unknown }): CompletionReportItem {
   return row.original as CompletionReportItem
@@ -296,31 +298,56 @@ async function exportReport(format: 'csv' | 'pdf') {
             <p class="mb-1 text-xs font-medium text-muted">
               Funcionário
             </p>
-            <UiTagFilter v-model="selectedEmployees" :options="employeeOptions" placeholder="Selecionar" class="w-full" />
+            <UiTagFilter
+              v-model="selectedEmployees"
+              :options="employeeOptions"
+              placeholder="Selecionar"
+              class="w-full"
+            />
           </div>
           <div>
             <p class="mb-1 text-xs font-medium text-muted">
               Status da OS
             </p>
-            <UiTagFilter v-model="orderStatus" :options="orderStatusOptions" placeholder="Todos" class="w-full" />
+            <UiTagFilter
+              v-model="orderStatus"
+              :options="orderStatusOptions"
+              placeholder="Todos"
+              class="w-full"
+            />
           </div>
           <div>
             <p class="mb-1 text-xs font-medium text-muted">
               Pagamento da OS
             </p>
-            <UiTagFilter v-model="paymentStatus" :options="paymentStatusOptions" placeholder="Todos" class="w-full" />
+            <UiTagFilter
+              v-model="paymentStatus"
+              :options="paymentStatusOptions"
+              placeholder="Todos"
+              class="w-full"
+            />
           </div>
           <div>
             <p class="mb-1 text-xs font-medium text-muted">
               Forma de pagamento da OS
             </p>
-            <UiTagFilter v-model="paymentMethods" :options="paymentMethodOptions" placeholder="Todas" class="w-full" />
+            <UiTagFilter
+              v-model="paymentMethods"
+              :options="paymentMethodOptions"
+              placeholder="Todas"
+              class="w-full"
+            />
           </div>
           <div class="sm:col-span-1 lg:col-span-2">
             <p class="mb-1 text-xs font-medium text-muted">
               Situação da comissão
             </p>
-            <USelect v-model="launchState" :items="launchStateItems" value-key="value" class="w-full" />
+            <USelect
+              v-model="launchState"
+              :items="launchStateItems"
+              value-key="value"
+              class="w-full"
+            />
           </div>
         </div>
       </div>
@@ -453,7 +480,13 @@ async function exportReport(format: 'csv' | 'pdf') {
             v-if="rowItem(row).noEntitlement"
             text="Há comissão lançada para este funcionário, mas as regras vigentes não calculam direito (regra removida ou funcionário inativo)."
           >
-            <UBadge color="warning" variant="subtle" size="sm" label="Sem direito calculado" leading-icon="i-lucide-triangle-alert" />
+            <UBadge
+              color="warning"
+              variant="subtle"
+              size="sm"
+              label="Sem direito calculado"
+              leading-icon="i-lucide-triangle-alert"
+            />
           </UTooltip>
         </div>
       </template>
