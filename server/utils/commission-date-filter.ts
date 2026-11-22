@@ -3,15 +3,16 @@
 //  - completion: data de conclusão da OS (completion_date; legado sem ela e OS ainda não finalizada usam a entrada;
 //    bônus sem OS: reference_date). Mesma base da Receita bruta da Visão Geral. Deixou de ser o padrão (decisão do responsável, 2026-11-21).
 //  - entry: data de entrada da OS (bônus sem OS: reference_date, como antes).
-//  - generation: reference_date do registro (todos: comissões com/sem OS e bônus).
+//  - due (canônico) / generation (alias legado, antes "Referência"): VIGÊNCIA efetiva do registro = COALESCE(due_date, reference_date)
+//    (todos: comissões com/sem OS e bônus; bônus e legado sem backfill caem em reference_date).
 //  - payment: PADRÃO (decisão do responsável, 2026-11-21; valor ausente/inválido cai aqui). HÍBRIDO: pago = dia do
 //    payment_date (BRT); pendente = data de conclusão da OS (fallback entrada; bônus: reference_date), como em 'completion'.
 //    Cancelados e pagos legados sem payment_date ficam fora (P6-F1). Não existe mais o grupo "pendentes sem data" (substitui BL-24 / D8 B).
 import { dayKeyBRT } from '../../lib/utils/brazil-time'
 
-export type CommissionDateField = 'completion' | 'entry' | 'generation' | 'payment'
+export type CommissionDateField = 'completion' | 'entry' | 'generation' | 'due' | 'payment'
 
-const FIELDS: readonly string[] = ['completion', 'entry', 'generation', 'payment']
+const FIELDS: readonly string[] = ['completion', 'entry', 'generation', 'due', 'payment']
 const FINISHED_STATUSES: readonly string[] = ['completed', 'invoiced', 'delivered']
 
 export function normalizeCommissionDateField(value: unknown): CommissionDateField {
@@ -20,9 +21,15 @@ export function normalizeCommissionDateField(value: unknown): CommissionDateFiel
 
 interface DateRecord {
   reference_date?: string | null
+  due_date?: string | null
   payment_date?: string | null
   status?: string | null
   record_type?: string | null
+}
+
+/** Vigência efetiva da comissão: due_date gravada ou, na falta, reference_date. */
+export function commissionEffectiveDue(record: { due_date?: string | null, reference_date?: string | null } | null | undefined): string | null {
+  return toDay(record?.due_date || record?.reference_date)
 }
 
 // Chave de dia BRT ('YYYY-MM-DD' legado passa direto; ISO vira o dia em Brasília). PR-15a.
@@ -59,8 +66,8 @@ export function matchesCommissionDateField(
     if (status === 'paid') day = toDay(record?.payment_date)
     else if (status === 'pending') day = String(record?.record_type || '') === 'bonus' ? toDay(record?.reference_date) : commissionOrderDay(order)
     else day = null
-  } else if (field === 'generation') {
-    day = toDay(record?.reference_date)
+  } else if (field === 'generation' || field === 'due') {
+    day = commissionEffectiveDue(record)
   } else if (field === 'entry') {
     day = String(record?.record_type || '') === 'bonus' ? toDay(record?.reference_date) : toDay(order?.entry_date)
   } else {
@@ -83,6 +90,6 @@ export function commissionSortDate(
   if (field === 'payment' || field === 'completion') {
     return commissionOrderDay({ entry_date: record?.order_entry_date, completion_date: record?.order_completion_date, status: record?.order_status }) || String(record?.reference_date || '')
   }
-  if (field === 'generation') return String(record?.reference_date || '')
+  if (field === 'generation' || field === 'due') return commissionEffectiveDue(record) || ''
   return String(record?.order_entry_date || record?.reference_date || '')
 }

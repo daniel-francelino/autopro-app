@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { formatPaymentDate } from '~/utils/payment-date'
+import CommissionDueDateEditor from '~/components/reports/commissions/CommissionDueDateEditor.vue'
 import CommissionStatusChip from '~/components/reports/commissions/CommissionStatusChip.vue'
 import { formatPaymentMethodLabel } from '~/utils/report-debtors'
 import {
@@ -28,6 +29,8 @@ export interface CommissionDetailData {
   amount: number
   status: string
   referenceDate: string | null
+  dueDate?: string | null
+  dueDateIsStored?: boolean
   paymentDate: string | null
   description: string | null
   employee: {
@@ -100,6 +103,7 @@ defineEmits<{
   'pay': [id: string]
   'delete': [id: string]
   'open-detail': [id: string]
+  'due-date-saved': [id: string]
   'retry': []
 }>()
 
@@ -240,8 +244,16 @@ const showFooter = computed(() => !!props.data && !props.loading && !props.error
             </div>
             <div class="flex flex-col items-end gap-1">
               <CommissionStatusChip :status="props.data.status" />
-              <p class="text-xs text-muted">
-                Referência: <span class="font-medium text-highlighted">{{ formatDate(props.data.referenceDate) }}</span>
+              <CommissionDueDateEditor
+                :commission-id="props.data.id"
+                :due-date="props.data.dueDateIsStored === false ? null : props.data.dueDate"
+                :reference-date="props.data.dueDate || props.data.referenceDate"
+                :can-edit="props.canUpdate && props.data.status !== 'cancelled'"
+                value-class="font-medium text-highlighted"
+                @saved="$emit('due-date-saved', props.data!.id)"
+              />
+              <p class="text-xs text-muted" title="Data de referência do registro (não define a vigência)">
+                Data de referência: <span class="font-medium text-highlighted">{{ formatDate(props.data.referenceDate) }}</span>
               </p>
               <p class="text-xs text-muted">
                 Pagamento: <span class="font-medium text-highlighted">{{ formatPaymentDate(props.data.paymentDate) }}</span>

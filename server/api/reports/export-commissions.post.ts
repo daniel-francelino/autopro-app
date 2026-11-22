@@ -6,7 +6,7 @@ import { resolveOrganizationId } from '../../utils/organization'
 import { buildReportDownloadData, defineReportExportHandler } from '../../utils/report-export'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
 import { parseDateRange, formatCurrency, formatOptionalDate, formatStatusLabel, normalizeReportStatus, normalizeStatusFilters, qArr, sortFactor, toNumber, matchesPaymentMethodFilter } from '../../utils/report-helpers'
-import { matchesCommissionDateField, normalizeCommissionDateField, commissionSortDate } from '../../utils/commission-date-filter'
+import { matchesCommissionDateField, normalizeCommissionDateField, commissionSortDate, commissionEffectiveDue } from '../../utils/commission-date-filter'
 import { BUSINESS_TIME_ZONE } from '../../../lib/utils/brazil-time'
 import type { EmployeeNameRecord, CommissionExportOrderRecord } from '../../types/reports'
 
@@ -20,6 +20,7 @@ interface EmployeeFinancialRecord {
   service_order_id?: string | null
   reference_date?: string | null
   payment_date?: string | null
+  due_date?: string | null
   amount?: number | string | null
   status?: string | null
   record_type?: string | null
@@ -55,7 +56,7 @@ export default defineReportExportHandler('export-commissions', async (event) => 
 
   const { dateFrom, dateTo } = parseDateRange(body?.dateFrom, body?.dateTo)
   const dateField = normalizeCommissionDateField(body?.dateField)
-  const dateFieldLabel = { completion: 'Conclusão da OS', entry: 'Entrada da OS', generation: 'Geração', payment: 'Pagamento' }[dateField]
+  const dateFieldLabel = { completion: 'Conclusão da OS', entry: 'Entrada da OS', generation: 'Vigência', due: 'Vigência', payment: 'Pagamento' }[dateField]
   const employeeIds = Array.isArray(body?.employeeIds)
     ? body.employeeIds.map((value: unknown) => String(value)).filter(Boolean)
     : []
@@ -184,7 +185,7 @@ export default defineReportExportHandler('export-commissions', async (event) => 
   const columns = [
     { header: 'FUNC.', widthRatio: 0.17 },
     { header: 'OS', widthRatio: 0.16 },
-    { header: 'REF. PGTO', widthRatio: 0.1 },
+    { header: 'VIGÊNCIA', widthRatio: 0.1 },
     { header: 'ST. OS', widthRatio: 0.09 },
     { header: 'ENT. OS', widthRatio: 0.09 },
     { header: 'VALOR', widthRatio: 0.09, align: 'right' as const },
@@ -196,7 +197,7 @@ export default defineReportExportHandler('export-commissions', async (event) => 
   const dataRows = items.map(record => [
     String(record.employee_name || 'Desconhecido'),
     record.order_number ? String(record.order_number) : '-',
-    formatOptionalDate(record.reference_date),
+    formatOptionalDate(commissionEffectiveDue(record)),
     formatStatusLabel(record.order_status),
     formatOptionalDate(record.order_entry_date || record.reference_date),
     formatCurrency(record.amount),

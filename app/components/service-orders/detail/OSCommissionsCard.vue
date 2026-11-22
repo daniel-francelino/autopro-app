@@ -5,6 +5,7 @@ import type {
 } from '~/types/service-orders'
 import { formatCurrency } from '~/utils/service-orders'
 import { formatPaymentDate } from '~/utils/payment-date'
+import CommissionDueDateEditor from '~/components/reports/commissions/CommissionDueDateEditor.vue'
 import { ActionCode } from '~/constants/action-codes'
 import { summarizeCommissionBulkResult } from '../../../../lib/utils/commission-bulk-result'
 
@@ -34,6 +35,12 @@ const employeeNameById = computed(
 function getEmployeeName(employeeId: string | null) {
   if (!employeeId) return 'Funcionário não encontrado'
   return employeeNameById.value.get(employeeId) ?? 'Funcionário não encontrado'
+}
+
+// Editar vigência: mesmo gate do "Pagar" (orders.update + financial.update; o endpoint exige financial.update);
+// a lista já traz só record_type 'commission' (sem bônus); canceladas ficam de fora.
+function canEditDueDate(commission: ServiceOrderCommission) {
+  return canPay.value && commission.status !== 'cancelled' && commission.status !== 'cancelado'
 }
 
 function isPending(commission: ServiceOrderCommission) {
@@ -156,6 +163,15 @@ async function confirmPaySingle() {
         >
           {{ commission.description }}
         </p>
+        <CommissionDueDateEditor
+          v-if="commission.due_date || canEditDueDate(commission)"
+          :commission-id="commission.id"
+          :due-date="commission.due_date"
+          :reference-date="commission.reference_date"
+          :can-edit="canEditDueDate(commission)"
+          origin="os_detail"
+          @saved="emit('paid')"
+        />
         <p v-if="commission.payment_date" class="text-xs text-muted">
           Pago em: {{ formatPaymentDate(commission.payment_date) }}
         </p>

@@ -138,6 +138,7 @@ export const OS_SOURCE_POLICIES = {
   commissionBulk: { defaultSource: 'commission_bulk', allowedSources: ['os_detail'] },
   commissionPay: { defaultSource: 'commission_report', allowedSources: ['bonus_page', 'os_detail'] },
   commissionDelete: { defaultSource: 'commission_report', allowedSources: ['os_detail'] },
+  commissionDueDate: { defaultSource: 'commission_report', allowedSources: ['os_detail'] },
   entriesBulk: { defaultSource: 'financial_bulk', allowedSources: ['financial_entries'] },
   financialEntries: { defaultSource: 'financial_entries' },
   // Agenda é a tela padrão; o card da OS pode declarar a própria origem.

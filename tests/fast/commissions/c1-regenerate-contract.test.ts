@@ -31,6 +31,6 @@ describe('C1: contrato estornar e regerar', () => {
     expect(post).toBeGreaterThan(del)
     expect(src).toMatch(/\/api\/reports\/commissions\/\$\{id\}/)
     expect(src).toContain('Estornar e regerar')
-    expect(src).toMatch(/UTooltip[\s\S]{0,200}Define em qual período/)
+    expect(src).toMatch(/UTooltip[\s\S]{0,200}Data de referência do novo registro[\s\S]{0,40}NÃO altera a vigência/)
   })
 })

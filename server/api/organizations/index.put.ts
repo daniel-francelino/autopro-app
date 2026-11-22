@@ -3,11 +3,18 @@ import { requireAuthUser } from '../../utils/require-auth'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { recordAudit } from '../../utils/audit/record'
+import { isCommissionDueMode, isValidCommissionDueDay, isValidCommissionDueDays } from '../../../lib/utils/commission-due-date'
 
 const COMMISSION_RELEASE_MODES = ['proportional', 'full']
 
 // Configurações que alteram o comportamento do sistema e por isso são auditadas.
-const AUDITED_FIELDS = ['commission_release_mode', 'auto_create_appointment'] as const
+const AUDITED_FIELDS = [
+  'commission_release_mode',
+  'auto_create_appointment',
+  'commission_due_mode',
+  'commission_due_day',
+  'commission_due_days'
+] as const
 
 // Coluna booleana ausente/nula equivale a false.
 function normalizeAudited(field: string, value: unknown) {
@@ -45,7 +52,10 @@ export default defineEventHandler(async (event) => {
     'initial_service_order_number',
     'notes',
     'commission_release_mode',
-    'auto_create_appointment'
+    'auto_create_appointment',
+    'commission_due_mode',
+    'commission_due_day',
+    'commission_due_days'
   ]
 
   const updates: Record<string, unknown> = {}
@@ -60,6 +70,16 @@ export default defineEventHandler(async (event) => {
     && !COMMISSION_RELEASE_MODES.includes(updates.commission_release_mode as string)
   ) {
     throw createError({ statusCode: 400, statusMessage: 'Modo de liberação de comissão inválido' })
+  }
+
+  if (updates.commission_due_mode !== undefined && !isCommissionDueMode(updates.commission_due_mode)) {
+    throw createError({ statusCode: 400, statusMessage: 'Regra de vigência da comissão inválida' })
+  }
+  if (updates.commission_due_day !== undefined && !isValidCommissionDueDay(updates.commission_due_day)) {
+    throw createError({ statusCode: 400, statusMessage: 'Dia de vigência da comissão inválido (use um inteiro de 1 a 28)' })
+  }
+  if (updates.commission_due_days !== undefined && !isValidCommissionDueDays(updates.commission_due_days)) {
+    throw createError({ statusCode: 400, statusMessage: 'Prazo de vigência da comissão inválido (use um inteiro de 1 a 365 dias)' })
   }
 
   if (

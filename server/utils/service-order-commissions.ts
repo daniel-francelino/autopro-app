@@ -11,6 +11,14 @@ import {
   type CommissionManualAdjustmentLogEntry,
   type CommissionOverrideAction
 } from '../../lib/utils/employee-commission-engine'
+import { dayKeyBRT } from '../../lib/utils/brazil-time'
+import {
+  computeCommissionDueDate,
+  isCommissionDueMode,
+  isValidCommissionDueDay,
+  isValidCommissionDueDays,
+  type CommissionDueRule
+} from '../../lib/utils/commission-due-date'
 import {
   resolveEmployeeCommissionRulesForEmployees,
   resolveCommissionPlanRules,
@@ -133,6 +141,34 @@ function isMissingCommissionSnapshotColumn(error: { message?: string } | null | 
     'commission_rule_name',
     'commission_amount_snapshot'
   ].some(column => message.includes(`'${column}'`) || message.includes(`"${column}"`))
+}
+
+function isMissingDueDateColumn(error: { message?: string } | null | undefined) {
+  const message = String(error?.message || '')
+  return message.includes('\'due_date\'') || message.includes('"due_date"') || message.includes('employee_financial_records.due_date')
+}
+
+/**
+ * Lê a regra de vigência da organização (1 leitura por geração). Tolerante: coluna ausente (migration 124 não aplicada),
+ * erro de leitura ou valores inválidos => null (comissão nasce sem due_date, sem erro).
+ */
+async function loadCommissionDueRule(supabase: SupabaseClient, organizationId: string): Promise<CommissionDueRule | null> {
+  try {
+    const { data, error } = await supabase
+      .from('organizations')
+      .select('commission_due_mode, commission_due_day, commission_due_days')
+      .eq('id', organizationId)
+      .maybeSingle()
+    if (error || !data) return null
+    const row = data as { commission_due_mode?: unknown, commission_due_day?: unknown, commission_due_days?: unknown }
+    if (!isCommissionDueMode(row.commission_due_mode)) return null
+    const day = Number(row.commission_due_day)
+    const days = Number(row.commission_due_days)
+    if (!isValidCommissionDueDay(day) || !isValidCommissionDueDays(days)) return null
+    return { mode: row.commission_due_mode, day, days }
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -667,7 +703,44 @@ export async function releaseServiceOrderCommissions({
   const recalculationLogEntries: CommissionManualAdjustmentLogEntry[] = []
   const recalcSummaries: { employee_id: string, employee_name: string | null, before: { amount: number | null }, after: { amount: number | null }, removed: { id: string, amount: number | null }[] }[] = []
 
-  async function insertCommissionRecord(entitlement: EmployeeEntitlement, amount: number) {
+  // Recálculo manual herda a vigência dos pendentes que serão removidos (a MENOR). Leitura tolerante: coluna ausente/erro => null.
+  async function loadInheritedDueDate(pendingIds: string[]): Promise<string | null> {
+    if (!pendingIds.length) return null
+    try {
+      const { data, error } = await supabase
+        .from('employee_financial_records')
+        .select('id, due_date')
+        .eq('organization_id', organizationId)
+        .in('id', pendingIds)
+      if (error || !data) return null
+      const dates = (data as Array<{ due_date?: string | null }>)
+        .map(row => (typeof row.due_date === 'string' ? row.due_date.slice(0, 10) : null))
+        .filter((value): value is string => Boolean(value))
+        .sort()
+      return dates[0] ?? null
+    } catch {
+      return null
+    }
+  }
+
+  // Vigência (due_date): regra da org lida uma única vez por geração (lazy: só se houver insert); evento = conclusão da OS
+  // (BRT), ou o dia da geração (BRT) quando a OS ainda não tem completion_date. Passado é aceito.
+  let dueRulePromise: Promise<CommissionDueRule | null> | null = null
+  async function resolveGeneratedDueDate(): Promise<string | null> {
+    dueRulePromise = dueRulePromise ?? loadCommissionDueRule(supabase, organizationId)
+    const rule = await dueRulePromise
+    if (!rule) return null
+    try {
+      const eventDay = dayKeyBRT(order.completion_date as string | null | undefined) ?? dayKeyBRT(new Date())
+      return eventDay ? computeCommissionDueDate(rule, eventDay) : null
+    } catch {
+      return null
+    }
+  }
+
+  // inheritedDueDate: menor due_date dos pendentes que o recálculo manual está substituindo (undefined/null = calcular pela regra).
+  async function insertCommissionRecord(entitlement: EmployeeEntitlement, amount: number, inheritedDueDate?: string | null) {
+    const dueDate = inheritedDueDate || await resolveGeneratedDueDate()
     const basePayload = {
       organization_id: organizationId,
       employee_id: entitlement.employeeId,
@@ -700,16 +773,29 @@ export async function releaseServiceOrderCommissions({
       commission_amount_snapshot: entitlement.commissionAmountSnapshot
     }
 
+    const duePayload = dueDate ? { due_date: dueDate } : {}
+
     let { data: commissionRecord, error: commissionError } = await supabase
       .from('employee_financial_records')
-      .insert({ ...basePayload, ...snapshotPayload })
+      .insert({ ...basePayload, ...duePayload, ...snapshotPayload })
       .select()
       .single()
+
+    // Coluna due_date ausente (migration 125 não aplicada): reinsere sem a vigência.
+    let withDue = Object.keys(duePayload).length > 0
+    if (commissionError && withDue && isMissingDueDateColumn(commissionError)) {
+      withDue = false
+      ;({ data: commissionRecord, error: commissionError } = await supabase
+        .from('employee_financial_records')
+        .insert({ ...basePayload, ...snapshotPayload })
+        .select()
+        .single())
+    }
 
     if (commissionError && isMissingCommissionSnapshotColumn(commissionError)) {
       ({ data: commissionRecord, error: commissionError } = await supabase
         .from('employee_financial_records')
-        .insert(basePayload)
+        .insert(withDue ? { ...basePayload, ...duePayload } : basePayload)
         .select()
         .single())
     }
@@ -770,7 +856,7 @@ export async function releaseServiceOrderCommissions({
         if (!employeeId && pendingRecords.length === 0 && released < 0.01 && existingSum < 0.01) continue
 
         if (released >= 0.01) {
-          await insertCommissionRecord(entitlement, released)
+          await insertCommissionRecord(entitlement, released, await loadInheritedDueDate(pendingRecords.map(record => record.id)))
         }
 
         const leftoverIds: string[] = []

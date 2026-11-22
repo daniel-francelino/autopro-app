@@ -321,6 +321,9 @@ export default defineEventHandler(async (event) => {
         amount: roundMoney(toNumber(commission.amount, 0)),
         status: normalizeReportStatus(commission.status),
         referenceDate: commission.reference_date || commission.date || null,
+        // Vigência efetiva; tolera coluna due_date ausente (cai na referência).
+        dueDate: commission.due_date || commission.reference_date || commission.date || null,
+        dueDateIsStored: !!commission.due_date,
         paymentDate: commission.payment_date || null,
         description: commission.description || null,
         employee: {

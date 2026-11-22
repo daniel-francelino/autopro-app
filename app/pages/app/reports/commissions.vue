@@ -49,19 +49,19 @@ const paymentMethods = paymentMethodFilters
 const commissionStatus = useReportQueryParam('commissionStatus', [] as string[])
 const recordType = useReportQueryParam('recordType', [] as string[])
 
-// Card "Pendentes há +45 dias": alterna a lista entre só pendentes e o filtro de status anterior.
+// Card "Vencidas há +45 dias": alterna a lista entre só pendentes e o filtro de status anterior.
 const pendingOnlyActive = computed(() => commissionStatus.value.length === 1 && commissionStatus.value[0] === 'pending')
 function togglePendingOnly() {
   commissionStatus.value = pendingOnlyActive.value ? [] : ['pending']
 }
 
 // Pagination / sorting
-const sortByParam = useReportQueryParam<string>('sortBy', 'reference_date')
+const sortByParam = useReportQueryParam<string>('sortBy', 'due_date')
 const sortOrderParam = useReportQueryParam<string>('sortOrder', 'desc')
 const sorting = computed<SortingState>({
   get: () => [{ id: sortByParam.value, desc: sortOrderParam.value !== 'asc' }],
   set: (val) => {
-    sortByParam.value = val[0]?.id ?? 'reference_date'
+    sortByParam.value = val[0]?.id ?? 'due_date'
     sortOrderParam.value = val[0]?.desc === false ? 'asc' : 'desc'
   }
 })
@@ -69,6 +69,7 @@ const sorting = computed<SortingState>({
 const sortByMap: Record<string, string> = {
   employee_name: 'employee',
   order_number: 'order',
+  due_date: 'date',
   reference_date: 'date',
   amount: 'amount',
   status_col: 'status'
@@ -168,14 +169,14 @@ watch(
 const canUpdate = computed(() => can(ActionCode.FINANCIAL_UPDATE))
 const canDelete = computed(() => can(ActionCode.FINANCIAL_DELETE))
 
-// Destaca a coluna de referência quando o período é filtrado pela referência da comissão.
-function dateFieldHighlight(field: string) {
-  return dateField.value === field ? { class: { th: 'text-primary', td: 'font-semibold text-highlighted' } } : undefined
+// Destaca a coluna Vigência quando o período é filtrado pela vigência (due/generation).
+function dateFieldHighlight(fields: string[]) {
+  return fields.includes(dateField.value) ? { class: { th: 'text-primary', td: 'font-semibold text-highlighted' } } : undefined
 }
 
 const columns = computed(() => [
   ...(canUpdate.value ? [{ id: 'select', header: '', enableSorting: false }] : []),
-  { accessorKey: 'reference_date', header: 'Referência', meta: dateFieldHighlight('generation') },
+  { accessorKey: 'due_date', header: 'Vigência', meta: dateFieldHighlight(['due', 'generation']) },
   { accessorKey: 'order_number', header: 'OS', meta: { class: { th: 'min-w-[150px]', td: 'min-w-[150px] whitespace-nowrap' } } },
   { id: 'order_status_col', header: 'Status da OS', enableSorting: false },
   { accessorKey: 'amount', header: 'Comissão' },
@@ -291,6 +292,11 @@ async function openDetail(row: { id: string }) {
   } finally {
     if (detailRequestedId.value === row.id) detailLoading.value = false
   }
+}
+
+// Vigência editada no painel: recarrega o detalhe aberto e a lista (sem valor antigo na tela).
+async function onDueDateSaved(id: string) {
+  await Promise.all([openDetail({ id }), refreshListSafe()])
 }
 
 function closeDetail() {
@@ -696,8 +702,13 @@ async function exportReport(format: 'csv' | 'pdf') {
             </div>
           </template>
 
-          <template #reference_date-cell="{ row }">
-            {{ formatDate(rowItem(row).reference_date) }}
+          <template #due_date-cell="{ row }">
+            <span
+              :title="rowItem(row).due_date_is_stored === false ? 'Sem vigência gravada; mostrando a data de referência' : undefined"
+              :class="rowItem(row).due_date_is_stored === false ? 'cursor-help underline decoration-dotted decoration-muted underline-offset-4' : ''"
+            >
+              {{ formatDate(rowItem(row).due_date || rowItem(row).reference_date) }}
+            </span>
           </template>
 
           <template #payment_date-cell="{ row }">
@@ -770,6 +781,7 @@ async function exportReport(format: 'csv' | 'pdf') {
     @pay="payFromDetail"
     @delete="deleteFromDetail"
     @open-detail="id => openDetail({ id })"
+    @due-date-saved="onDueDateSaved"
     @retry="detailRequestedId && openDetail({ id: detailRequestedId })"
   />
 

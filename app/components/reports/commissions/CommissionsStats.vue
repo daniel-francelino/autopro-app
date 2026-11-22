@@ -32,7 +32,7 @@ const props = defineProps<{
   }
   byEmployee?: Array<{ name: string, total: number, paid: number, pending: number, pendingCompleted?: number }>
   dateField?: string
-  // true quando a lista já está filtrada só por pendentes (card "+45 dias" ativo).
+  // true quando a lista já está filtrada só por pendentes (card "Vencidas há +45 dias" ativo).
   pendingFilterActive?: boolean
 }>()
 
@@ -62,7 +62,7 @@ const unlaunched = computed(() => props.summary.unlaunched ?? null)
 const PAID_BASE_LABELS: Record<string, string> = {
   completion: 'pago de OS concluídas no período (conclusão da OS)',
   entry: 'pago de OS com entrada no período (entrada da OS)',
-  generation: 'pago de comissões com referência no período',
+  generation: 'pago de comissões com vigência no período',
   payment: 'pago no período selecionado'
 }
 const paidBaseLabel = computed(() => PAID_BASE_LABELS[props.dateField ?? 'payment'] ?? PAID_BASE_LABELS.payment)
@@ -115,7 +115,7 @@ const stats = computed(() => {
         : 'Comissões já lançadas e ainda não pagas, dentro do período filtrado.',
       details: [
         { label: 'Quantidade', value: String(pendingCard.value.count) },
-        { label: `Há +${OLD_COMMISSION_THRESHOLD_DAYS} dias`, note: plural(pendingCard.value.overdue.count, 'comissão', 'comissões'), value: formatCurrency(pendingCard.value.overdue.total) },
+        { label: `Vencidas há +${OLD_COMMISSION_THRESHOLD_DAYS} dias`, note: plural(pendingCard.value.overdue.count, 'comissão', 'comissões'), value: formatCurrency(pendingCard.value.overdue.total) },
         { label: 'Recentes', value: formatCurrency(pendingNoOverdue) },
         ...topEmployees('pending')
       ] as Detail[]
@@ -141,9 +141,9 @@ const stats = computed(() => {
           }]
         : []),
     {
-      group: 'A lançar (estimativa)', clickable: true, label: `Pendentes há +${OLD_COMMISSION_THRESHOLD_DAYS} dias`, value: formatCurrency(overdue.value.total), icon: 'i-lucide-alarm-clock', color: 'text-error', bg: 'bg-error/10',
+      group: 'A lançar (estimativa)', clickable: true, label: `Vencidas há +${OLD_COMMISSION_THRESHOLD_DAYS} dias`, value: formatCurrency(overdue.value.total), icon: 'i-lucide-alarm-clock', color: 'text-error', bg: 'bg-error/10',
       description: plural(overdue.value.count, 'comissão', 'comissões'),
-      hint: `Parte dos pendentes do período com data de referência há mais de ${OLD_COMMISSION_THRESHOLD_DAYS} dias. Clique para listar só as pendentes na tabela (clique de novo para limpar).`,
+      hint: `Pendentes do período cuja data de vigência (prazo de pagamento) venceu há mais de ${OLD_COMMISSION_THRESHOLD_DAYS} dias. Comissões sem vigência gravada usam a data de referência. Clique para listar só as pendentes na tabela (clique de novo para limpar).`,
       details: [
         { label: 'Quantidade', value: String(overdue.value.count) },
         { label: 'Total pendente do período', value: formatCurrency(props.summary.totalPending ?? 0) }

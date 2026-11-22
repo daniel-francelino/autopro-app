@@ -1,9 +1,11 @@
 // Implementação de REFERÊNCIA (em memória) das RPCs SQL `report_commissions` e `report_commission_base` (migration 121).
 // Serve ao Supabase falso dos testes L2; o banco real executa o SQL (validado contra o Postgres local).
+// Migration 127: vigência efetiva = COALESCE(due_date, reference_date); item.due_date = vigência efetiva (+ due_date_is_stored);
+// 'due'/'generation' filtram e ordenam por ela; "+45 dias" (pendingOverdue / pendingCompletedOverdue) mede a vigência.
 // A lógica é o algoritmo original do endpoint /api/reports/commissions (antes de ir para o banco).
 import { dayKeyBRT } from '../../lib/utils/brazil-time'
 import { isOldCommissionReference } from '../../lib/utils/commission-aging'
-import { commissionOrderDay, commissionSortDate, matchesCommissionDateField, type CommissionDateField } from '../../server/utils/commission-date-filter'
+import { commissionEffectiveDue, commissionOrderDay, commissionSortDate, matchesCommissionDateField, type CommissionDateField } from '../../server/utils/commission-date-filter'
 import { matchesPaymentMethodFilter, normalizeReportStatus, paginate, roundMoney, sortFactor } from '../../server/utils/report-helpers'
 
 type Row = Record<string, any>
@@ -62,22 +64,27 @@ export function reportCommissionsReference(tables: Record<string, Row[]>, args: 
   const sumOf = (rows: Row[]) => rows.reduce((s, r) => s + num(r.amount), 0)
   const paid = commissionOnly.filter(r => r.status === 'paid')
   const pending = commissionOnly.filter(r => r.status === 'pending')
-  const overdue = pending.filter(r => isOldCommissionReference(r.reference_date))
+  const overdue = pending.filter(r => isOldCommissionReference(commissionEffectiveDue(r)))
+  const isCompleted = (r: Row) => ['completed', 'invoiced', 'delivered'].includes(String(ordersMap.get(String(r.service_order_id || ''))?.status ?? ''))
+  const pendingCompleted = pending.filter(isCompleted)
+  const overdueCompleted = overdue.filter(isCompleted)
 
-  const byName: Record<string, { name: string, total: number, paid: number, pending: number }> = {}
+  const byName: Record<string, { name: string, total: number, paid: number, pending: number, pendingCompleted: number }> = {}
   for (const r of commissionOnly) {
     const name = String(employeesMap.get(String(r.employee_id || ''))?.name || 'Unknown')
-    byName[name] ??= { name, total: 0, paid: 0, pending: 0 }
-    if (r.status === 'paid') { byName[name]!.paid += num(r.amount); byName[name]!.total += num(r.amount) } else if (r.status === 'pending') { byName[name]!.pending += num(r.amount); byName[name]!.total += num(r.amount) }
+    byName[name] ??= { name, total: 0, paid: 0, pending: 0, pendingCompleted: 0 }
+    if (r.status === 'paid') { byName[name]!.paid += num(r.amount); byName[name]!.total += num(r.amount) } else if (r.status === 'pending') { byName[name]!.pending += num(r.amount); byName[name]!.total += num(r.amount); if (isCompleted(r)) byName[name]!.pendingCompleted += num(r.amount) }
   }
   const byEmployee = Object.values(byName)
-    .map(e => ({ name: e.name, total: roundMoney(e.total), paid: roundMoney(e.paid), pending: roundMoney(e.pending) }))
+    .map(e => ({ name: e.name, total: roundMoney(e.total), paid: roundMoney(e.paid), pending: roundMoney(e.pending), pendingCompleted: roundMoney(e.pendingCompleted) }))
     .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
 
   const enriched = filtered.map((record) => {
     const order = record.service_order_id ? ordersMap.get(String(record.service_order_id)) : null
     return {
       ...record,
+      due_date: commissionEffectiveDue(record),
+      due_date_is_stored: record.due_date != null,
       employee_name: String(employeesMap.get(String(record.employee_id || ''))?.name || 'Unknown'),
       order_number: order?.number || 'N/A',
       order_status: order?.status || null,
@@ -107,6 +114,9 @@ export function reportCommissionsReference(tables: Record<string, Row[]>, args: 
       pending: roundMoney(sumOf(pending)),
       paidCount: paid.length,
       pendingCount: pending.length,
+      pendingCompleted: roundMoney(sumOf(pendingCompleted)),
+      pendingCompletedCount: pendingCompleted.length,
+      pendingCompletedOverdue: { count: overdueCompleted.length, total: roundMoney(sumOf(overdueCompleted)) },
       count: period.length,
       pendingOverdue: { count: overdue.length, total: roundMoney(sumOf(overdue)) },
       employeeCount: byEmployee.length,

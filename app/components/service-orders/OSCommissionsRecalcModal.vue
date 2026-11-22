@@ -267,7 +267,7 @@ async function confirm() {
         <UFormField v-if="isRegenerate" label="Data de referência da regeração" required>
           <template #hint>
             <UTooltip
-              text="Define em qual período dos relatórios o novo registro de comissão cai. Padrão: data de entrada da OS; no máximo 3 meses depois."
+              text="Data de referência do novo registro de comissão. Ela NÃO altera a vigência (prazo de pagamento), que segue a regra da empresa e a conclusão da OS. Padrão: data de entrada da OS; no máximo 3 meses depois."
               :ui="{ content: 'h-auto max-w-64 py-1.5', text: 'whitespace-normal' }"
             >
               <UIcon name="i-lucide-circle-help" class="size-4 text-dimmed" />

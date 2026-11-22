@@ -123,6 +123,8 @@ export type ServiceOrderCommission = {
   description: string | null
   payment_date: string | null
   reference_date: string | null
+  /** Vigência: data civil (YYYY-MM-DD) prevista para pagar; nula em legado/sem coluna. */
+  due_date?: string | null
 }
 
 export type ServiceOrderEmployee = {

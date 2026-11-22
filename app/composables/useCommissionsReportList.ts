@@ -7,6 +7,10 @@ export interface CommissionReportItem {
   order_status: string | null
   order_payment_status: string | null
   reference_date: string
+  /** Vigência efetiva (due_date ?? reference_date). Pode faltar antes das migrations. */
+  due_date?: string | null
+  /** false = sem vigência gravada; due_date vem da data de referência. */
+  due_date_is_stored?: boolean
   payment_date?: string | null
   amount: number
   status: string

@@ -21,7 +21,7 @@ interface CommissionSummary {
   employeeCount: number
   // Funcionários com total > 0 (base da média por funcionário).
   employeeCountWithCommission: number
-  // Comissões (sem bônus) pendentes com referência há mais de OLD_COMMISSION_THRESHOLD_DAYS dias (BRT), mesmos filtros/totais do período.
+  // Comissões (sem bônus) pendentes com VIGÊNCIA (COALESCE(due_date, reference_date)) há mais de OLD_COMMISSION_THRESHOLD_DAYS dias (BRT), mesmos filtros/totais do período.
   pendingOverdue: { count: number, total: number }
   // Contagens de comissões (sem bônus) pagas/pendentes do período, para os detalhes dos cards.
   paidCount: number
@@ -64,6 +64,7 @@ export default defineEventHandler(async (event) => {
   const query = getQuery(event)
 
   const { dateFrom, dateTo } = parseDateRange(query.dateFrom as string, query.dateTo as string)
+  // 'due' (vigência) é o valor canônico; 'generation' segue aceito como alias legado (mesma base na RPC).
   const dateField = normalizeCommissionDateField(query.dateField)
   const employeeIds = qArr(query.employeeIds as string | string[] | undefined)
   const employeeId = query.employeeId && query.employeeId !== 'all' ? String(query.employeeId) : null
@@ -149,7 +150,7 @@ export default defineEventHandler(async (event) => {
   }
 
   // "A lançar": no período por Conclusão da OS e por Pagamento (híbrido: o não pago segue a conclusão da OS; a OS ainda não tem
-  // registro de comissão, logo sem referência/pagamento). Fora disso (Entrada, Referência) não se aplica
+  // registro de comissão, logo sem referência/pagamento). Fora disso (Entrada, Vigência) não se aplica
   // e quando os filtros não a descaracterizam (status que exclui pendente, tipo sem comissão, filtros de pagamento da OS). Mesma base e mesma função da Visão Geral. Complementar:
   // se falhar, o relatório segue sem o card.
   const unlaunchedApplies = (dateField === 'completion' || dateField === 'payment')
