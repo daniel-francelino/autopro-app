@@ -1,25 +1,19 @@
-// PR-6 (US-05): seletor "Filtrar por" no relatório de comissões. Cenários DF-01..DF-20 de
-// docs/testing/comissoes-cenarios-pr6-pr12-pr13.md. Testes RED escritos antes da implementação.
+// Relatório de comissões: base de data no SERVIDOR + contrato estático do front (abas por visão).
+// Cenários DF-xx de docs/testing/comissoes-cenarios-pr6-pr12-pr13.md.
 //
-// ATUALIZAÇÃO 2026-11-21 (decisão do responsável): o padrão é 'payment' e ele é HÍBRIDO: pago = payment_date (dia BRT);
-// pendente = conclusão da OS (fallback entrada; bônus: reference_date). Sem grupo "pendentes sem data". O texto abaixo
-// sobre 'payment' e padrão 'completion' é histórico.
-// DECISÕES ADOTADAS COMO PROPOSTA (a confirmar pelo dono do produto):
-//  - Parâmetro `dateField` (query no GET, body no POST de exportação): 'completion' (padrão desde 2026-11-21, BL-22:
-//    conclusão da OS; legado sem conclusão e OS não finalizada usam a entrada), 'entry' (data de entrada da OS),
-//    'generation', 'payment'. Valor inválido / array / vazio cai em 'completion' (fallback, sem 400).
-//  - 'generation' = reference_date da comissão (registros com OS válida) / created_at (registros sem OS válida).
-//    OS-vinculadas nos fixtures têm created_at no mesmo mês de reference_date, para não amarrar a escolha.
-//  - 'payment' = payment_date. Pendentes (sem payment_date) CONTINUAM aparecendo, em qualquer período.
-//    P6-F1: SÓ pendentes sem payment_date passam; cancelados e pagos legados sem data deixam de aparecer.
-//  - Bônus (sem OS): 'entry' usa reference_date (como hoje); 'generation' usa created_at; 'payment' usa payment_date.
-//  - Comissão sem OS válida (OS soft-deleted ou service_order_id nulo): com 'generation'/'payment' usa a data própria
-//    do registro; com 'entry' NÃO coberto aqui (comportamento atual preservado; ver relatório).
+// Estado atual (plano docs/architecture/comissoes-duas-visoes-plano.md, Fase 1):
+//  - A tela NÃO tem mais o seletor "Filtrar por": a Visão 1 ("Por pagamento", padrão, view=payment) fixa dateField=payment
+//    e a Visão 2 ("Por conclusão da OS", view=completion) é uma aba com aviso "em breve" (Fase 5).
+//  - O servidor continua aceitando dateField (completion|entry|generation|due|payment) por compatibilidade; valor ausente,
+//    inválido, vazio ou array cai em 'payment' (sem 400). Os cenários de entry/generation abaixo caracterizam essa
+//    compatibilidade do servidor e saem junto com o código na Fase 6.
+//  - 'payment' é HÍBRIDO: pago = payment_date (dia BRT); pendente = conclusão da OS (fallback entrada; bônus: reference_date).
+//    Cancelados e pagos legados sem payment_date ficam fora (P6-F1). Sem grupo "pendentes sem data".
+//  - 'generation' = reference_date (alias legado de 'due' no servidor; vigência efetiva = due_date ?? reference_date).
 //  - KPI, gráfico, itens e exportação geral usam UMA função de filtro em server/utils/commission-date-filter.ts
-//    (nome/assinatura PROPOSTOS: matchesCommissionDateField / normalizeCommissionDateField).
-//  - Rota de exportação do funcionário (employees/[id]/export-commissions.post.ts) FORA DO ESCOPO desta PR
-//    (usa employee-commission-report.ts, filtra por reference_date/date/entry_date próprios).
-//  - Este arquivo caracteriza payment_date como YYYY-MM-DD; limites de fuso/ISO (PR-15a) ficam em tests/fast/commissions/pr15a-payment-date-brt.test.ts.
+//    (matchesCommissionDateField / normalizeCommissionDateField).
+//  - Rota de exportação do funcionário (employees/[id]/export-commissions.post.ts) FORA DO ESCOPO.
+//  - Este arquivo caracteriza payment_date como YYYY-MM-DD; limites de fuso/ISO ficam em tests/fast/commissions/pr15a-payment-date-brt.test.ts.
 //  - Ordenação sortBy=date segue o campo escolhido; sem data de pagamento fica por último (desc).
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeEvent, installNitroGlobals, installServerUtilsGlobals, callHandler } from '../../support/handler-harness'
@@ -290,12 +284,13 @@ describe('DF-13: UMA função de filtro compartilhada (nome/assinatura PROPOSTOS
   const MOD = '../../../server/utils/commission-date-filter'
   const load = async () => await import(/* @vite-ignore */ MOD) as any
 
-  it('relatório e exportação geral importam a mesma função de server/utils e não comparam entry_date inline', () => {
+  it('relatório e exportação geral usam o MESMO parse de filtros (server/utils/commission-report-filters), que normaliza dateField', () => {
     for (const f of ['server/api/reports/commissions.get.ts', 'server/api/reports/export-commissions.post.ts']) {
       const src = read(f)
-      expect(src, f).toMatch(/from '\.\.\/\.\.\/utils\/commission-date-filter'/)
+      expect(src, f).toMatch(/from '\.\.\/\.\.\/utils\/commission-report-filters'/)
       expect(src, f).not.toMatch(/new Date\(`\$\{order\??\.entry_date\}/)
     }
+    expect(read('server/utils/commission-report-filters.ts')).toMatch(/from '\.\/commission-date-filter'/)
   })
   it('normalizeCommissionDateField: padrão payment, inválidos caem em payment', async () => {
     const { normalizeCommissionDateField: n } = await load()
@@ -403,55 +398,83 @@ describe('DF-20: sortBy=date segue o campo escolhido', () => {
 })
 
 describe('DF-19: front (estático; sem browser)', () => {
-  it('P6-F3: seletor "Filtrar por" tem rótulo acessível', () => {
-    expect(read('app/components/reports/commissions/CommissionsFilters.vue')).toMatch(/<USelect\s+v-model="dateField"[^>]*aria-label="Filtrar por"/)
+  const page = () => read('app/pages/app/reports/commissions.vue')
+  const filters = () => read('app/components/reports/commissions/CommissionsFilters.vue')
+  const stats = () => read('app/components/reports/commissions/CommissionsStats.vue')
+
+  it('página tem abas UTabs variant="link" ligadas a `view` (useReportQueryParam("view", "payment"))', () => {
+    const src = page()
+    expect(src).toMatch(/useReportQueryParam\('view', 'payment'\)/)
+    expect(src).toMatch(/<UTabs[\s\S]*?v-model="view"[\s\S]*?variant="link"/)
+    expect([...src.matchAll(/value: '(payment|completion)' as const/g)].map(m => m[1])).toEqual(['payment', 'completion'])
+    expect(src).toContain('Por pagamento')
+    expect(src).toContain('Por conclusão da OS')
   })
-  it('CA-2: seletor oferece Pagamento (padrão), Conclusão da OS, Entrada da OS e Referência', () => {
-    const src = read('app/components/reports/commissions/CommissionsFilters.vue')
-    expect(src).toMatch(/defineModel<string>\('dateField', \{ default: 'payment' \}\)/)
-    const opts = src.match(/const dateFieldOptions = \[[\s\S]*?\r?\n\]/)?.[0] ?? ''
-    expect([...opts.matchAll(/value: '(\w+)'/g)].map(m => m[1])).toEqual(['payment', 'completion', 'entry', 'generation'])
+  it('view inválido/ausente cai em payment (normalizeCommissionView)', async () => {
+    const { normalizeCommissionView: n } = await import('../../../lib/utils/commission-view')
+    expect([undefined, null, '', 'xyz', 'PAYMENT', ['completion'], 1].map(n)).toEqual(Array(7).fill('payment'))
+    expect(['payment', 'completion'].map(n)).toEqual(['payment', 'completion'])
+    expect(page()).toMatch(/normalizeCommissionView\(viewParam\.value\)/)
   })
-  it('página não reseta Entrada/Pagamento e cai em payment para valor inválido', () => {
-    expect(read('app/pages/app/reports/commissions.vue')).toMatch(/\['completion', 'entry', 'generation', 'payment'\]\.includes\(dateField\.value\)\) dateField\.value = 'payment'/)
+  it('aba "Por conclusão da OS" renderiza CommissionsCompletionView (sem "Em breve") e não renderiza a Visão 1', () => {
+    const src = page()
+    expect(src).toMatch(/<ReportsCommissionsCompletionView\s+v-if="view === 'completion'"\s*\/>/)
+    expect(src).toMatch(/<template v-else>\s*<ReportsCommissionsFilters/)
+    expect(src).not.toContain('Em breve')
+    expect(src).not.toMatch(/<UAlert[^>]*v-if="view === 'completion'"/)
   })
-  it('CA-7: KPI Pago mostra a base usada; nota de bônus em Comissões; Custo bruto diz "vencimento"', () => {
-    const stats = read('app/components/reports/commissions/CommissionsStats.vue')
-    expect(stats).toContain('pago no período (data do pagamento); pendentes pela conclusão da OS')
-    expect(stats).toContain('pago de OS concluídas no período (conclusão da OS)')
-    expect(read('app/pages/app/reports/commissions.vue')).toMatch(/Bônus, salários e adiantamentos não entram aqui/)
-    const idx = read('app/pages/app/reports/index.vue')
-    expect(idx).toMatch(/vencimento de uma comissão paga pelo sistema é o dia do pagamento/)
-    expect(idx).not.toMatch(/pela data do pagamento\)/)
+  it('não existe o seletor "Filtrar por" nem estado dateField no front da tela', () => {
+    expect(filters()).not.toContain('Filtrar por')
+    expect(filters()).not.toMatch(/dateField/)
+    expect(page()).not.toMatch(/Filtrar por/)
+    expect(page()).not.toMatch(/dateField(?!: 'due')/) // só o valor fixo 'due' no body da exportação
+    expect(stats()).not.toMatch(/dateField|PAID_BASE_LABELS/)
   })
-  it('filtros: sem opção Orçamento no status da OS; "Filtrar por" com dica em tooltip e altura h-9', () => {
-    const src = read('app/components/reports/commissions/CommissionsFilters.vue')
-    expect(src).not.toMatch(/value: 'estimate'/)
-    expect(src).toMatch(/<UTooltip :text="dateFieldHint"/)
-    expect(src).toMatch(/<USelect[\s\S]*?:ui="\{ base: 'h-9' \}"/)
-    expect(src).not.toMatch(/<p class="mt-1 text-xs text-muted">\s*\{\{ dateFieldHint \}\}/)
+  it('exportação envia dateField fixo "due" (vigência) no corpo, igual à tela', () => {
+    const src = page()
+    const body = src.match(/'\/api\/reports\/export-commissions',[\s\S]*?body: \{[\s\S]*?\n {8}\}/)?.[0] ?? ''
+    expect(body).toContain('dateFrom')
+    expect(body).toMatch(/dateField: 'due'/)
   })
-  it('P6-F2: subtítulo da exportação tem espaço após "):"', () => {
-    expect(read('server/api/reports/export-commissions.post.ts')).toMatch(/Período \(\$\{dateFieldLabel\}\): \$\{/)
+  it('lista do relatório envia dateField fixo "due" (vigência) na query', () => {
+    expect(read('app/composables/useCommissionsReportList.ts')).toMatch(/dateField: 'due'/)
   })
-  it('useReportDateRange expõe dateField com padrão payment', () => {
+  it('período rotulado "Vigência da comissão"; Visão 1 sem filtros de OS (status, pagamento, forma de pagamento)', () => {
+    const src = filters()
+    expect(src).toMatch(/dateLabel: 'Vigência da comissão'/)
+    expect(src).not.toMatch(/Mais filtros|orderStatusFilters|paymentStatusFilters|paymentMethods|paymentMethodOptions/)
+    expect(src).toContain('v-model="commissionStatus"')
+    expect(src).toContain('v-model="recordType"')
+    const page = read('app/pages/app/reports/commissions.vue')
+    expect(page).not.toMatch(/orderStatusFilters|paymentStatusFilters|paymentMethods/)
+  })
+  it('filtros: sem opção Orçamento no status da OS', () => {
+    expect(filters()).not.toMatch(/value: 'estimate'/)
+  })
+  it('cards da Visão 1: Pagas no período, Pendentes a pagar (todos os pendentes pela vigência, D2), Funcionários/média; Total das comissões à esquerda; sem card de vencidas', () => {
+    const src = stats()
+    expect(src).toContain('label: \'Pagas no período\'')
+    expect(src).toContain('label: \'Pendentes a pagar\'')
+    expect(src).toContain('label: \'Total das comissões\'')
+    expect(src).not.toContain('label: \'Pendentes vencidas\'')
+    expect(src.indexOf('label: \'Total das comissões\'')).toBeLessThan(src.indexOf('label: \'Pagas no período\''))
+    expect(src).toContain('label: \'Funcionários\'')
+    expect(src).not.toMatch(/props.summary.pendingCompleted/)
+    expect(src).not.toMatch(/unlaunched|A lançar/)
+  })
+  it('Fase 3: subtítulo da exportação traz "Visão: Por pagamento" (sem rótulo de campo de data)', () => {
+    const src = read('server/api/reports/export-commissions.post.ts')
+    expect(src).toMatch(/Visão: \$\{VIEW_LABELS\[view\]\} \| Período: \$\{/)
+    expect(src).toMatch(/payment: 'Por pagamento'/)
+    expect(src).not.toMatch(/dateFieldLabel/)
+  })
+  it('useReportDateRange expõe dateField com padrão payment (compartilhado com outros relatórios)', () => {
     expect(read('app/composables/useReportDateRange.ts')).toMatch(/'dateField', 'payment'/)
   })
-  it('lista do relatório envia dateField na query', () => {
-    expect(read('app/composables/useCommissionsReportList.ts')).toMatch(/dateField/)
-  })
-  it('página envia dateField no corpo da exportação', () => {
-    const src = read('app/pages/app/reports/commissions.vue')
-    expect(src).toMatch(/body:\s*\{[\s\S]*dateField:[\s\S]*?\}\s*\}/)
-  })
-  it('filtros mostram o rótulo "Filtrar por" e o seletor liga a dateField', () => {
-    const src = read('app/components/reports/commissions/CommissionsFilters.vue')
-    expect(src).toContain('Filtrar por')
-    expect(src).toMatch(/dateField/)
-  })
-  it('exportação: coluna/subtítulo de data depende de dateField', () => {
+  it('exportação usa a RPC report_commissions paginada (não lê a organização inteira) e envia view', () => {
     const src = read('server/api/reports/export-commissions.post.ts')
-    expect(src).toMatch(/dateField/)
-    expect(src).toMatch(/columns[\s\S]*dateField|dateField[\s\S]*columns/)
+    expect(src).toMatch(/rpc\('report_commissions'/)
+    expect(src).not.toMatch(/fetchAllOrganizationRows|matchesCommissionDateField/)
+    expect(read('app/pages/app/reports/commissions.vue')).toMatch(/view: view\.value/)
   })
 })

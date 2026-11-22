@@ -74,8 +74,8 @@ const dateStrategyOptions = computed(() => [
     value: 'today' as const
   },
   {
-    label: 'Usar a data de referência nas comissões antigas',
-    description: `As recentes continuam com a data escolhida. As ${oldItems.value.length} antigas retroagem para a respectiva data de referência.`,
+    label: 'Usar a data de vigência nas comissões antigas',
+    description: `As recentes continuam com a data escolhida. As ${oldItems.value.length} antigas retroagem para a respectiva data de vigência.`,
     value: 'reference_date' as const
   }
 ])

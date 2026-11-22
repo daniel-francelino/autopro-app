@@ -7,19 +7,13 @@ export interface CommissionsFiltersProps {
   employeesLabel?: string
   commissionStatusLabel?: string
   recordTypeLabel?: string
-  orderStatusLabel?: string
-  paymentStatusLabel?: string
-  paymentMethodLabel?: string
 }
 
 const props = withDefaults(defineProps<CommissionsFiltersProps>(), {
-  dateLabel: 'Período',
+  dateLabel: 'Vigência da comissão',
   employeesLabel: 'Funcionários',
   commissionStatusLabel: 'Status comissão',
-  recordTypeLabel: 'Tipo',
-  orderStatusLabel: 'Status da OS',
-  paymentStatusLabel: 'Pagamento da OS',
-  paymentMethodLabel: 'Forma de pagamento'
+  recordTypeLabel: 'Tipo'
 })
 
 const dateFrom = defineModel<string>('dateFrom')
@@ -27,9 +21,6 @@ const dateTo = defineModel<string>('dateTo')
 const selectedEmployees = defineModel<string[]>('selectedEmployees', { default: () => [] })
 const commissionStatus = defineModel<string[]>('commissionStatus', { default: () => [] })
 const recordType = defineModel<string[]>('recordType', { default: () => [] })
-const orderStatusFilters = defineModel<string[]>('orderStatusFilters', { default: () => [] })
-const paymentStatusFilters = defineModel<string[]>('paymentStatusFilters', { default: () => [] })
-const paymentMethods = defineModel<string[]>('paymentMethods', { default: () => [] })
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/)
@@ -52,32 +43,6 @@ const recordTypeOptions: TagFilterOption[] = [
   { value: 'commission', label: 'Comissões', color: 'primary', icon: 'i-lucide-badge-percent' },
   { value: 'bonus', label: 'Bônus', color: 'info', icon: 'i-lucide-gift' }
 ]
-
-const orderStatusOptions: TagFilterOption[] = [
-  { value: 'open', label: 'Aberta', color: 'info', icon: 'i-lucide-circle-dot' },
-  { value: 'in_progress', label: 'Em andamento', color: 'warning', icon: 'i-lucide-wrench' },
-  { value: 'waiting_for_part', label: 'Aguard. peça', color: 'warning', icon: 'i-lucide-package-search' },
-  { value: 'completed', label: 'Concluída', color: 'success', icon: 'i-lucide-check-circle-2' },
-  { value: 'invoiced', label: 'Faturada', color: 'primary', icon: 'i-lucide-receipt' },
-  { value: 'delivered', label: 'Entregue', color: 'success', icon: 'i-lucide-truck' }
-]
-
-const paymentStatusOptions: TagFilterOption[] = [
-  { value: 'pending', label: 'Pendente', color: 'warning', icon: 'i-lucide-clock' },
-  { value: 'paid', label: 'Pago', color: 'success', icon: 'i-lucide-circle-check' },
-  { value: 'partial', label: 'Parcial', color: 'info', icon: 'i-lucide-split' }
-]
-
-const paymentMethodOptions: TagFilterOption[] = [
-  { value: 'cash', label: 'Dinheiro', color: 'neutral', icon: 'i-lucide-banknote' },
-  { value: 'pix', label: 'Pix', color: 'success', icon: 'i-lucide-zap' },
-  { value: 'credit_card', label: 'Cartão Crédito', color: 'primary', icon: 'i-lucide-credit-card' },
-  { value: 'debit_card', label: 'Cartão Débito', color: 'info', icon: 'i-lucide-credit-card' },
-  { value: 'transfer', label: 'Transferência', color: 'neutral', icon: 'i-lucide-landmark' },
-  { value: 'bank_slip', label: 'Boleto', color: 'neutral', icon: 'i-lucide-file-text' },
-  { value: 'check', label: 'Cheque', color: 'neutral', icon: 'i-lucide-receipt' },
-  { value: 'no_payment_method', label: 'Sem pagamento', color: 'error', icon: 'i-lucide-ban' }
-]
 </script>
 
 <template>
@@ -91,7 +56,7 @@ const paymentMethodOptions: TagFilterOption[] = [
       <!-- Row 1: date range -->
       <div class="col-span-2 sm:col-span-1">
         <p class="mb-1 text-xs font-medium text-muted">
-          {{ props.dateLabel }} (Pagamento)
+          {{ props.dateLabel }}
         </p>
         <UiDateRangePicker
           v-model:from="dateFrom"
@@ -137,43 +102,6 @@ const paymentMethodOptions: TagFilterOption[] = [
             v-model="recordType"
             :options="recordTypeOptions"
             placeholder="Todos"
-            class="w-full"
-          />
-        </div>
-      </div>
-
-      <!-- Row 3: OS status + payment status + payment method -->
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-3 col-span-2">
-        <div>
-          <p class="mb-1 text-xs font-medium text-muted">
-            {{ props.orderStatusLabel }}
-          </p>
-          <UiTagFilter
-            v-model="orderStatusFilters"
-            :options="orderStatusOptions"
-            placeholder="Todos"
-            class="w-full"
-          />
-        </div>
-        <div>
-          <p class="mb-1 text-xs font-medium text-muted">
-            {{ props.paymentStatusLabel }}
-          </p>
-          <UiTagFilter
-            v-model="paymentStatusFilters"
-            :options="paymentStatusOptions"
-            placeholder="Todos"
-            class="w-full"
-          />
-        </div>
-        <div>
-          <p class="mb-1 text-xs font-medium text-muted">
-            {{ props.paymentMethodLabel }}
-          </p>
-          <UiTagFilter
-            v-model="paymentMethods"
-            :options="paymentMethodOptions"
-            placeholder="Todas"
             class="w-full"
           />
         </div>

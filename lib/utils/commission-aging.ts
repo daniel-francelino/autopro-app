@@ -5,6 +5,10 @@ import { dayKeyBRT } from './brazil-time'
 // instead of silently recording it against today's competência.
 export const OLD_COMMISSION_THRESHOLD_DAYS = 45
 
+// Relatório de comissões: "vencida" = pendente com vigência (COALESCE(due_date, reference_date)) anterior a hoje (BRT),
+// ou seja, já passou do período de vigência. Enviado à RPC como p_old_days (comparação estrita: hoje - vigência > 0).
+export const OVERDUE_COMMISSION_DAYS = 0
+
 const DAY_MS = 1000 * 60 * 60 * 24
 
 function dayNumber(dayKey: string): number {

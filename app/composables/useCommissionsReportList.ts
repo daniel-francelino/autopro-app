@@ -58,13 +58,9 @@ interface CommissionsReportResponse {
 export interface CommissionsListFilters {
   dateFrom: Ref<string>
   dateTo: Ref<string>
-  dateField: Ref<string>
   selectedEmployees: Ref<string[]>
   commissionStatus: Ref<string[]>
   recordType: Ref<string[]>
-  orderStatusFilters: Ref<string[]>
-  paymentStatusFilters: Ref<string[]>
-  paymentMethods: Ref<string[]>
   sortBy: Ref<string> | ComputedRef<string>
   sortOrder: Ref<string> | ComputedRef<string>
 }
@@ -97,15 +93,13 @@ export function useCommissionsReportList(filters: CommissionsListFilters, pageSi
         query: {
           dateFrom: filters.dateFrom.value,
           dateTo: filters.dateTo.value,
-          dateField: filters.dateField.value,
+          // Visão "Por pagamento": base de data fixa (o servidor continua aceitando outros valores).
+          dateField: 'due',
           page,
           pageSize: limit,
           employeeIds: filters.selectedEmployees.value.length ? filters.selectedEmployees.value : undefined,
           status: filters.commissionStatus.value.length ? filters.commissionStatus.value : undefined,
           recordType: filters.recordType.value.length ? filters.recordType.value : undefined,
-          orderStatusFilters: filters.orderStatusFilters.value.length ? filters.orderStatusFilters.value : undefined,
-          paymentStatusFilters: filters.paymentStatusFilters.value.length ? filters.paymentStatusFilters.value : undefined,
-          paymentMethods: filters.paymentMethods.value.length ? filters.paymentMethods.value : undefined,
           sortBy: filters.sortBy.value,
           sortOrder: filters.sortOrder.value
         }
@@ -123,9 +117,8 @@ export function useCommissionsReportList(filters: CommissionsListFilters, pageSi
 
   watch(
     [
-      filters.dateFrom, filters.dateTo, filters.dateField, filters.selectedEmployees, filters.commissionStatus,
-      filters.recordType, filters.orderStatusFilters, filters.paymentStatusFilters,
-      filters.paymentMethods, filters.sortBy, filters.sortOrder
+      filters.dateFrom, filters.dateTo, filters.selectedEmployees, filters.commissionStatus,
+      filters.recordType, filters.sortBy, filters.sortOrder
     ],
     () => list.reset()
   )

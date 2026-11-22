@@ -122,8 +122,11 @@ export default defineEventHandler(async (event) => {
     }
 
     // Dia BRT (despesa, extrato, histórico) e instante gravado em payment_date.
+    // Estratégia 'reference_date' (nome mantido por compatibilidade da API): retroage para a VIGÊNCIA efetiva da
+    // comissão (due_date, ou reference_date na falta dela), sem nunca passar de hoje.
+    const vigenciaDay = dayKeyBRT((registro.due_date ?? registro.reference_date) as string | null)
     const registroDataPagamento = dateStrategy === 'reference_date'
-      ? (dayKeyBRT(registro.reference_date as string | null) || today)
+      ? (vigenciaDay && vigenciaDay <= today ? vigenciaDay : today)
       : dataPagamento
     const registroInstante = dateStrategy === 'reference_date' || chosenDay
       ? noonBRTIso(registroDataPagamento)

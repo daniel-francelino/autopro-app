@@ -45,6 +45,9 @@ export interface CommissionOrderRow {
   discount?: unknown
   total_taxes_amount?: unknown
   commission_manual_adjustments_log?: unknown
+  number?: string | null
+  payment_status?: string | null
+  payment_method?: string | null
 }
 
 /** Estado de liberação da OS (report_commission_base): modo da OS, total, recebido (parcelas pagas) e se há plano de parcelas. */
@@ -96,33 +99,50 @@ function responsibleIds(order: CommissionOrderRow): string[] {
     : []
 }
 
+export interface UnlaunchedInput {
+  orders: CommissionOrderRow[]
+  /** Já lançado (pago + pendente) por `${orderId}|${employeeId}`; vem de report_commission_base. */
+  launched: Map<string, number>
+  /** Estado de liberação por OS (modo/recebido/plano), de report_commission_base. */
+  orderStates?: Map<string, CommissionOrderState>
+  activeEmployeeIds: Set<string>
+  employeeFilter?: Set<string> | null
+}
+
+/** Linha OS x funcionário do cálculo de "a lançar" (valores brutos, sem arredondar). */
+export interface UnlaunchedRow {
+  order: CommissionOrderRow
+  orderId: string
+  employeeId: string
+  /** Direito de comissão calculado pelo motor de planos (0 = funcionário só com lançamento, sem direito calculado). */
+  entitled: number
+  /** Já lançado (pago + pendente). */
+  launched: number
+  /** max(0, direito - lançado). */
+  remaining: number
+  /** Parte do restante que o modo da OS já permite lançar agora. */
+  releasable: number
+  /** OS concluída/faturada/entregue. */
+  finished: boolean
+  /** Modo de liberação da OS (só OS finalizadas; null nas demais). */
+  releaseMode: 'full' | 'proportional' | null
+  /** true = há direito calculado; false = linha só com lançamento. */
+  hasEntitlement: boolean
+}
+
 /**
- * Comissão ainda NÃO lançada das OS dadas: direito (motor de planos, regras vigentes no mês de entrada da OS)
- * menos o já lançado (pago + pendente; cancelado ignorado; vem de report_commission_base). Usada pela Visão Geral e pelo relatório de Comissões.
- * `employeeFilter`: restringe aos funcionários informados (filtro do relatório).
+ * Miolo do "a lançar": uma linha por OS x funcionário. Cobre a UNIÃO de direitos (motor de planos) e lançamentos
+ * (`launched`): quem tem lançamento mas não tem direito calculado (regra removida, inativo) vira linha com entitled=0.
+ * `employeeFilter` restringe aos funcionários informados. Não faz fold por OS: ver foldUnlaunchedRows.
  */
-export async function computeUnlaunchedCommissions(
+export async function computeUnlaunchedRows(
   supabase: SupabaseClient,
   organizationId: string,
-  input: {
-    orders: CommissionOrderRow[]
-    /** Já lançado (pago + pendente) por `${orderId}|${employeeId}`; vem de report_commission_base. */
-    launched: Map<string, number>
-    /** Estado de liberação por OS (modo/recebido/plano), de report_commission_base. */
-    orderStates?: Map<string, CommissionOrderState>
-    activeEmployeeIds: Set<string>
-    employeeFilter?: Set<string> | null
-  }
-): Promise<UnlaunchedBreakdown> {
+  input: UnlaunchedInput
+): Promise<UnlaunchedRow[]> {
   const { orders, launched, activeEmployeeIds, employeeFilter } = input
   const orderStates = input.orderStates ?? new Map<string, CommissionOrderState>()
-  const empty: UnlaunchedBreakdown = {
-    unlaunched: 0,
-    unlaunchedOrders: 0,
-    completed: { total: 0, releasableNow: 0, awaitingReceipt: 0, orders: 0, ordersByMode: { full: 0, proportional: 0 } },
-    inProgress: { total: 0, orders: 0 }
-  }
-  if (orders.length === 0) return empty
+  if (orders.length === 0) return []
 
   const employeeIds = [...new Set(orders.flatMap(responsibleIds))].filter(id => activeEmployeeIds.has(id))
   const monthOf = (o: CommissionOrderRow) => toCommissionMonthStart(String(o.entry_date).slice(0, 10))
@@ -131,13 +151,19 @@ export async function computeUnlaunchedCommissions(
     rulesByMonth.set(referenceDate, await resolveEmployeeCommissionRulesForEmployees(supabase, organizationId, employeeIds, referenceDate))
   }))
 
+  // Lançado indexado por OS (evita varrer o mapa inteiro a cada OS).
+  const launchedByOrder = new Map<string, string[]>()
+  for (const key of launched.keys()) {
+    const sep = key.indexOf('|')
+    if (sep < 0) continue
+    const oid = key.slice(0, sep)
+    const list = launchedByOrder.get(oid)
+    if (list) list.push(key.slice(sep + 1))
+    else launchedByOrder.set(oid, [key.slice(sep + 1)])
+  }
+
   const planRulesCache = new Map<string, ResolvedCommissionRule[]>()
-  let completedTotal = 0
-  let completedReleasable = 0
-  let completedOrders = 0
-  const ordersByMode = { full: 0, proportional: 0 }
-  let inProgressTotal = 0
-  let inProgressOrders = 0
+  const rows: UnlaunchedRow[] = []
   for (const order of orders) {
     const referenceDate = monthOf(order)
     const log = Array.isArray(order.commission_manual_adjustments_log)
@@ -160,24 +186,52 @@ export async function computeUnlaunchedCommissions(
     const finished = FINISHED_STATUSES.includes(String(order.status))
     const state = orderStates.get(String(order.id))
     const ratio = finished ? commissionReleaseRatio(state) : 0
-    let orderRemaining = 0
-    let orderReleasable = 0
+    const releaseMode = finished ? (state?.mode === 'full' ? 'full' : 'proportional') : null
+    const seen = new Set<string>()
     for (const ent of entitlements) {
       if (employeeFilter && !employeeFilter.has(ent.employeeId)) continue
+      seen.add(ent.employeeId)
       const already = launched.get(`${order.id}|${ent.employeeId}`) ?? 0
       const remaining = Math.max(0, ent.totalAmount - already)
-      orderRemaining += remaining
       // Liberável agora = o que o modo da OS já permite (total x razão) menos o já lançado; o resto aguarda recebimento.
-      orderReleasable += Math.min(remaining, Math.max(0, roundMoney(Math.min(ent.totalAmount, ent.totalAmount * ratio)) - already))
+      const releasable = Math.min(remaining, Math.max(0, roundMoney(Math.min(ent.totalAmount, ent.totalAmount * ratio)) - already))
+      rows.push({ order, orderId: String(order.id), employeeId: ent.employeeId, entitled: ent.totalAmount, launched: already, remaining, releasable, finished, releaseMode, hasEntitlement: true })
     }
-    if (roundMoney(orderRemaining) <= 0) continue
-    if (finished) {
-      completedTotal += orderRemaining
-      completedReleasable += orderReleasable
+    for (const employeeId of launchedByOrder.get(String(order.id)) ?? []) {
+      if (seen.has(employeeId)) continue
+      if (employeeFilter && !employeeFilter.has(employeeId)) continue
+      const already = launched.get(`${order.id}|${employeeId}`) ?? 0
+      if (already <= 0) continue
+      rows.push({ order, orderId: String(order.id), employeeId, entitled: 0, launched: already, remaining: 0, releasable: 0, finished, releaseMode, hasEntitlement: false })
+    }
+  }
+  return rows
+}
+
+/** Fold das linhas por OS no total "a lançar" (mesma semântica histórica: OS só conta se o restante arredondado > 0). */
+export function foldUnlaunchedRows(rows: UnlaunchedRow[]): UnlaunchedBreakdown {
+  const byOrder = new Map<string, { finished: boolean, mode: 'full' | 'proportional' | null, remaining: number, releasable: number }>()
+  for (const r of rows) {
+    const cur = byOrder.get(r.orderId) ?? { finished: r.finished, mode: r.releaseMode, remaining: 0, releasable: 0 }
+    cur.remaining += r.remaining
+    cur.releasable += r.releasable
+    byOrder.set(r.orderId, cur)
+  }
+  let completedTotal = 0
+  let completedReleasable = 0
+  let completedOrders = 0
+  const ordersByMode = { full: 0, proportional: 0 }
+  let inProgressTotal = 0
+  let inProgressOrders = 0
+  for (const o of byOrder.values()) {
+    if (roundMoney(o.remaining) <= 0) continue
+    if (o.finished) {
+      completedTotal += o.remaining
+      completedReleasable += o.releasable
       completedOrders += 1
-      ordersByMode[state?.mode === 'full' ? 'full' : 'proportional'] += 1
+      ordersByMode[o.mode === 'full' ? 'full' : 'proportional'] += 1
     } else {
-      inProgressTotal += orderRemaining
+      inProgressTotal += o.remaining
       inProgressOrders += 1
     }
   }
@@ -189,6 +243,19 @@ export async function computeUnlaunchedCommissions(
     completed: { total: completed, releasableNow: releasable, awaitingReceipt: roundMoney(completed - releasable), orders: completedOrders, ordersByMode },
     inProgress: { total: roundMoney(inProgressTotal), orders: inProgressOrders }
   }
+}
+
+/**
+ * Comissão ainda NÃO lançada das OS dadas: direito (motor de planos, regras vigentes no mês de entrada da OS)
+ * menos o já lançado (pago + pendente; cancelado ignorado; vem de report_commission_base). Usada pela Visão Geral e pelo relatório de Comissões.
+ * `employeeFilter`: restringe aos funcionários informados (filtro do relatório). Fold sobre computeUnlaunchedRows.
+ */
+export async function computeUnlaunchedCommissions(
+  supabase: SupabaseClient,
+  organizationId: string,
+  input: UnlaunchedInput
+): Promise<UnlaunchedBreakdown> {
+  return foldUnlaunchedRows(await computeUnlaunchedRows(supabase, organizationId, input))
 }
 
 export interface CommissionBase {
@@ -242,7 +309,7 @@ export async function loadCommissionBase(
   }
 }
 
-const ORDER_COLUMNS = 'id, entry_date, completion_date, status, items, responsible_employees, discount, total_taxes_amount, commission_manual_adjustments_log'
+const ORDER_COLUMNS = 'id, entry_date, completion_date, status, items, responsible_employees, discount, total_taxes_amount, commission_manual_adjustments_log, number, payment_status, payment_method'
 // Lotes pequenos: o filtro `in` vai na URL e 200 UUIDs (~7,5 KB) chegam perto do limite de 8 KB do gateway.
 const ID_CHUNK = 50
 

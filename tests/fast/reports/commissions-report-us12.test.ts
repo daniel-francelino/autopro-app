@@ -13,7 +13,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeEvent, installNitroGlobals, installServerUtilsGlobals, callHandler } from '../../support/handler-harness'
 import { createFakeSupabase, type FakeSupabase } from '../../support/fake-supabase'
-import { read } from '../../support/source-scan'
 
 let fake: FakeSupabase
 const auth = { getUser: vi.fn(), refreshSession: vi.fn() }
@@ -225,27 +224,6 @@ describe('P7-09: exportação com as mesmas regras da tela', () => {
     expect(csv).toContain('101')
     expect(csv).toContain('102')
     expect(csv).not.toContain('104')
-  })
-})
-
-describe('P7-10: contrato estático front x back (CommissionsFilters.vue)', () => {
-  const src = () => read('app/components/reports/commissions/CommissionsFilters.vue')
-  const options = () => {
-    const block = /const paymentMethodOptions[^=]*=\s*\[([\s\S]*?)\n\]/.exec(src())?.[1] ?? ''
-    return [...block.matchAll(/value:\s*'([^']+)'\s*,\s*label:\s*'([^']+)'/g)].map(m => ({ value: m[1]!, label: m[2]! }))
-  }
-  const DB_VALUES = ['pix', 'cash', 'credit_card', 'debit_card', 'check', 'bank_slip', 'transfer', 'no_payment']
-
-  it('todo value de paymentMethodOptions é um valor real de service_orders.payment_method ou token de "sem pagamento"', () => {
-    const values = options().map(o => o.value)
-    expect(values.length).toBeGreaterThan(0)
-    const invalid = values.filter(v => ![...DB_VALUES, 'no_payment_method'].includes(v))
-    expect(invalid).toEqual([]) // hoje: bank_transfer nunca casa (o banco grava "transfer")
-  })
-  it('inclui Boleto (bank_slip) e Cheque (check)', () => {
-    const byValue = Object.fromEntries(options().map(o => [o.value, o.label]))
-    expect(byValue.bank_slip).toBe('Boleto')
-    expect(byValue.check).toBe('Cheque')
   })
 })
 

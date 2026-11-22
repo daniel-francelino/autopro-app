@@ -4,10 +4,10 @@ import { requireAuthUser } from '../../utils/require-auth'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
-import { parseDateRange, formatDateKey, toNumber, qArr, normalizeStatusFilters, roundMoney } from '../../utils/report-helpers'
-import { normalizeCommissionDateField } from '../../utils/commission-date-filter'
+import { toNumber, roundMoney } from '../../utils/report-helpers'
+import { parseCommissionFilters, buildReportCommissionsArgs } from '../../utils/commission-report-filters'
 import { computeUnlaunchedCommissions, fetchCommissionOrdersByIds, loadCommissionBase, type UnlaunchedBreakdown } from '../../utils/report-overview-commissions'
-import { OLD_COMMISSION_THRESHOLD_DAYS } from '../../../lib/utils/commission-aging'
+import { OVERDUE_COMMISSION_DAYS } from '../../../lib/utils/commission-aging'
 import type { EmployeeNameRecord } from '../../types/reports'
 
 interface CommissionSummary {
@@ -21,7 +21,7 @@ interface CommissionSummary {
   employeeCount: number
   // Funcionários com total > 0 (base da média por funcionário).
   employeeCountWithCommission: number
-  // Comissões (sem bônus) pendentes com VIGÊNCIA (COALESCE(due_date, reference_date)) há mais de OLD_COMMISSION_THRESHOLD_DAYS dias (BRT), mesmos filtros/totais do período.
+  // Comissões (sem bônus) pendentes com VIGÊNCIA (COALESCE(due_date, reference_date)) há mais de OVERDUE_COMMISSION_DAYS dias (BRT), mesmos filtros/totais do período.
   pendingOverdue: { count: number, total: number }
   // Contagens de comissões (sem bônus) pagas/pendentes do período, para os detalhes dos cards.
   paidCount: number
@@ -63,47 +63,14 @@ export default defineEventHandler(async (event) => {
 
   const query = getQuery(event)
 
-  const { dateFrom, dateTo } = parseDateRange(query.dateFrom as string, query.dateTo as string)
-  // 'due' (vigência) é o valor canônico; 'generation' segue aceito como alias legado (mesma base na RPC).
-  const dateField = normalizeCommissionDateField(query.dateField)
-  const employeeIds = qArr(query.employeeIds as string | string[] | undefined)
-  const employeeId = query.employeeId && query.employeeId !== 'all' ? String(query.employeeId) : null
-  // BL-14: status/recordType aceitam multiplos valores (array ou lista separada por virgula).
-  const statusFilters = normalizeStatusFilters(qArr(query.status as string | string[] | undefined).flatMap(value => String(value).split(',')).filter(value => value.trim() && value.trim() !== 'all'))
-  const orderStatusFilters = qArr(query.orderStatusFilters as string | string[] | undefined)
-  const paymentStatusFilters = qArr(query.paymentStatusFilters as string | string[] | undefined)
-  const paymentMethods = qArr(query.paymentMethods as string | string[] | undefined)
-  const recordTypes = qArr(query.recordType as string | string[] | undefined).flatMap(value => String(value).split(',')).map(value => value.trim()).filter(value => value && value !== 'all')
-  const searchTerm = String(query.searchTerm || '').trim().toLowerCase()
-  const sortBy = ['employee', 'order', 'date', 'amount', 'status'].includes(query.sortBy as string) ? String(query.sortBy) : 'date'
-  const sortOrder: 'asc' | 'desc' = query.sortOrder === 'asc' ? 'asc' : 'desc'
+  const filters = parseCommissionFilters(query)
+  const { fromKey, toKey, dateField, employeeFilterIds, statusFilters, recordTypes, orderStatusFilters, paymentStatusFilters, paymentMethods, searchTerm, sortBy, sortOrder } = filters
   const page = Math.max(1, Math.floor(toNumber(query.page, 1)))
   const pageSize = Math.min(100, Math.max(1, Math.floor(toNumber(query.pageSize, 10))))
 
-  const fromKey = dateFrom ? formatDateKey(dateFrom) : null
-  const toKey = dateTo ? formatDateKey(dateTo) : null
-  const employeeFilterIds = employeeIds.length > 0 ? employeeIds.map(String) : (employeeId ? [employeeId] : [])
-
   // Filtros, totais, gráfico e a página da lista são calculados no banco (RPC report_commissions, migration 121).
   const [{ data: rpcData, error: rpcError }, employees] = await Promise.all([
-    supabase.rpc('report_commissions', {
-      p_organization_id: organizationId,
-      p_from: fromKey,
-      p_to: toKey,
-      p_date_field: dateField,
-      p_employee_ids: employeeFilterIds,
-      p_statuses: statusFilters,
-      p_record_types: recordTypes,
-      p_order_statuses: orderStatusFilters,
-      p_payment_statuses: paymentStatusFilters,
-      p_payment_methods: paymentMethods,
-      p_search: searchTerm,
-      p_sort_by: sortBy,
-      p_sort_order: sortOrder,
-      p_page: page,
-      p_page_size: pageSize,
-      p_old_days: OLD_COMMISSION_THRESHOLD_DAYS
-    }),
+    supabase.rpc('report_commissions', buildReportCommissionsArgs(filters, organizationId, page, pageSize, OVERDUE_COMMISSION_DAYS)),
     fetchAllOrganizationRows<EmployeeNameRecord>(supabase, {
       table: 'employees',
       organizationId,

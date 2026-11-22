@@ -6,8 +6,10 @@ import type { BulkDateStrategy } from '~/components/reports/commissions/Commissi
 import type { CommissionReportItem } from '~/composables/useCommissionsReportList'
 import CommissionsBulkResultModal from '~/components/reports/commissions/CommissionsBulkResultModal.vue'
 import CommissionStatusChip from '~/components/reports/commissions/CommissionStatusChip.vue'
+import CommissionDueDateModal from '~/components/reports/commissions/CommissionDueDateModal.vue'
 import { formatPaymentDate } from '~/utils/payment-date'
 import { ActionCode } from '~/constants/action-codes'
+import { normalizeCommissionView, type CommissionView } from '../../../../lib/utils/commission-view'
 import { commissionDaysPending, isOldCommissionReference } from '../../../../lib/utils/commission-aging'
 import { getCommissionPayErrorMessage } from '../../../../lib/utils/commission-pay-error-message'
 import {
@@ -42,8 +44,22 @@ const { can } = useWorkshopPermissions()
 const toast = useToast()
 const canExport = computed(() => can(ActionCode.REPORTS_COMMISSIONS))
 
-const { dateFrom, dateTo, dateField, orderStatusFilters, paymentStatusFilters, selectedEmployees, paymentMethodFilters } = useReportDateRange()
-const paymentMethods = paymentMethodFilters
+const { dateFrom, dateTo, selectedEmployees } = useReportDateRange()
+
+// Visão do relatório: 'payment' (padrão) ou 'completion' (Por conclusão da OS). Valor inválido cai em 'payment'.
+const viewParam = useReportQueryParam('view', 'payment')
+const view = computed<CommissionView>({
+  get: () => normalizeCommissionView(viewParam.value),
+  set: (value) => { viewParam.value = normalizeCommissionView(value) }
+})
+const viewItems = [
+  { label: 'Por pagamento', value: 'payment' as const, icon: 'i-lucide-credit-card' },
+  { label: 'Por conclusão da OS', value: 'completion' as const, icon: 'i-lucide-clipboard-check' }
+]
+const viewDescription: Record<CommissionView, string> = {
+  payment: 'Comissões pela vigência (prazo de pagamento) no período: o que já foi pago e o que ainda está pendente.',
+  completion: 'Conferência das OS concluídas e do que falta lançar de comissão.'
+}
 
 // Filter state
 const commissionStatus = useReportQueryParam('commissionStatus', [] as string[])
@@ -149,19 +165,16 @@ const {
   charts,
   employees
 } = useCommissionsReportList({
-  dateFrom, dateTo, dateField, selectedEmployees, commissionStatus, recordType,
-  orderStatusFilters, paymentStatusFilters, paymentMethods, sortBy, sortOrder
+  dateFrom, dateTo, selectedEmployees, commissionStatus, recordType,
+  sortBy, sortOrder
 })
-
-// O período sempre segue o Pagamento (sem seletor); valor antigo salvo no navegador/URL volta ao padrão.
-if (dateField.value !== 'payment') dateField.value = 'payment'
 
 await loadCommissions()
 
 // The composable already resets the list itself for these same dependencies —
 // this only clears the row selection, which is page-level UI state it doesn't know about.
 watch(
-  [dateFrom, dateTo, dateField, selectedEmployees, commissionStatus, recordType, orderStatusFilters, paymentStatusFilters, paymentMethods, sortBy, sortOrder],
+  [dateFrom, dateTo, selectedEmployees, commissionStatus, recordType, sortBy, sortOrder],
   () => { selectedIds.value = [] }
 )
 
@@ -169,14 +182,9 @@ watch(
 const canUpdate = computed(() => can(ActionCode.FINANCIAL_UPDATE))
 const canDelete = computed(() => can(ActionCode.FINANCIAL_DELETE))
 
-// Destaca a coluna Vigência quando o período é filtrado pela vigência (due/generation).
-function dateFieldHighlight(fields: string[]) {
-  return fields.includes(dateField.value) ? { class: { th: 'text-primary', td: 'font-semibold text-highlighted' } } : undefined
-}
-
 const columns = computed(() => [
   ...(canUpdate.value ? [{ id: 'select', header: '', enableSorting: false }] : []),
-  { accessorKey: 'due_date', header: 'Vigência', meta: dateFieldHighlight(['due', 'generation']) },
+  { accessorKey: 'due_date', header: 'Vigência' },
   { accessorKey: 'order_number', header: 'OS', meta: { class: { th: 'min-w-[150px]', td: 'min-w-[150px] whitespace-nowrap' } } },
   { id: 'order_status_col', header: 'Status da OS', enableSorting: false },
   { accessorKey: 'amount', header: 'Comissão' },
@@ -240,9 +248,9 @@ const bulkPayItems = computed(() =>
       id: item.id,
       employeeName: item.employee_name,
       osLabel: item.order_number ? `#${item.order_number}` : null,
-      dateLabel: formatDate(item.reference_date),
+      dateLabel: formatDate(item.due_date || item.reference_date),
       amount: item.amount,
-      isOld: isOldCommission(item.reference_date)
+      isOld: isOldCommission(item.due_date || item.reference_date)
     }))
 )
 
@@ -316,6 +324,20 @@ const bulkResultLabels = computed(() => Object.fromEntries(
 ))
 
 // Refresh pós-mutação: a operação já foi feita; falha ao recarregar só avisa, nunca vira "Erro ao ...".
+// Editar vigência (modal) direto da lista: mesmo gate do "Pagar" (financial.update); canceladas ficam de fora.
+const dueDateTarget = ref<CommissionReportItem | null>(null)
+const dueDateOpen = computed({
+  get: () => dueDateTarget.value !== null,
+  set: (value: boolean) => { if (!value) dueDateTarget.value = null }
+})
+function canEditDueDate(item: CommissionReportItem) {
+  return canUpdate.value && item.status !== 'cancelled'
+}
+async function onDueDateSaved() {
+  await refreshListSafe()
+  if (detailOpen.value && detailRequestedId.value) await openDetail({ id: detailRequestedId.value })
+}
+
 async function refreshListSafe() {
   try {
     await softRefresh()
@@ -394,7 +416,7 @@ async function payCommission(id: string) {
     id: item.id,
     employeeName: item.employee_name,
     orderNumber: item.order_number ?? null,
-    referenceDate: item.reference_date,
+    referenceDate: item.due_date || item.reference_date,
     amount: item.amount
   })
 }
@@ -407,7 +429,7 @@ async function payFromDetail(id: string) {
     id: detail.id,
     employeeName: detail.employee.name,
     orderNumber: detail.order.number ?? null,
-    referenceDate: detail.referenceDate,
+    referenceDate: detail.dueDate || detail.referenceDate,
     amount: detail.amount
   })
 }
@@ -509,6 +531,8 @@ async function handleBulkDelete() {
 
 // Export
 async function exportReport(format: 'csv' | 'pdf') {
+  // A exportação da Visão 2 fica no próprio CommissionsCompletionView (filtros próprios); aqui é só a Visão 1.
+  if (view.value === 'completion') return
   exporting.value = format
   try {
     const res = await $fetch<{ success: boolean, data: { fileName: string, contentType: string, base64: string } }>(
@@ -517,15 +541,13 @@ async function exportReport(format: 'csv' | 'pdf') {
         method: 'POST',
         body: {
           format,
+          view: view.value,
+          dateField: 'due',
           dateFrom: dateFrom.value,
           dateTo: dateTo.value,
-          dateField: dateField.value,
           employeeIds: selectedEmployees.value.length ? selectedEmployees.value : undefined,
           status: commissionStatus.value.length ? commissionStatus.value : undefined,
           recordType: recordType.value.length ? recordType.value : undefined,
-          orderStatusFilters: orderStatusFilters.value.length ? orderStatusFilters.value : undefined,
-          paymentStatusFilters: paymentStatusFilters.value.length ? paymentStatusFilters.value : undefined,
-          paymentMethods: paymentMethods.value.length ? paymentMethods.value : undefined,
           sortBy: sortBy.value,
           sortOrder: sortOrder.value
         }
@@ -559,215 +581,256 @@ async function exportReport(format: 'csv' | 'pdf') {
 
     <template #body>
       <div class="space-y-4 p-4">
-        <ReportsCommissionsFilters
-          v-model:date-from="dateFrom"
-          v-model:date-to="dateTo"
-          v-model:selected-employees="selectedEmployees"
-          v-model:commission-status="commissionStatus"
-          v-model:record-type="recordType"
-          v-model:order-status-filters="orderStatusFilters"
-          v-model:payment-status-filters="paymentStatusFilters"
-          v-model:payment-methods="paymentMethods"
-          :employees="employees"
-        />
-
-        <ReportsCommissionsStats
-          :summary="summary"
-          :by-employee="charts.byEmployee"
-          :date-field="dateField"
-          :pending-filter-active="pendingOnlyActive"
-          @toggle-pending-filter="togglePendingOnly"
-        />
-
-        <ReportsCommissionsCharts
-          :by-employee="charts.byEmployee"
-          :status-distribution="charts.statusDistribution"
-        />
-
-        <div
-          v-if="hasSelection"
-          class="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm"
-        >
-          <span class="font-medium text-highlighted">
-            {{ selectedSummary.count }} {{ selectedSummary.count === 1 ? 'selecionada' : 'selecionadas' }}
-          </span>
-          <span class="text-muted">Total: <span class="font-semibold text-highlighted">{{ formatCurrency(selectedSummary.total) }}</span></span>
-          <span class="text-muted">A pagar (pendentes): <span class="font-semibold text-warning">{{ formatCurrency(selectedSummary.pending) }}</span></span>
-          <span v-if="selectedSummary.loadedCount !== selectedSummary.count" class="text-xs text-muted">
-            (soma das {{ selectedSummary.loadedCount }} linhas carregadas)
-          </span>
-          <UButton
-            label="Limpar seleção"
-            color="neutral"
+        <div class="flex items-center gap-1">
+          <UTabs
+            v-model="view"
+            :items="viewItems"
+            :content="false"
             variant="link"
-            size="xs"
-            class="ml-auto"
-            @click="selectedIds = []"
+            class="min-w-0 flex-1"
           />
+          <UTooltip
+            :text="viewDescription[view]"
+            :content="{ side: 'bottom', align: 'end' }"
+            :ui="{ content: 'h-auto max-w-xs whitespace-normal break-words py-1.5' }"
+          >
+            <UButton
+              icon="i-lucide-info"
+              color="neutral"
+              variant="ghost"
+              size="xs"
+              class="shrink-0"
+              aria-label="Sobre esta visão"
+            />
+          </UTooltip>
         </div>
 
-        <AppDataTableInfinite
-          v-model:sorting="sorting"
-          :columns="columns"
-          :data="accumulatedItems as unknown as Record<string, unknown>[]"
-          :loading="isLoading"
-          :loading-more="isLoadingMore"
-          :has-more="hasMore"
-          :total="totalFromServer"
-          empty-icon="i-lucide-badge-percent"
-          empty-title="Nenhuma comissão encontrada"
-          empty-description="Não há comissões registradas para o período selecionado."
-          @load-more="loadMore"
-        >
-          <template #toolbar-right>
+        <ReportsCommissionsCompletionView v-if="view === 'completion'" />
+
+        <template v-else>
+          <ReportsCommissionsFilters
+            v-model:date-from="dateFrom"
+            v-model:date-to="dateTo"
+            v-model:selected-employees="selectedEmployees"
+            v-model:commission-status="commissionStatus"
+            v-model:record-type="recordType"
+            :employees="employees"
+          />
+
+          <ReportsCommissionsStats
+            :summary="summary"
+            :by-employee="charts.byEmployee"
+            :pending-filter-active="pendingOnlyActive"
+            @toggle-pending-filter="togglePendingOnly"
+          />
+
+          <ReportsCommissionsCharts
+            :by-employee="charts.byEmployee"
+            :status-distribution="charts.statusDistribution"
+          />
+
+          <div
+            v-if="hasSelection"
+            class="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm"
+          >
+            <span class="font-medium text-highlighted">
+              {{ selectedSummary.count }} {{ selectedSummary.count === 1 ? 'selecionada' : 'selecionadas' }}
+            </span>
+            <span class="text-muted">Total: <span class="font-semibold text-highlighted">{{ formatCurrency(selectedSummary.total) }}</span></span>
+            <span class="text-muted">A pagar (pendentes): <span class="font-semibold text-warning">{{ formatCurrency(selectedSummary.pending) }}</span></span>
+            <span v-if="selectedSummary.loadedCount !== selectedSummary.count" class="text-xs text-muted">
+              (soma das {{ selectedSummary.loadedCount }} linhas carregadas)
+            </span>
             <UButton
-              v-if="canUpdate"
-              label="Pagar"
-              color="success"
-              icon="i-lucide-credit-card"
-              size="sm"
-              :disabled="!hasPendingSelection"
-              @click="openBulkPay"
+              label="Limpar seleção"
+              color="neutral"
+              variant="link"
+              size="xs"
+              class="ml-auto"
+              @click="selectedIds = []"
             />
-            <UButton
-              v-if="canDelete"
-              label="Excluir"
-              color="error"
-              icon="i-lucide-trash-2"
-              size="sm"
-              :disabled="!hasSelection"
-              @click="bulkDeleteOpen = true"
-            />
-            <UTooltip v-if="canExport" text="Exportar relatório">
-              <UDropdownMenu
-                :items="exportItems"
-                :content="{ align: 'end' }"
-                :ui="{ content: 'min-w-44' }"
-              >
-                <UButton
-                  icon="i-lucide-download"
-                  color="neutral"
-                  variant="outline"
-                  size="sm"
-                  square
-                  :loading="exporting !== null"
-                />
-              </UDropdownMenu>
-            </UTooltip>
-          </template>
+          </div>
 
-          <!-- Select all header -->
-          <template #select-header>
-            <UCheckbox
-              :model-value="allSelected"
-              :disabled="accumulatedItems.length === 0"
-              @update:model-value="toggleSelectAll"
-            />
-          </template>
-
-          <!-- Select row cell -->
-          <template #select-cell="{ row }">
-            <UCheckbox
-              :model-value="selectedIds.includes(rowItem(row).id)"
-              @update:model-value="toggleSelectRow(rowItem(row).id)"
-            />
-          </template>
-
-          <template #order_number-cell="{ row }">
-            <div class="flex items-center gap-2">
-              <UTooltip :text="rowItem(row).employee_name">
-                <div
-                  class="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10"
-                  :aria-label="rowItem(row).employee_name"
+          <AppDataTableInfinite
+            v-model:sorting="sorting"
+            :columns="columns"
+            :data="accumulatedItems as unknown as Record<string, unknown>[]"
+            :loading="isLoading"
+            :loading-more="isLoadingMore"
+            :has-more="hasMore"
+            :total="totalFromServer"
+            empty-icon="i-lucide-badge-percent"
+            empty-title="Nenhuma comissão encontrada"
+            empty-description="Não há comissões registradas para o período selecionado."
+            @load-more="loadMore"
+          >
+            <template #toolbar-right>
+              <UButton
+                v-if="canUpdate"
+                label="Pagar"
+                color="success"
+                icon="i-lucide-credit-card"
+                size="sm"
+                :disabled="!hasPendingSelection"
+                @click="openBulkPay"
+              />
+              <UButton
+                v-if="canDelete"
+                label="Excluir"
+                color="error"
+                icon="i-lucide-trash-2"
+                size="sm"
+                :disabled="!hasSelection"
+                @click="bulkDeleteOpen = true"
+              />
+              <UTooltip v-if="canExport" text="Exportar relatório">
+                <UDropdownMenu
+                  :items="exportItems"
+                  :content="{ align: 'end' }"
+                  :ui="{ content: 'min-w-44' }"
                 >
-                  <span class="text-xs font-bold text-primary">
-                    {{ getInitials(rowItem(row).employee_name ?? '') }}
+                  <UButton
+                    icon="i-lucide-download"
+                    color="neutral"
+                    variant="outline"
+                    size="sm"
+                    square
+                    :loading="exporting !== null"
+                  />
+                </UDropdownMenu>
+              </UTooltip>
+            </template>
+
+            <!-- Select all header -->
+            <template #select-header>
+              <UCheckbox
+                :model-value="allSelected"
+                :disabled="accumulatedItems.length === 0"
+                @update:model-value="toggleSelectAll"
+              />
+            </template>
+
+            <!-- Select row cell -->
+            <template #select-cell="{ row }">
+              <UCheckbox
+                :model-value="selectedIds.includes(rowItem(row).id)"
+                @update:model-value="toggleSelectRow(rowItem(row).id)"
+              />
+            </template>
+
+            <template #order_number-cell="{ row }">
+              <div class="flex items-center gap-2">
+                <UTooltip :text="rowItem(row).employee_name">
+                  <div
+                    class="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10"
+                    :aria-label="rowItem(row).employee_name"
+                  >
+                    <span class="text-xs font-bold text-primary">
+                      {{ getInitials(rowItem(row).employee_name ?? '') }}
+                    </span>
+                  </div>
+                </UTooltip>
+                <div class="flex flex-col leading-tight">
+                  <span v-if="rowItem(row).order_number" class="font-mono text-sm text-muted">
+                    #{{ rowItem(row).order_number }}
+                  </span>
+                  <span v-else class="text-muted">—</span>
+                  <span
+                    v-if="orderDateShown(rowItem(row))"
+                    class="text-xs text-muted"
+                    title="Data de conclusão da OS (entrada, se ainda não concluída)"
+                  >
+                    {{ formatDate(orderDateShown(rowItem(row)) || '') }}
                   </span>
                 </div>
-              </UTooltip>
-              <div class="flex flex-col leading-tight">
-                <span v-if="rowItem(row).order_number" class="font-mono text-sm text-muted">
-                  #{{ rowItem(row).order_number }}
-                </span>
-                <span v-else class="text-muted">—</span>
-                <span
-                  v-if="orderDateShown(rowItem(row))"
-                  class="text-xs"
-                  :class="dateField === 'completion' ? 'font-semibold text-highlighted' : 'text-muted'"
-                  title="Data de conclusão da OS (entrada, se ainda não concluída)"
-                >
-                  {{ formatDate(orderDateShown(rowItem(row)) || '') }}
-                </span>
               </div>
-            </div>
-          </template>
+            </template>
 
-          <template #due_date-cell="{ row }">
-            <span
-              :title="rowItem(row).due_date_is_stored === false ? 'Sem vigência gravada; mostrando a data de referência' : undefined"
-              :class="rowItem(row).due_date_is_stored === false ? 'cursor-help underline decoration-dotted decoration-muted underline-offset-4' : ''"
-            >
-              {{ formatDate(rowItem(row).due_date || rowItem(row).reference_date) }}
-            </span>
-          </template>
+            <template #due_date-cell="{ row }">
+              <span
+                :title="rowItem(row).due_date_is_stored === false ? 'Sem vigência gravada; mostrando a data de referência' : undefined"
+                :class="rowItem(row).due_date_is_stored === false ? 'cursor-help underline decoration-dotted decoration-muted underline-offset-4' : ''"
+              >
+                {{ formatDate(rowItem(row).due_date || rowItem(row).reference_date) }}
+              </span>
+            </template>
 
-          <template #payment_date-cell="{ row }">
-            {{ formatPaymentDate(rowItem(row).payment_date) }}
-          </template>
+            <template #payment_date-cell="{ row }">
+              {{ formatPaymentDate(rowItem(row).payment_date) }}
+            </template>
 
-          <template #order_status_col-cell="{ row }">
-            <ReportsCommissionsOrderStatusChips
-              :status="rowItem(row).order_status"
-              :payment-status="rowItem(row).order_payment_status"
-            />
-          </template>
+            <template #order_status_col-cell="{ row }">
+              <ReportsCommissionsOrderStatusChips
+                :status="rowItem(row).order_status"
+                :payment-status="rowItem(row).order_payment_status"
+              />
+            </template>
 
-          <template #amount-cell="{ row }">
-            <span class="font-bold text-success">{{ formatCurrency(rowItem(row).amount) }}</span>
-          </template>
+            <template #amount-cell="{ row }">
+              <span class="font-bold text-success">{{ formatCurrency(rowItem(row).amount) }}</span>
+            </template>
 
-          <template #status_col-cell="{ row }">
-            <CommissionStatusChip :status="rowItem(row).status" />
-          </template>
+            <template #status_col-cell="{ row }">
+              <CommissionStatusChip :status="rowItem(row).status" />
+            </template>
 
-          <template #actions-cell="{ row }">
-            <div class="flex items-center justify-end gap-1">
-              <UTooltip v-if="canUpdate && rowItem(row).status === 'pending'" text="Marcar como pago">
-                <UButton
-                  icon="i-lucide-circle-check"
-                  color="success"
-                  variant="ghost"
-                  size="xs"
-                  @click="payCommission(rowItem(row).id)"
-                />
-              </UTooltip>
-              <!-- Reserva o espaço do botão Pagar nas linhas sem ele, para Detalhes ficar alinhado entre as linhas. -->
-              <span v-else-if="canUpdate" class="size-6 shrink-0" aria-hidden="true" />
-              <UTooltip text="Ver detalhes">
-                <UButton
-                  icon="i-lucide-eye"
-                  aria-label="Ver detalhes"
-                  color="neutral"
-                  variant="ghost"
-                  size="xs"
-                  @click="openDetail(rowItem(row))"
-                />
-              </UTooltip>
-              <UTooltip v-if="canDelete" text="Excluir comissão">
-                <UButton
-                  icon="i-lucide-trash-2"
-                  color="error"
-                  variant="ghost"
-                  size="xs"
-                  @click="setDeleteTarget(rowItem(row))"
-                />
-              </UTooltip>
-            </div>
-          </template>
-        </AppDataTableInfinite>
+            <template #actions-cell="{ row }">
+              <div class="flex items-center justify-end gap-1">
+                <UTooltip v-if="canUpdate && rowItem(row).status === 'pending'" text="Marcar como pago">
+                  <UButton
+                    icon="i-lucide-circle-check"
+                    color="success"
+                    variant="ghost"
+                    size="xs"
+                    @click="payCommission(rowItem(row).id)"
+                  />
+                </UTooltip>
+                <!-- Reserva o espaço do botão Pagar nas linhas sem ele, para Detalhes ficar alinhado entre as linhas. -->
+                <span v-else-if="canUpdate" class="size-6 shrink-0" aria-hidden="true" />
+                <UTooltip v-if="canEditDueDate(rowItem(row))" text="Editar vigência">
+                  <UButton
+                    icon="i-lucide-pencil"
+                    aria-label="Editar vigência"
+                    color="neutral"
+                    variant="ghost"
+                    size="xs"
+                    @click="dueDateTarget = rowItem(row)"
+                  />
+                </UTooltip>
+                <UTooltip text="Ver detalhes">
+                  <UButton
+                    icon="i-lucide-eye"
+                    aria-label="Ver detalhes"
+                    color="neutral"
+                    variant="ghost"
+                    size="xs"
+                    @click="openDetail(rowItem(row))"
+                  />
+                </UTooltip>
+                <UTooltip v-if="canDelete" text="Excluir comissão">
+                  <UButton
+                    icon="i-lucide-trash-2"
+                    color="error"
+                    variant="ghost"
+                    size="xs"
+                    @click="setDeleteTarget(rowItem(row))"
+                  />
+                </UTooltip>
+              </div>
+            </template>
+          </AppDataTableInfinite>
+        </template>
       </div>
     </template>
   </UDashboardPanel>
+
+  <CommissionDueDateModal
+    v-model:open="dueDateOpen"
+    :commission-id="dueDateTarget?.id ?? ''"
+    :due-date="dueDateTarget?.due_date_is_stored === false ? null : dueDateTarget?.due_date"
+    :reference-date="dueDateTarget?.reference_date"
+    @saved="onDueDateSaved"
+  />
 
   <ReportsCommissionsDetailSlideover
     :open="detailOpen"

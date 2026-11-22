@@ -77,7 +77,7 @@ function confirm() {
         <div v-if="target.isOld" class="flex items-start gap-2 rounded-xl bg-warning/10 px-3 py-2.5 text-sm text-warning">
           <UIcon name="i-lucide-triangle-alert" class="mt-0.5 size-4 shrink-0" />
           <span>
-            Esta comissão é referente a <strong>{{ target.referenceDateLabel }}</strong>,
+            Esta comissão tem vigência em <strong>{{ target.referenceDateLabel }}</strong>,
             pendente há <strong>{{ target.daysPending }} dias</strong>.
           </span>
         </div>
@@ -106,7 +106,7 @@ function confirm() {
             <UButton
               size="xs"
               variant="link"
-              :label="`Usar data de referência (${target.referenceDateLabel})`"
+              :label="`Usar data de vigência (${target.referenceDateLabel})`"
               @click="paymentDate = dayKeyBRT(target.referenceDateIso!) ?? todayBrt"
             />
           </div>
