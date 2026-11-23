@@ -74,6 +74,7 @@ const stats = computed(() => {
     },
     {
       label: 'Pendentes a pagar', value: formatCurrency(pendingCard.value.total), icon: 'i-lucide-clock', color: 'text-warning',
+      clickable: true,
       description: plural(pendingCard.value.count, 'comissão', 'comissões'),
       hint: 'Comissões já lançadas e ainda não pagas, com vigência (prazo de pagamento) dentro do período filtrado.',
       details: [

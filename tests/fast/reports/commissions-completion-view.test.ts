@@ -59,16 +59,19 @@ describe('CommissionsCompletionView (estático)', () => {
 
   it('tabela: colunas, destaque "sem direito calculado", link para a OS e sem ação de lançar', () => {
     const src = view()
-    for (const t of ['Concluída em', 'Direito (estimado)', 'Lançado', 'Restante (valor estimado)', 'Situação', 'Sem direito calculado']) {
+    for (const t of ['Concluída em', 'Estimado', 'Lançado', 'Situação', 'Sem direito calculado']) {
       expect(src, t).toContain(t)
     }
     expect(src).toContain('/app/service-orders?id=${rowItem(row).orderId}')
     expect(src).not.toMatch(/Lançar comiss|pay-commissions|\/api\/financial\//)
   })
 
-  it('paginação no cliente, aviso de truncamento, estados de loading/erro/vazio e ordenação via servidor', () => {
+  it('scroll infinito em lotes no cliente, aviso de truncamento, estados de loading/erro/vazio e ordenação via servidor', () => {
     const src = view()
-    expect(src).toMatch(/items\.value\.slice\(\(page\.value - 1\) \* pageSize\.value/)
+    expect(src).toMatch(/groups\.value\.slice\(0, visibleCount\.value\)/)
+    expect(src).toContain('<AppDataTableInfinite')
+    expect(src).toContain('@load-more="loadMore"')
+    expect(src).toContain('target="_blank"')
     expect(src).toMatch(/v-if="truncated && !error"/)
     expect(src).toContain('Estreite o período')
     expect(src).toMatch(/:loading="isLoading"/)
