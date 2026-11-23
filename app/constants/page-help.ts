@@ -46,7 +46,7 @@ const overviewHelp: HelpContent = {
       icon: 'i-lucide-calendar-range',
       tone: 'info',
       items: [
-        'Receita e custo de peças usam a data de entrada da ordem de serviço (OS) dentro do período.',
+        'O faturamento usa a data de conclusão da ordem de serviço (OS) dentro do período; o custo das peças acompanha a mesma data.',
         'Despesas do financeiro usam a data de vencimento, não a data em que foram pagas.',
         'Novos clientes usam a data de cadastro do cliente.',
         'Orçamentos e OS canceladas nunca entram nos valores.'
@@ -57,10 +57,10 @@ const overviewHelp: HelpContent = {
       icon: 'i-lucide-wallet',
       metrics: [
         {
-          label: 'Receita bruta',
+          label: 'Faturamento do período',
           icon: 'i-lucide-trending-up',
           what: 'Quanto as OS já finalizadas valem.',
-          how: 'Soma do valor total das OS Concluídas, Faturadas ou Entregues com entrada no período.',
+          how: 'Soma do valor total das OS Concluídas, Faturadas ou Entregues com data de conclusão no período.',
           read: 'É o faturamento "fechado". Não significa que o dinheiro já entrou no caixa.'
         },
         {
@@ -68,13 +68,13 @@ const overviewHelp: HelpContent = {
           icon: 'i-lucide-hourglass',
           what: 'Quanto ainda deve entrar das OS que estão em andamento.',
           how: 'Soma das OS Abertas, Em andamento ou Aguardando peça com entrada no período.',
-          read: 'É uma previsão: a OS pode mudar de valor ou não ser concluída. Não entra no Lucro líquido.'
+          read: 'É uma previsão: a OS pode mudar de valor ou não ser concluída. Não entra no Lucro do período.'
         },
         {
           label: 'Receita total prevista',
           icon: 'i-lucide-sigma',
           what: 'O faturamento esperado do período se tudo em andamento for concluído.',
-          how: 'Receita bruta + Receita estimada.'
+          how: 'Faturamento do período + Receita estimada.'
         }
       ]
     },
@@ -83,7 +83,7 @@ const overviewHelp: HelpContent = {
       icon: 'i-lucide-receipt',
       metrics: [
         {
-          label: 'Custo bruto',
+          label: 'Gastos pagos',
           icon: 'i-lucide-receipt',
           what: 'O que a oficina já gastou no período.',
           how: 'Despesas pagas (vencimento no período) + custo de peças/itens das OS finalizadas.',
@@ -100,7 +100,7 @@ const overviewHelp: HelpContent = {
           label: 'Custo total previsto',
           icon: 'i-lucide-sigma',
           what: 'Todo o custo esperado do período.',
-          how: 'Custo bruto + Custo estimado.'
+          how: 'Gastos pagos + Custo estimado.'
         }
       ]
     },
@@ -109,10 +109,10 @@ const overviewHelp: HelpContent = {
       icon: 'i-lucide-scale',
       metrics: [
         {
-          label: 'Lucro líquido',
+          label: 'Lucro do período',
           icon: 'i-lucide-circle-dollar-sign',
           what: 'O que sobrou das OS finalizadas depois dos custos.',
-          how: 'Receita bruta − Custo bruto.',
+          how: 'Faturamento do período − Gastos pagos.',
           read: 'Fica negativo quando os custos superam o faturamento das OS finalizadas.'
         },
         {
@@ -125,7 +125,7 @@ const overviewHelp: HelpContent = {
           label: 'Lucro total previsto',
           icon: 'i-lucide-sigma',
           what: 'O resultado esperado do período inteiro.',
-          how: 'Lucro líquido + Lucro estimado (igual a Receita total prevista − Custo total previsto).'
+          how: 'Lucro do período + Lucro estimado (igual a Receita total prevista − Custo total previsto).'
         },
         {
           label: 'Margem de lucro previsto',
@@ -139,33 +139,33 @@ const overviewHelp: HelpContent = {
     {
       title: 'Pagamentos das OS',
       icon: 'i-lucide-hand-coins',
-      description: 'A Receita bruta é o valor das OS finalizadas, não dinheiro no caixa. Estes cards mostram quanto dela já foi pago e quanto ainda falta receber, para as mesmas OS do período.',
+      description: 'O faturamento é o valor das OS finalizadas, não dinheiro no caixa. Estes cards mostram quanto dela já foi pago e quanto ainda falta receber, para as mesmas OS do período.',
       metrics: [
         {
-          label: 'Recebido das OS',
+          label: 'Já recebido',
           icon: 'i-lucide-circle-check',
           what: 'Quanto das OS finalizadas do período os clientes já pagaram.',
           how: 'Soma dos recebimentos registrados em cada OS (direto ou pelas parcelas), nunca acima do valor da OS. OS marcada como paga sem recebimento registrado (casos antigos) conta o valor total.',
-          read: 'É a parte da Receita bruta que já virou dinheiro. Não é lucro: os custos ainda não foram descontados.'
+          read: 'É a parte do faturamento que já virou dinheiro. Não é lucro: os custos ainda não foram descontados.'
         },
         {
-          label: 'A receber das OS',
+          label: 'Falta receber',
           icon: 'i-lucide-clock',
           what: 'O que as OS finalizadas do período valem e ainda não foi pago.',
-          how: 'Receita bruta − Recebido das OS. Inclui parcelas vencidas e a vencer.',
+          how: 'Faturamento do período − Já recebido. Inclui parcelas vencidas e a vencer.',
           read: 'Esta tela ainda não separa vencido de a vencer. Para ver vencimentos e cobrar clientes, use o relatório Devedores.'
         },
         {
-          label: 'OS quitadas',
+          label: 'Ordens pagas por completo',
           icon: 'i-lucide-badge-check',
           what: 'Quantas OS finalizadas estão totalmente pagas, em relação ao total de OS finalizadas.',
           read: 'O detalhe mostra quantas têm pagamento parcial e quantas não têm nenhum pagamento.'
         },
         {
-          label: 'Adiantamentos em andamento',
+          label: 'Entradas de ordens abertas',
           icon: 'i-lucide-piggy-bank',
           what: 'Valor já recebido (entrada ou adiantamento) em OS que ainda estão em andamento.',
-          read: 'Só informativo: não entra na Receita bruta nem no Lucro líquido, porque a OS ainda não foi finalizada.'
+          read: 'Só informativo: não entra no faturamento nem no lucro do período, porque a OS ainda não foi finalizada.'
         }
       ]
     },
@@ -174,10 +174,10 @@ const overviewHelp: HelpContent = {
       icon: 'i-lucide-wrench',
       metrics: [
         {
-          label: 'Ticket médio',
+          label: 'Valor médio por ordem',
           icon: 'i-lucide-tag',
           what: 'Quanto, em média, cada OS finalizada rende.',
-          how: 'Receita bruta ÷ número de OS finalizadas.'
+          how: 'Faturamento do período ÷ número de OS finalizadas.'
         },
         {
           label: 'Clientes ativos',
@@ -187,7 +187,7 @@ const overviewHelp: HelpContent = {
         {
           label: 'Ordens finalizadas',
           icon: 'i-lucide-check-circle-2',
-          what: 'Quantidade de OS Concluídas, Faturadas ou Entregues com entrada no período.'
+          what: 'Quantidade de OS Concluídas, Faturadas ou Entregues com data de conclusão no período.'
         },
         {
           label: 'Novos clientes',
@@ -221,7 +221,7 @@ const overviewHelp: HelpContent = {
       icon: 'i-lucide-lightbulb',
       tone: 'success',
       items: [
-        'Se a oficina está dando lucro de fato: compare Receita bruta com Custo bruto.',
+        'Se a oficina está dando lucro de fato: compare Faturamento do período com Gastos pagos.',
         'O que ainda está por vir: as colunas "estimada" e "prevista" mostram o que está em andamento e as contas a pagar.',
         'Se o ticket médio está subindo ou caindo, e se você depende de poucos clientes ou de muitos.',
         'Quais peças e serviços sustentam o faturamento.',

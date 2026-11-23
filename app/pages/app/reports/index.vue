@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMediaQuery } from '@vueuse/core'
 import { ActionCode } from '~/constants/action-codes'
 
 definePageMeta({
@@ -16,8 +17,10 @@ const requestHeaders = import.meta.server
 const { dateFrom, dateTo } = useReportDateRange()
 const { can } = useWorkshopPermissions()
 const canSeeCommissions = computed(() => can(ActionCode.REPORTS_COMMISSIONS))
-// Rótulos de KPI cujo popover tem comissões (link para o relatório, mesmo período).
-const COMMISSION_KPIS = ['Custo bruto', 'Custo estimado', 'Custo total previsto']
+// Chaves de KPI cujo popover tem comissões (link para o relatório, mesmo período).
+const COMMISSION_KPIS = ['cost']
+// Com mouse o detalhe abre ao passar o cursor; em tela de toque, ao tocar no card.
+const canHover = useMediaQuery('(hover: hover)')
 
 interface ChartPoint {
   name: string
@@ -123,7 +126,7 @@ const STATUS_LABELS: Record<string, string> = {
   waiting_for_part: 'Aguardando peça'
 }
 
-interface KpiDetail { label: string, value: string, note?: string, sub?: boolean }
+interface KpiDetail { label: string, value: string, note?: string, sub?: boolean, muted?: boolean }
 
 function statusDetails(rows: StatusRow[] = []): KpiDetail[] {
   return rows.map(r => ({
@@ -144,19 +147,36 @@ const kpiDetails = computed<Record<string, KpiDetail[]>>(() => {
     value: formatCurrency(g.amount),
     sub: true
   }))
-  const costLines = (orders: number, ordersCount: number, expenses: number, expensesCount: number, groups: CostGroup[], ordersLabel: string, expensesLabel: string): KpiDetail[] => [
-    { label: ordersLabel, note: plural(ordersCount, 'ordem', 'ordens'), value: formatCurrency(orders) },
-    { label: expensesLabel, note: plural(expensesCount, 'registro', 'registros'), value: formatCurrency(expenses) },
-    ...groupLines(groups.filter(g => g.inResult))
-  ]
+  const costLines = (orders: number, ordersCount: number, expenses: number, expensesCount: number, groups: CostGroup[], ordersLabel: string, expensesLabel: string): KpiDetail[] => {
+    const lines: KpiDetail[] = [
+      { label: ordersLabel, note: plural(ordersCount, 'ordem', 'ordens'), value: formatCurrency(orders) },
+      { label: expensesLabel, note: plural(expensesCount, 'registro', 'registros'), value: formatCurrency(expenses) },
+      ...groupLines(groups.filter(g => g.inResult))
+    ]
+    // Pagos que NÃO entram no lucro (investimento, dívidas, retirada do sócio, compra de peças): só informativo,
+    // para o dono não achar que esse dinheiro sumiu.
+    const outside = groups.filter(g => !g.inResult)
+    if (outside.length) {
+      lines.push(
+        {
+          label: 'Pago, mas fora do lucro',
+          note: plural(outside.reduce((a, g) => a + g.count, 0), 'registro', 'registros'),
+          value: formatCurrency(outside.reduce((a, g) => a + g.amount, 0)),
+          muted: true
+        },
+        ...groupLines(outside).map(l => ({ ...l, muted: true }))
+      )
+    }
+    return lines
+  }
   return {
     ...paymentDetails.value,
-    'Receita bruta': statusDetails(b?.completedByStatus),
-    'Custo bruto': costLines(c?.itemsCost ?? 0, c?.itemsCostOrders ?? 0, c?.paidExpenses ?? 0, c?.paidExpensesCount ?? 0, c?.paidGroups ?? [], 'Peças das OS finalizadas', 'Financeiro')
+    revenue: statusDetails(b?.completedByStatus),
+    cost: costLines(c?.itemsCost ?? 0, c?.itemsCostOrders ?? 0, c?.paidExpenses ?? 0, c?.paidExpensesCount ?? 0, c?.paidGroups ?? [], 'Peças das ordens concluídas', 'Despesas pagas (Financeiro)')
   }
 })
 
-// Pagamentos das OS finalizadas: o que a Receita bruta já virou dinheiro e o que ainda falta receber.
+// Pagamentos das ordens concluídas: quanto do faturamento já virou dinheiro e quanto ainda falta receber.
 const paymentDetails = computed<Record<string, KpiDetail[]>>(() => {
   const p = overview.value?.payments
   if (!p) return {}
@@ -164,132 +184,165 @@ const paymentDetails = computed<Record<string, KpiDetail[]>>(() => {
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
   const gross = overview.value?.grossRevenue ?? 0
   return {
-    'Recebido das OS': [
-      { label: 'Receita bruta', value: formatCurrency(gross), note: plural(orders, 'ordem', 'ordens') },
+    received: [
+      { label: 'Faturamento do período', value: formatCurrency(gross), note: plural(orders, 'ordem', 'ordens') },
       { label: 'Já recebido', value: formatCurrency(p.receivedCompleted) },
       { label: 'Falta receber', value: formatCurrency(p.pendingCompleted) }
     ],
-    'A receber das OS': [
+    toReceive: [
       { label: 'Ordens com pagamento parcial', value: String(p.ordersPartial) },
       { label: 'Ordens sem nenhum pagamento', value: String(p.ordersUnpaid) }
     ],
-    'OS quitadas': [
-      { label: 'Quitadas', value: String(p.ordersPaid) },
+    paidOrders: [
+      { label: 'Pagas por completo', value: String(p.ordersPaid) },
       { label: 'Pagamento parcial', value: String(p.ordersPartial) },
       { label: 'Sem pagamento', value: String(p.ordersUnpaid) }
     ],
-    'Adiantamentos em andamento': [
-      { label: 'OS com valor já recebido', value: String(p.advanceOrders) }
+    advances: [
+      { label: 'Ordens com valor já recebido', value: String(p.advanceOrders) }
     ]
   }
 })
 
-const kpiGroups = computed(() => [
-  {
-    title: 'Resultado',
-    icon: 'i-lucide-scale',
-    items: [
-      {
-        label: 'Receita bruta',
-        value: formatCurrency(overview.value?.grossRevenue ?? 0),
-        icon: 'i-lucide-trending-up',
-        color: 'text-green-600',
-        hint: 'Soma do valor total das ordens de serviço finalizadas (status Concluída, Faturada ou Entregue) cuja data de conclusão está dentro do período selecionado.'
-      },
-      {
-        label: 'Custo bruto',
-        value: formatCurrency(overview.value?.totalCosts ?? 0),
-        icon: 'i-lucide-receipt',
-        color: 'text-red-500',
-        hint: 'Despesas pagas (lançamentos financeiros do tipo despesa com status Pago, com vencimento no período) + custo de peças/itens das ordens finalizadas (Concluída, Faturada ou Entregue, com data de conclusão no período).'
-      },
-      {
-        label: 'Lucro líquido',
-        value: formatCurrency(overview.value?.netProfit ?? 0),
-        icon: 'i-lucide-circle-dollar-sign',
-        color: 'text-blue-600',
-        hint: 'Receita bruta − Custo bruto (despesas pagas + custo das OS finalizadas). Fica negativo quando os custos superam o faturamento das ordens finalizadas.'
-      },
-      {
-        label: 'Margem de lucro',
-        value: (overview.value?.grossRevenue ?? 0) > 0 ? formatPercent(overview.value?.profitMargin ?? 0) : '-',
-        icon: 'i-lucide-percent',
-        color: 'text-purple-600',
-        hint: 'Lucro líquido ÷ Receita bruta × 100. Exibe "-" quando não há receita bruta no período.'
-      }
-    ]
-  },
-  {
-    title: 'Pagamentos',
-    icon: 'i-lucide-hand-coins',
-    items: [
-      {
-        label: 'Recebido das OS',
-        value: paymentsValue(overview.value?.payments?.receivedCompleted),
-        icon: 'i-lucide-circle-check',
-        color: 'text-green-600',
-        hint: 'Quanto das ordens finalizadas (Concluída, Faturada ou Entregue, com data de conclusão no período) já foi pago pelos clientes. Soma os recebimentos registrados em cada OS (direto ou pelas parcelas), nunca acima do valor da OS.'
-      },
-      {
-        label: 'A receber das OS',
-        value: paymentsValue(overview.value?.payments?.pendingCompleted),
-        icon: 'i-lucide-clock',
-        color: 'text-amber-500',
-        hint: 'Receita bruta − Recebido das OS: o que as ordens finalizadas do período já valem e ainda não foi pago. Inclui parcelas vencidas e a vencer. Não inclui ordens em andamento.'
-      },
-      {
-        label: 'OS quitadas',
-        value: overview.value?.payments
-          ? `${overview.value.payments.ordersPaid} de ${overview.value.payments.ordersPaid + overview.value.payments.ordersPartial + overview.value.payments.ordersUnpaid}`
-          : '-',
-        icon: 'i-lucide-badge-check',
-        color: 'text-primary',
-        hint: 'Quantas ordens finalizadas do período estão totalmente pagas, em relação ao total de ordens finalizadas. As demais têm pagamento parcial ou nenhum pagamento (veja o detalhe).'
-      },
-      {
-        label: 'Adiantamentos em andamento',
-        value: paymentsValue(overview.value?.payments?.advancesInProgress),
-        icon: 'i-lucide-piggy-bank',
-        color: 'text-teal-600',
-        hint: 'Valor já recebido (entrada ou adiantamento) em ordens que ainda estão em andamento (Aberta, Em andamento ou Aguardando peça). Informativo: não soma na Receita bruta nem no Lucro líquido, pois a ordem ainda não foi finalizada.'
-      }
-    ]
-  },
-  {
-    title: 'Operação',
-    icon: 'i-lucide-wrench',
-    items: [
-      {
-        label: 'Ticket médio',
-        value: formatCurrency(overview.value?.averageTicket ?? 0),
-        icon: 'i-lucide-tag',
-        color: 'text-orange-500',
-        hint: 'Receita bruta ÷ número de ordens finalizadas no período.'
-      },
-      {
-        label: 'Clientes ativos',
-        value: String(overview.value?.activeClients ?? 0),
-        icon: 'i-lucide-users',
-        color: 'text-primary',
-        hint: 'Quantidade de clientes distintos com pelo menos uma ordem finalizada no período.'
-      },
-      {
-        label: 'Ordens finalizadas',
-        value: String(overview.value?.totalOrders ?? 0),
-        icon: 'i-lucide-check-circle-2',
-        color: 'text-green-600',
-        hint: 'Quantidade de ordens com status Concluída, Faturada ou Entregue e data de conclusão dentro do período.'
-      },
-      {
-        label: 'Novos clientes',
-        value: String(overview.value?.newClients ?? 0),
-        icon: 'i-lucide-user-plus',
-        color: 'text-primary',
-        hint: 'Clientes cadastrados dentro do período selecionado.'
-      }
-    ]
-  }
-])
+// Cada card tem `key` estável (usada nos detalhes e no link de comissões), `sub` (a base do número, em uma linha),
+// e `hint` (a explicação mostrada no detalhe do card).
+const kpiGroups = computed(() => {
+  const ov = overview.value
+  const profit = ov?.netProfit ?? 0
+  const margin = ov?.profitMargin ?? 0
+  const hasRevenue = (ov?.grossRevenue ?? 0) > 0
+  // Verde quando sobra dinheiro, vermelho quando falta.
+  const profitColor = profit < 0 ? 'text-red-500' : 'text-green-600'
+  return [
+    {
+      title: 'Resultado',
+      icon: 'i-lucide-scale',
+      items: [
+        {
+          key: 'revenue',
+          label: 'Faturamento do período',
+          sub: 'ordens concluídas',
+          value: formatCurrency(ov?.grossRevenue ?? 0),
+          icon: 'i-lucide-trending-up',
+          color: 'text-green-600',
+          hint: 'Soma do valor das ordens Concluídas, Faturadas ou Entregues com data de conclusão dentro do período.'
+        },
+        {
+          key: 'cost',
+          label: 'Gastos pagos',
+          sub: 'despesas pagas + peças das ordens',
+          value: formatCurrency(ov?.totalCosts ?? 0),
+          icon: 'i-lucide-receipt',
+          color: 'text-red-500',
+          hint: 'Despesas pagas (tipo despesa, status Pago, vencimento no período) + custo das peças/itens das ordens finalizadas com conclusão no período.'
+        },
+        {
+          key: 'profit',
+          label: 'Lucro do período',
+          sub: 'faturamento − gastos pagos',
+          value: formatCurrency(profit),
+          icon: 'i-lucide-circle-dollar-sign',
+          color: profitColor,
+          hint: 'Faturamento do período − Gastos pagos. Fica negativo quando os gastos superam o faturamento.'
+        },
+        {
+          key: 'margin',
+          label: 'Margem de lucro',
+          value: hasRevenue ? formatPercent(margin) : '-',
+          icon: 'i-lucide-percent',
+          color: profitColor,
+          hint: 'Lucro do período ÷ Faturamento do período × 100. Mostra "-" quando não há faturamento no período.'
+        }
+      ]
+    },
+    {
+      title: 'Pagamentos',
+      icon: 'i-lucide-hand-coins',
+      items: [
+        {
+          key: 'received',
+          label: 'Já recebido',
+          sub: 'das ordens concluídas',
+          value: paymentsValue(ov?.payments?.receivedCompleted),
+          icon: 'i-lucide-circle-check',
+          color: 'text-green-600',
+          hint: 'Soma dos recebimentos registrados em cada ordem concluída do período (direto ou pelas parcelas), nunca acima do valor da ordem.'
+        },
+        {
+          key: 'toReceive',
+          label: 'Falta receber',
+          sub: 'das ordens concluídas',
+          value: paymentsValue(ov?.payments?.pendingCompleted),
+          icon: 'i-lucide-clock',
+          color: 'text-amber-500',
+          hint: 'Faturamento do período − Já recebido. Não inclui ordens em andamento.'
+        },
+        {
+          key: 'paidOrders',
+          label: 'Ordens pagas por completo',
+          sub: 'das ordens concluídas',
+          value: ov?.payments
+            ? `${ov.payments.ordersPaid} de ${ov.payments.ordersPaid + ov.payments.ordersPartial + ov.payments.ordersUnpaid}`
+            : '-',
+          icon: 'i-lucide-badge-check',
+          color: 'text-primary',
+          hint: 'Ordens concluídas do período com o valor total recebido ÷ total de ordens concluídas do período.'
+        },
+        {
+          key: 'advances',
+          label: 'Entradas de ordens abertas',
+          sub: 'dinheiro recebido, fora do lucro',
+          value: paymentsValue(ov?.payments?.advancesInProgress),
+          icon: 'i-lucide-piggy-bank',
+          color: 'text-teal-600',
+          hint: 'Valor recebido em ordens Abertas, Em andamento ou Aguardando peça com entrada no período.'
+        }
+      ]
+    },
+    {
+      title: 'Operação',
+      icon: 'i-lucide-wrench',
+      items: [
+        {
+          key: 'avgTicket',
+          label: 'Valor médio por ordem',
+          sub: 'por ordem concluída',
+          value: formatCurrency(ov?.averageTicket ?? 0),
+          icon: 'i-lucide-tag',
+          color: 'text-orange-500',
+          hint: 'Faturamento do período ÷ número de ordens concluídas no período.'
+        },
+        {
+          key: 'activeClients',
+          label: 'Clientes ativos',
+          sub: 'com ordem concluída',
+          value: String(ov?.activeClients ?? 0),
+          icon: 'i-lucide-users',
+          color: 'text-primary',
+          hint: 'Clientes distintos com ao menos uma ordem Concluída, Faturada ou Entregue no período.'
+        },
+        {
+          key: 'finishedOrders',
+          label: 'Ordens finalizadas',
+          sub: 'concluídas, faturadas ou entregues',
+          value: String(ov?.totalOrders ?? 0),
+          icon: 'i-lucide-check-circle-2',
+          color: 'text-green-600',
+          hint: 'Ordens com status Concluída, Faturada ou Entregue e data de conclusão dentro do período.'
+        },
+        {
+          key: 'newClients',
+          label: 'Novos clientes',
+          sub: 'cadastrados no período',
+          value: String(ov?.newClients ?? 0),
+          icon: 'i-lucide-user-plus',
+          color: 'text-primary',
+          hint: 'Clientes com data de cadastro dentro do período selecionado.'
+        }
+      ]
+    }
+  ]
+})
 </script>
 
 <template>
@@ -339,8 +392,8 @@ const kpiGroups = computed(() => [
           <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <UPopover
               v-for="kpi in group.items"
-              :key="kpi.label"
-              mode="hover"
+              :key="kpi.key"
+              :mode="canHover ? 'hover' : 'click'"
               :open-delay="150"
               :content="{ side: 'bottom' }"
               :ui="{ content: 'max-w-sm' }"
@@ -356,8 +409,11 @@ const kpiGroups = computed(() => [
                     <p class="text-base font-bold leading-tight" :class="kpi.color">
                       {{ kpi.value }}
                     </p>
-                    <p class="text-xs text-muted truncate">
+                    <p class="text-xs font-medium leading-tight">
                       {{ kpi.label }}
+                    </p>
+                    <p v-if="kpi.sub" class="text-[11px] text-muted leading-tight line-clamp-2">
+                      {{ kpi.sub }}
                     </p>
                   </div>
                 </div>
@@ -368,12 +424,12 @@ const kpiGroups = computed(() => [
                   <p class="font-semibold">
                     {{ kpi.label }}
                   </p>
-                  <ul v-if="kpiDetails[kpi.label]?.length" class="divide-y divide-default">
+                  <ul v-if="kpiDetails[kpi.key]?.length" class="divide-y divide-default">
                     <li
-                      v-for="(d, idx) in kpiDetails[kpi.label]"
+                      v-for="(d, idx) in kpiDetails[kpi.key]"
                       :key="`${idx}-${d.label}`"
                       class="flex items-baseline justify-between gap-4 py-1"
-                      :class="d.sub ? 'pl-4 text-muted text-xs' : ''"
+                      :class="[d.sub ? 'pl-4 text-muted text-xs' : '', d.muted && !d.sub ? 'text-muted text-xs' : '']"
                     >
                       <span>
                         {{ d.label }}
@@ -386,7 +442,7 @@ const kpiGroups = computed(() => [
                     {{ kpi.hint }}
                   </p>
                   <NuxtLink
-                    v-if="canSeeCommissions && COMMISSION_KPIS.includes(kpi.label)"
+                    v-if="canSeeCommissions && COMMISSION_KPIS.includes(kpi.key)"
                     to="/app/reports/commissions"
                     class="text-xs text-primary hover:underline"
                   >
@@ -396,6 +452,9 @@ const kpiGroups = computed(() => [
               </template>
             </UPopover>
           </div>
+          <p v-if="group.note" class="text-xs text-muted">
+            {{ group.note }}
+          </p>
         </section>
 
         <div class="grid gap-4 grid-cols-1 md:grid-cols-6 items-stretch">

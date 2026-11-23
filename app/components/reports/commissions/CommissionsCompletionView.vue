@@ -2,14 +2,14 @@
 // Visão 2 do relatório de Comissões ("Por conclusão da OS"): conferência do que falta lançar.
 // Autocontida: filtros, cards e tabela. Ver docs/architecture/comissoes-duas-visoes-plano.md (4.2).
 // Período e funcionários são compartilhados com a Visão 1 (useReportDateRange); os filtros que mudam de semântica
-// usam chaves de URL PRÓPRIAS (cOsStatus, launchState, cOsPayment, cOsMethod, cSortBy, cSortOrder) para não
+// usam chaves de URL PRÓPRIAS (launchState, cOsPayment, cOsMethod, cSortBy, cSortOrder) para não
 // contaminar a Visão 1 via localStorage.
 import type { SortingState } from '@tanstack/vue-table'
 import type { TagFilterOption } from '~/components/ui/TagFilter.vue'
 import type { CompletionReportItem } from '~/composables/useCommissionsCompletionReport'
 import { ActionCode } from '~/constants/action-codes'
+import { PAYMENT_STATUS_COLOR, PAYMENT_STATUS_ICON, PAYMENT_STATUS_LABEL } from '~/utils/service-orders'
 import {
-  COMPLETION_ORDER_STATUS_VALUES,
   COMPLETION_PAYMENT_METHOD_VALUES,
   COMPLETION_PAYMENT_STATUS_VALUES,
   buildCompletionQuery,
@@ -30,17 +30,12 @@ const canExport = computed(() => can(ActionCode.REPORTS_COMMISSIONS))
 const { dateFrom, selectedEmployees, dateTo } = useReportDateRange()
 
 // Filtros próprios (chaves de URL próprias; valores validados contra a lista permitida).
-const osStatusParam = useReportQueryParam('cOsStatus', [] as string[])
 const osPaymentParam = useReportQueryParam('cOsPayment', [] as string[])
 const osMethodParam = useReportQueryParam('cOsMethod', [] as string[])
 const launchStateParam = useReportQueryParam<string>('launchState', 'all')
 const sortByParam = useReportQueryParam<string>('cSortBy', 'completion')
 const sortOrderParam = useReportQueryParam<string>('cSortOrder', 'desc')
 
-const orderStatus = computed<string[]>({
-  get: () => pickAllowed(osStatusParam.value, COMPLETION_ORDER_STATUS_VALUES),
-  set: (v) => { osStatusParam.value = pickAllowed(v, COMPLETION_ORDER_STATUS_VALUES) }
-})
 const paymentStatus = computed<string[]>({
   get: () => pickAllowed(osPaymentParam.value, COMPLETION_PAYMENT_STATUS_VALUES),
   set: (v) => { osPaymentParam.value = pickAllowed(v, COMPLETION_PAYMENT_STATUS_VALUES) }
@@ -64,23 +59,20 @@ const {
   summary, items, employees, truncated, isLoading, error, load
 } = useCommissionsCompletionReport({
   dateFrom, dateTo, selectedEmployees,
-  orderStatus, paymentStatus, paymentMethods, launchState,
+  paymentStatus, paymentMethods, launchState,
   searchTerm: debouncedSearch, sortBy, sortOrder
 })
 
 onMounted(load)
 
 // Opções dos filtros
-const orderStatusOptions: TagFilterOption[] = [
-  { value: 'completed', label: 'Concluída', color: 'success', icon: 'i-lucide-check-circle-2' },
-  { value: 'invoiced', label: 'Faturada', color: 'primary', icon: 'i-lucide-receipt' },
-  { value: 'delivered', label: 'Entregue', color: 'success', icon: 'i-lucide-truck' }
-]
-// O servidor trata "parcial" como pendente; por isso não há opção "Parcial" aqui.
-const paymentStatusOptions: TagFilterOption[] = [
-  { value: 'pending', label: 'Pendente / parcial', color: 'warning', icon: 'i-lucide-clock' },
-  { value: 'paid', label: 'Pago', color: 'success', icon: 'i-lucide-circle-check' }
-]
+// Mesmos rótulos, cores e ícones da página de Ordens de Serviço.
+const paymentStatusOptions: TagFilterOption[] = COMPLETION_PAYMENT_STATUS_VALUES.map(value => ({
+  value,
+  label: PAYMENT_STATUS_LABEL[value] ?? value,
+  color: PAYMENT_STATUS_COLOR[value] ?? 'neutral',
+  icon: PAYMENT_STATUS_ICON[value]
+}))
 const paymentMethodOptions: TagFilterOption[] = [
   { value: 'cash', label: 'Dinheiro', color: 'neutral', icon: 'i-lucide-banknote' },
   { value: 'pix', label: 'Pix', color: 'success', icon: 'i-lucide-zap' },
@@ -92,8 +84,8 @@ const paymentMethodOptions: TagFilterOption[] = [
 // O servidor filtra por "com algo lançado" (lançada + parcial) e "com restante a lançar" (parcial + não lançada).
 const launchStateItems = [
   { label: 'Todas', value: 'all' },
-  { label: 'Com comissão lançada (lançada ou parcial)', value: 'launched' },
-  { label: 'Com restante a lançar (parcial ou não lançada)', value: 'unlaunched' }
+  { label: 'Com comissão lançada', value: 'launched' },
+  { label: 'Com restante a lançar', value: 'unlaunched' }
 ]
 
 function getInitials(name: string): string {
@@ -306,7 +298,6 @@ async function exportReport(format: 'csv' | 'pdf') {
             dateFrom: dateFrom.value,
             dateTo: dateTo.value,
             employeeIds: selectedEmployees.value,
-            orderStatus: orderStatus.value,
             paymentStatus: paymentStatus.value,
             paymentMethods: paymentMethods.value,
             launchState: launchState.value,
@@ -374,17 +365,6 @@ async function exportReport(format: 'csv' | 'pdf') {
               v-model="selectedEmployees"
               :options="employeeOptions"
               placeholder="Selecionar"
-              class="w-full"
-            />
-          </div>
-          <div>
-            <p class="mb-1 text-xs font-medium text-muted">
-              Status da OS
-            </p>
-            <UiTagFilter
-              v-model="orderStatus"
-              :options="orderStatusOptions"
-              placeholder="Todos"
               class="w-full"
             />
           </div>

@@ -39,11 +39,18 @@ export function reportOverviewReference(tables: Record<string, Row[]>, args: { p
   const expenses = (tables.financial_transactions ?? []).filter(t =>
     t.organization_id === org && t.deleted_at == null && t.type === 'expense'
     && inRange(t.due_date ? String(t.due_date).slice(0, 10) : null))
-  const groupOf = (t: Row): string => {
+  const rawGroupOf = (t: Row): string => {
     const fc = (tables.financial_categories ?? []).find(c => c.id === t.category_id)
     return fc?.expense_group ?? 'unclassified'
   }
-  const inResult = (t: Row) => !excluded.includes(groupOf(t))
+  // Despesa de comissão paga em Pessoal sai no grupo sintético 'commissions' (só exibição; inResult usa o grupo original).
+  const isCommissionExpense = (t: Row) => (tables.employee_financial_records ?? []).some(r =>
+    r.financial_transaction_id === t.id && r.organization_id === org && r.deleted_at == null && r.record_type === 'commission')
+  const groupOf = (t: Row): string => {
+    const raw = rawGroupOf(t)
+    return raw === 'personnel' && isCommissionExpense(t) ? 'commissions' : raw
+  }
+  const inResult = (t: Row) => !excluded.includes(rawGroupOf(t))
   const allPaid = expenses.filter(t => normStatus(t.status) === 'paid')
   const allPending = expenses.filter(t => normStatus(t.status) === 'pending')
   const paid = allPaid.filter(inResult)
@@ -54,7 +61,7 @@ export function reportOverviewReference(tables: Record<string, Row[]>, args: { p
   for (const [status, t] of [...allPaid.map(t => ['paid', t] as const), ...allPending.map(t => ['pending', t] as const)]) {
     const group = groupOf(t)
     const key = `${status}|${group}`
-    const e = catMap.get(key) ?? { status, group, count: 0, amount: 0, inResult: !excluded.includes(group) }
+    const e = catMap.get(key) ?? { status, group, count: 0, amount: 0, inResult: !excluded.includes(rawGroupOf(t)) }
     e.count += 1
     e.amount += num(t.amount)
     catMap.set(key, e)

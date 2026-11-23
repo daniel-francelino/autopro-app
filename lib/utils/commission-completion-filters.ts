@@ -1,8 +1,8 @@
 // Filtros e ordenação da Visão 2 do relatório de Comissões ("Por conclusão da OS").
 // Valores vindos da URL/localStorage não são confiáveis: tudo passa por estas funções antes de ir ao servidor.
 export const COMPLETION_ORDER_STATUS_VALUES = ['completed', 'invoiced', 'delivered'] as const
-// 'partial' é tratado como 'pending' pelo servidor (normalizeReportStatus); por isso só estes dois valores.
-export const COMPLETION_PAYMENT_STATUS_VALUES = ['paid', 'pending'] as const
+// Mesmas três situações de pagamento da página de Ordens de Serviço (Pendente, Parcial, Pago).
+export const COMPLETION_PAYMENT_STATUS_VALUES = ['pending', 'partial', 'paid'] as const
 export const COMPLETION_PAYMENT_METHOD_VALUES = ['cash', 'pix', 'credit_card', 'debit_card', 'bank_transfer', 'no_payment_method'] as const
 export const COMPLETION_SORT_VALUES = ['order', 'employee', 'remaining', 'entitled', 'completion'] as const
 export const COMPLETION_LAUNCH_STATE_VALUES = ['all', 'launched', 'unlaunched'] as const
@@ -32,7 +32,8 @@ export interface CompletionQueryInput {
   dateFrom: string
   dateTo: string
   employeeIds: string[]
-  orderStatus: string[]
+  /** Opcional: a tela não filtra mais por status da OS (vazio = Concluída, Faturada e Entregue, no servidor). */
+  orderStatus?: string[]
   paymentStatus: string[]
   paymentMethods: string[]
   launchState: unknown
@@ -49,7 +50,7 @@ export function buildCompletionQuery(input: CompletionQueryInput): Record<string
     sortBy: normalizeCompletionSort(input.sortBy),
     sortOrder: normalizeCompletionSortOrder(input.sortOrder)
   }
-  const orderStatus = pickAllowed(input.orderStatus, COMPLETION_ORDER_STATUS_VALUES)
+  const orderStatus = pickAllowed(input.orderStatus ?? [], COMPLETION_ORDER_STATUS_VALUES)
   const paymentStatus = pickAllowed(input.paymentStatus, COMPLETION_PAYMENT_STATUS_VALUES)
   const paymentMethods = pickAllowed(input.paymentMethods, COMPLETION_PAYMENT_METHOD_VALUES)
   const employeeIds = (input.employeeIds ?? []).map(String).filter(Boolean)

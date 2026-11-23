@@ -151,7 +151,7 @@ test.describe('OS-L: volume with the demo seed', { tag: '@demo-seed' }, () => {
     const dashboardRevenue = parseBRL(await card.textContent())
 
     await page.goto('/app/reports')
-    const kpi = page.getByText('Receita bruta', { exact: true }).locator('xpath=following::*[contains(text(),"R$")][1]')
+    const kpi = page.getByText('Faturamento do período', { exact: true }).locator('xpath=following::*[contains(text(),"R$")][1]')
     await expect(kpi).toBeVisible({ timeout: 90_000 })
     const overviewRevenue = parseBRL(await kpi.textContent())
     // caracterization: both screens default to the current month

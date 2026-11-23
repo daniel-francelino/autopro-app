@@ -10,7 +10,7 @@ import {
   type UnlaunchedRow
 } from './report-overview-commissions'
 import { fetchAllOrganizationRows } from './supabase-pagination'
-import { matchesPaymentMethodFilter, normalizeReportStatus, roundMoney } from './report-helpers'
+import { matchesPaymentMethodFilter, roundMoney } from './report-helpers'
 import type { EmployeeNameRecord } from '../types/reports'
 
 export const COMPLETION_ORDER_STATUSES = ['completed', 'invoiced', 'delivered'] as const
@@ -90,6 +90,12 @@ function completionDateOf(row: UnlaunchedRow): string | null {
   return raw ? String(raw).slice(0, 10) : null
 }
 
+/** Situação de pagamento da OS como a página de Ordens de Serviço mostra: pending, partial ou paid (nulo/legado = pending). */
+export function orderPaymentStatus(value: unknown): 'paid' | 'partial' | 'pending' | 'cancelled' {
+  const s = String(value ?? '').trim().toLowerCase()
+  return s === 'paid' || s === 'partial' || s === 'cancelled' ? s : 'pending'
+}
+
 /**
  * Filtros em memória, depois do cálculo. launchState: 'launched' = com algo lançado (lançada ou parcial);
  * 'unlaunched' = com restante a lançar (parcial ou não lançada). Parcial entra nos dois (decisão pendente de confirmação).
@@ -100,7 +106,7 @@ export function filterCompletionRows(rows: UnlaunchedRow[], filters: CompletionF
   return rows.filter((row) => {
     if (employees && !employees.has(row.employeeId)) return false
     if (statuses && !statuses.has(String(row.order.status))) return false
-    if (filters.paymentStatusFilters.length > 0 && !filters.paymentStatusFilters.includes(normalizeReportStatus(row.order.payment_status))) return false
+    if (filters.paymentStatusFilters.length > 0 && !filters.paymentStatusFilters.includes(orderPaymentStatus(row.order.payment_status))) return false
     if (!matchesPaymentMethodFilter(filters.paymentMethods, row.order.payment_method)) return false
     if (filters.launchState === 'launched' && row.launched <= 0) return false
     if (filters.launchState === 'unlaunched' && roundMoney(row.remaining) <= 0) return false

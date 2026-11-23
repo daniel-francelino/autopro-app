@@ -193,7 +193,7 @@ export default defineEventHandler(async (event) => {
     .filter(r => r.status === status)
     .map(r => ({
       group: String(r.group ?? 'unclassified'),
-      label: expenseGroupLabel(r.group),
+      label: r.group === 'commissions' ? 'Comissões' : expenseGroupLabel(r.group),
       inResult: r.inResult !== false,
       count: toNumber(r.count, 0),
       amount: toNumber(r.amount, 0)

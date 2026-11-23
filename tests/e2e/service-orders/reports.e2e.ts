@@ -50,7 +50,7 @@ test.describe('OS-J: the order in the other modules', () => {
       await expect(dash).toBeVisible({ timeout: 90_000 })
       const dashboard = parseBRL(await dash.textContent({ timeout: 10_000 }))
       await page.goto('/app/reports')
-      const kpi = page.getByText('Receita bruta', { exact: true }).locator('xpath=preceding::p[1]')
+      const kpi = page.getByText('Faturamento do período', { exact: true }).locator('xpath=preceding::p[1]')
       await expect(kpi).toBeVisible({ timeout: 90_000 })
       const overview = parseBRL(await kpi.textContent({ timeout: 10_000 }))
       return { dashboard, overview }

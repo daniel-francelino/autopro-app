@@ -22,7 +22,7 @@ describe('CommissionsCompletionView (estático)', () => {
 
   it('chaves de URL próprias para filtros que mudam de semântica; nenhum filtro de OS da Visão 1', () => {
     const src = view()
-    for (const key of ['cOsStatus', 'launchState', 'cOsPayment', 'cOsMethod', 'cSortBy', 'cSortOrder']) {
+    for (const key of ['launchState', 'cOsPayment', 'cOsMethod', 'cSortBy', 'cSortOrder']) {
       expect(src, key).toMatch(new RegExp(`useReportQueryParam(<string>)?\\('${key}'`))
     }
     // Período e funcionários vêm do estado compartilhado; status/pagamento da OS da Visão 1 não são usados.
@@ -34,7 +34,6 @@ describe('CommissionsCompletionView (estático)', () => {
 
   it('valores vindos da URL são validados antes de usar', () => {
     const src = view()
-    expect(src).toMatch(/pickAllowed\(osStatusParam\.value/)
     expect(src).toMatch(/pickAllowed\(osPaymentParam\.value/)
     expect(src).toMatch(/pickAllowed\(osMethodParam\.value/)
     expect(src).toMatch(/normalizeCompletionLaunchState\(launchStateParam\.value\)/)
@@ -43,10 +42,12 @@ describe('CommissionsCompletionView (estático)', () => {
 
   it('filtros do plano 4.2 e sem bônus nem status pago/pendente da comissão', () => {
     const src = view()
-    for (const t of ['Data de conclusão da OS', 'Funcionário', 'Status da OS', 'Pagamento da OS', 'Situação da comissão', 'Buscar']) {
+    for (const t of ['Data de conclusão da OS', 'Funcionário', 'Pagamento da OS', 'Situação da comissão', 'Buscar']) {
       expect(src, t).toContain(t)
     }
     expect(src).not.toMatch(/recordType|bonus|Bônus|commissionStatus/)
+    // O filtro "Status da OS" foi removido da tela (sem filtro, o servidor usa Concluída, Faturada e Entregue).
+    expect(src).not.toMatch(/Status da OS|cOsStatus|osStatusParam|orderStatusOptions/)
   })
 
   it('cards: 4 cards do plano 4.2 com popover de detalhes', () => {
@@ -119,7 +120,7 @@ describe('commission-completion-filters', () => {
       ...base, employeeIds: ['e1'], orderStatus: ['open', 'invoiced'], paymentStatus: ['paid', 'partial'], paymentMethods: ['pix', 'x'],
       launchState: 'unlaunched', searchTerm: ' Ana ', sortBy: 'remaining', sortOrder: 'asc'
     })).toEqual({
-      dateFrom: '2026-03-01', dateTo: '2026-03-31', employeeIds: ['e1'], orderStatus: ['invoiced'], paymentStatusFilters: ['paid'],
+      dateFrom: '2026-03-01', dateTo: '2026-03-31', employeeIds: ['e1'], orderStatus: ['invoiced'], paymentStatusFilters: ['paid', 'partial'],
       paymentMethods: ['pix'], launchState: 'unlaunched', searchTerm: 'Ana', sortBy: 'remaining', sortOrder: 'asc'
     })
   })

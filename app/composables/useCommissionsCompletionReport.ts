@@ -39,7 +39,6 @@ export interface CompletionReportFilters {
   dateFrom: Source<string>
   dateTo: Source<string>
   selectedEmployees: Source<string[]>
-  orderStatus: Source<string[]>
   paymentStatus: Source<string[]>
   paymentMethods: Source<string[]>
   launchState: Source<string>
@@ -87,7 +86,6 @@ export function useCommissionsCompletionReport(filters: CompletionReportFilters)
           dateFrom: filters.dateFrom.value,
           dateTo: filters.dateTo.value,
           employeeIds: filters.selectedEmployees.value,
-          orderStatus: filters.orderStatus.value,
           paymentStatus: filters.paymentStatus.value,
           paymentMethods: filters.paymentMethods.value,
           launchState: filters.launchState.value,
@@ -118,7 +116,7 @@ export function useCommissionsCompletionReport(filters: CompletionReportFilters)
 
   watch(
     [
-      filters.dateFrom, filters.dateTo, filters.selectedEmployees, filters.orderStatus, filters.paymentStatus,
+      filters.dateFrom, filters.dateTo, filters.selectedEmployees, filters.paymentStatus,
       filters.paymentMethods, filters.launchState, filters.searchTerm, filters.sortBy, filters.sortOrder
     ],
     () => { void load() },
