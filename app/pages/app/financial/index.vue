@@ -1109,16 +1109,6 @@ const columns = [
 
           <template #actions-cell="{ row }">
             <div class="flex items-center justify-end gap-2">
-              <UTooltip text="Ver detalhes">
-                <UButton
-                  icon="i-lucide-eye"
-                  color="neutral"
-                  variant="ghost"
-                  size="xs"
-                  @click="openDetail(row.original as Entry)"
-                />
-              </UTooltip>
-
               <UTooltip
                 v-if="canUpdate && !isPaidStatus((row.original as Entry).status)"
                 text="Marcar como pago"
@@ -1130,6 +1120,16 @@ const columns = [
                   size="xs"
                   :loading="isPaying && payingEntryId === String((row.original as Entry).id)"
                   @click="pay(row.original as Entry)"
+                />
+              </UTooltip>
+
+              <UTooltip text="Ver detalhes">
+                <UButton
+                  icon="i-lucide-eye"
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  @click="openDetail(row.original as Entry)"
                 />
               </UTooltip>
 
