@@ -284,6 +284,4 @@ watch(
     <NotificationsSlideover />
     <PageHelpSlideover />
   </UDashboardGroup>
-
-  <OnboardingFlowModal />
 </template>
