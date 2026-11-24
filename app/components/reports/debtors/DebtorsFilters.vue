@@ -10,6 +10,7 @@ import {
 
 const props = defineProps<{
   clients: Array<{ value: string, label: string }>
+  viewMode?: 'clients' | 'orders'
 }>()
 
 const dateFrom = defineModel<string>('dateFrom')
@@ -125,7 +126,7 @@ const clientOptions = computed<TagFilterOption[]>(() =>
 
       <div class="min-w-0">
         <p class="mb-1 text-xs font-medium text-muted">
-          Vencimento no período
+          {{ viewMode === 'orders' ? 'Conclusão da OS no período' : 'Vencimento no período' }}
         </p>
         <UiDateRangePicker
           v-model:from="dateFrom"

@@ -154,11 +154,22 @@ export default defineEventHandler(async (event) => {
 
   const debtorsMap: Record<string, DebtorAggregate> = {}
 
-  function getEligibleDueInfo(dueDate: string | null) {
+  // Base do período: visão por cliente = vigência (vencimento da parcela/prazo da OS);
+  // visão por OS = data de conclusão da OS (legado sem conclusão cai na entrada; em andamento usa a entrada),
+  // igual à Visão geral e ao relatório de Clientes. Atraso e Em atraso/Em dia seguem sempre o vencimento.
+  function periodKeyForOrder(order: DebtorOrderRecord | undefined, dueKey: string) {
+    if (viewMode !== 'orders') return dueKey
+    const finished = ['completed', 'invoiced', 'delivered'].includes(String(order?.status || ''))
+    return dayKeyBRT(finished ? (order?.completion_date || order?.entry_date) : order?.entry_date) || null
+  }
+
+  function getEligibleDueInfo(dueDate: string | null, order?: DebtorOrderRecord) {
     const dueKey = dayKeyBRT(dueDate)
     if (!dueKey) return null
-    if (dateFromKey && dueKey < dateFromKey) return null
-    if (dateToKey && dueKey > dateToKey) return null
+    const periodKey = periodKeyForOrder(order, dueKey)
+    if (!periodKey) return null
+    if (dateFromKey && periodKey < dateFromKey) return null
+    if (dateToKey && periodKey > dateToKey) return null
 
     const daysOverdue = Math.max(0, diffDayKeys(dueKey, today))
     const status = dueKey < today ? 'overdue' as const : 'current' as const
@@ -201,7 +212,7 @@ export default defineEventHandler(async (event) => {
     if (!clientId) continue
 
     const dueDate = order?.expected_payment_date || order?.entry_date || null
-    const dueInfo = getEligibleDueInfo(dueDate)
+    const dueInfo = getEligibleDueInfo(dueDate, order)
     if (!dueInfo) continue
 
     // Linhas ativas (pagas ou pendentes) já são contadas: as pendentes entram abaixo, as pagas já foram recebidas.
@@ -232,7 +243,7 @@ export default defineEventHandler(async (event) => {
     if (!clientId) continue
 
     const dueDate = installment?.due_date || null
-    const dueInfo = getEligibleDueInfo(dueDate)
+    const dueInfo = getEligibleDueInfo(dueDate, order)
     if (!dueInfo) continue
 
     const received = installment.id ? (receivedByInstallmentId.get(String(installment.id)) || 0) : 0
@@ -256,7 +267,7 @@ export default defineEventHandler(async (event) => {
     const clientId = String(order?.client_id || '')
     if (!clientId) continue
     if (clientIds.length > 0 && !clientIds.includes(clientId)) continue
-    const dueInfo = getEligibleDueInfo(installment?.due_date || null)
+    const dueInfo = getEligibleDueInfo(installment?.due_date || null, order)
     if (!dueInfo) continue
     if (statusFilters.length > 0 && !statusFilters.includes(dueInfo.status)) continue
     if (paymentMethodFilters.length > 0 && !paymentMethodFilters.includes(String(installment?.payment_method || 'no_payment'))) continue

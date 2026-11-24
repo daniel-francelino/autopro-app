@@ -63,7 +63,7 @@ const sections = computed(() => {
             { label: 'Em dia', value: formatCurrency(current.value) },
             { label: 'Total', value: formatCurrency(total.value) }
           ],
-          hint: 'Soma de tudo que está pendente nas parcelas e nas OS sem parcela, dentro do período de vencimento e dos filtros. Parcelas parcialmente pagas contam só o que falta. Igual a Em atraso + Em dia.'
+          hint: 'Soma de tudo que está pendente nas parcelas e nas OS sem parcela, dentro do período e dos filtros (por cliente, o período é o vencimento; por OS, a data de conclusão da OS). Parcelas parcialmente pagas contam só o que falta. Igual a Em atraso + Em dia.'
         },
         {
           key: 'overdue',
@@ -84,16 +84,6 @@ const sections = computed(() => {
           color: 'text-success',
           details: [],
           hint: 'Parcelas que vencem hoje ou depois.'
-        },
-        {
-          key: 'cancelled',
-          label: 'Cancelado',
-          sub: 'fora do total',
-          value: formatCurrency(props.totals.cancelled ?? 0),
-          icon: 'i-lucide-ban',
-          color: 'text-muted',
-          details: [],
-          hint: 'Parcelas canceladas dentro dos mesmos filtros. É informativo: não entra em Total a receber, Em atraso nem Em dia.'
         }
       ]
     }
@@ -169,7 +159,7 @@ const sections = computed(() => {
           {{ section.title }}
         </h2>
       </div>
-      <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div class="grid grid-cols-2 gap-3" :class="section.cards.length === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'">
         <UPopover
           v-for="card in section.cards"
           :key="card.key"

@@ -5,6 +5,7 @@ import type { DebtorDetailData, DebtorPendingItem } from '~/components/reports/d
 import { useMediaQuery } from '@vueuse/core'
 import {
   debtorStatusColor,
+  debtorStatusIcon,
   formatDaysOverdue,
   formatDebtorStatusLabel
 } from '~/utils/report-debtors'
@@ -337,6 +338,11 @@ function openOrderDetails(row: DebtorOrderRow) {
   detailOpen.value = true
 }
 
+const viewItems = computed(() => [
+  { label: `Clientes (${counts.value.clients ?? 0})`, value: 'clients' as const, icon: 'i-lucide-user-round' },
+  { label: `OS (${counts.value.orders ?? 0})`, value: 'orders' as const, icon: 'i-lucide-file-text' }
+])
+
 function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
   if (viewMode.value === 'clients') {
     openClientDetails(row as DebtorReportItem)
@@ -354,6 +360,14 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
 
     <template #body>
       <div class="space-y-4 p-4">
+        <UTabs
+          v-model="viewMode"
+          :items="viewItems"
+          :content="false"
+          variant="link"
+          class="min-w-0"
+        />
+
         <ReportsDebtorsFilters
           v-model:date-from="dateFrom"
           v-model:date-to="dateTo"
@@ -362,6 +376,7 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
           v-model:payment-method-filters="paymentMethodFilters"
           v-model:order-status-filters="orderStatusFilters"
           :clients="availableClients"
+          :view-mode="viewMode"
         />
 
         <ReportsDebtorsSummary
@@ -431,29 +446,6 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
                 :overdue="selectionSummary.overdue"
                 :current="selectionSummary.current"
               />
-
-              <div class="inline-flex" role="group" aria-label="Modo de visualização">
-                <UButton
-                  icon="i-lucide-user-round"
-                  color="neutral"
-                  size="md"
-                  class="min-h-11 rounded-r-none"
-                  :variant="viewMode === 'clients' ? 'solid' : 'outline'"
-                  :aria-pressed="viewMode === 'clients'"
-                  :label="`Clientes (${counts.clients ?? 0})`"
-                  @click="viewMode = 'clients'"
-                />
-                <UButton
-                  icon="i-lucide-file-text"
-                  color="neutral"
-                  size="md"
-                  class="-ml-px min-h-11 rounded-l-none"
-                  :variant="viewMode === 'orders' ? 'solid' : 'outline'"
-                  :aria-pressed="viewMode === 'orders'"
-                  :label="`OS (${counts.orders ?? 0})`"
-                  @click="viewMode = 'orders'"
-                />
-              </div>
             </div>
           </template>
 
@@ -482,12 +474,9 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
           </template>
 
           <template #pending_items-cell="{ row }">
-            <UBadge
-              color="info"
-              variant="soft"
-              size="xs"
-              :label="String((row.original.pendingItems as unknown[] | undefined)?.length ?? 0)"
-            />
+            <span class="tabular-nums">
+              {{ (row.original.pendingItems as unknown[] | undefined)?.length ?? 0 }}
+            </span>
           </template>
 
           <template #earliestDue-cell="{ row }">
@@ -514,7 +503,9 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
                 :color="debtorStatusColor(String(row.original.status ?? ''))"
                 variant="subtle"
                 :label="formatDebtorStatusLabel(String(row.original.status ?? ''))"
-                size="xs"
+                :leading-icon="debtorStatusIcon(String(row.original.status ?? ''))"
+                size="sm"
+                class="px-2.5 py-1"
               />
               <span v-if="Number(row.original.daysOverdue ?? 0) > 0" class="text-xs text-muted">
                 {{ formatDaysOverdue(Number(row.original.daysOverdue)) }}

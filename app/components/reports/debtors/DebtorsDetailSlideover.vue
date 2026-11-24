@@ -232,7 +232,9 @@ const headerSubtitle = computed(() => {
                 :color="debtorStatusColor(data.status)"
                 variant="subtle"
                 :label="formatDebtorStatusLabel(data.status)"
-                size="xs"
+                :leading-icon="debtorStatusIcon(data.status)"
+                size="sm"
+                class="px-2.5 py-1"
               />
             </div>
             <div v-if="data.mode === 'orders' && data.orderNumber" class="flex items-center justify-between gap-3 text-sm">

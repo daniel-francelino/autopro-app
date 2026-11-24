@@ -96,6 +96,25 @@ describe('3.12 debtors', () => {
   })
 })
 
+describe('3.12 debtors: base do período por visão', () => {
+  it('cliente = vigência (vencimento); OS = data de conclusão. Mesma OS, mesmo período (março)', async () => {
+    const org = { organization_id: 'org-a', deleted_at: null }
+    fake.tables.clients!.push({ id: 'c8', ...org, name: 'Periodo', created_at: '2026-03-02T10:00:00Z' })
+    fake.tables.service_orders!.push({ id: 'P1', ...org, client_id: 'c8', number: '80', status: 'completed', entry_date: '2026-02-20', completion_date: '2026-03-10', total_amount: 100, total_cost_amount: 0, commission_amount: 0, payment_status: 'pending', payment_method: 'pix', is_installment: true, items: [] })
+    fake.tables.service_order_installments!.push(
+      { id: 'p1', ...org, service_order_id: 'P1', kind: 'installment', installment_number: 1, amount: 100, status: 'pending', due_date: '2026-04-20' }
+    )
+    const period = { clientIds: ['c8'], dateFrom: '2026-03-01', dateTo: '2026-03-31' }
+    expect((await debtors({ ...period, viewMode: 'clients' })).items).toHaveLength(0) // vence em abril: fora
+    const orders = (await debtors({ ...period, viewMode: 'orders' })).orderItems
+    expect(orders).toHaveLength(1) // concluída em março: dentro
+    expect(orders[0]).toMatchObject({ orderNumber: '80', totalOwed: 100, status: 'current' }) // status segue o vencimento
+    const out = { clientIds: ['c8'], dateFrom: '2026-04-01', dateTo: '2026-04-30' }
+    expect((await debtors({ ...out, viewMode: 'clients' })).items).toHaveLength(1)
+    expect((await debtors({ ...out, viewMode: 'orders' })).orderItems).toHaveLength(0)
+  })
+})
+
 describe('3.12 debtors: summary aditivo e sortBy=overdue_amount', () => {
   it('summary.overdueByAge soma totals.overdue (150) e cai na faixa certa; oldestOverdueDays > 0', async () => {
     const r = await debtors()
