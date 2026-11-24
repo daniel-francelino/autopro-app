@@ -18,7 +18,7 @@ const props = defineProps<{
   }
   summary?: {
     overdueByAge?: { d1_30?: Bucket, d31_60?: Bucket, d61_90?: Bucket, d90plus?: Bucket }
-    topDebtor?: { clientId: string, clientName: string, totalOwed: number } | null
+    topDebtor?: { clientId: string, clientName: string, totalOwed: number, overdueAmount: number } | null
     oldestOverdueDays?: number
   } | null
   loading?: boolean
@@ -33,6 +33,7 @@ function formatCurrency(v: number | string) {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
+const roundCents = (v: number) => Math.round(v * 100) / 100
 const total = computed(() => props.totals.total ?? 0)
 const overdue = computed(() => props.totals.overdue ?? 0)
 const current = computed(() => props.totals.current ?? 0)
@@ -59,31 +60,11 @@ const sections = computed(() => {
           icon: 'i-lucide-badge-dollar-sign',
           color: 'text-primary',
           details: [
-            { label: 'Em atraso', value: formatCurrency(overdue.value) },
-            { label: 'Em dia', value: formatCurrency(current.value) },
+            { label: 'Em atraso', note: `${percentOf(overdue.value, total.value)}% do total`, value: formatCurrency(overdue.value) },
+            { label: 'Em dia', note: `${percentOf(current.value, total.value)}% do total`, value: formatCurrency(current.value) },
             { label: 'Total', value: formatCurrency(total.value) }
           ],
-          hint: 'Soma de tudo que está pendente nas parcelas e nas OS sem parcela, dentro do período e dos filtros (por cliente, o período é o vencimento; por OS, a data de conclusão da OS). Parcelas parcialmente pagas contam só o que falta. Igual a Em atraso + Em dia.'
-        },
-        {
-          key: 'overdue',
-          label: 'Em atraso',
-          sub: `${percentOf(overdue.value, total.value)}% do total`,
-          value: formatCurrency(overdue.value),
-          icon: 'i-lucide-triangle-alert',
-          color: 'text-error',
-          details: [],
-          hint: 'Parcelas com vencimento anterior a hoje. A classificação é por parcela, não pelo pior item do cliente.'
-        },
-        {
-          key: 'current',
-          label: 'Em dia',
-          sub: `${percentOf(current.value, total.value)}% do total`,
-          value: formatCurrency(current.value),
-          icon: 'i-lucide-calendar-check-2',
-          color: 'text-success',
-          details: [],
-          hint: 'Parcelas que vencem hoje ou depois.'
+          hint: 'Soma de tudo que está pendente nas parcelas e nas OS sem parcela, dentro do período e dos filtros (por cliente, o período é o vencimento; por OS, a data de conclusão da OS). Parcelas parcialmente pagas contam só o que falta. Em atraso são parcelas com vencimento anterior a hoje (classificadas por parcela, não pelo pior item do cliente); em dia vencem hoje ou depois.'
         }
       ]
     }
@@ -100,19 +81,18 @@ const sections = computed(() => {
       icon: 'i-lucide-hourglass',
       color: 'text-error',
       details: [] as Detail[],
-      hint: `Valor em atraso com ${label.toLowerCase()} de vencimento, por parcela. As quatro faixas somam o valor de Em atraso.`
+      hint: `Valor em atraso com ${label.toLowerCase()} de vencimento, por parcela. As três faixas somam o valor em atraso.`
     })
-    result.push({
-      key: 'age',
-      title: 'Atraso por faixa',
-      icon: 'i-lucide-hourglass',
-      cards: [
-        bucketCard('d1_30', '1 a 30 dias', b.d1_30),
-        bucketCard('d31_60', '31 a 60 dias', b.d31_60),
-        bucketCard('d61_90', '61 a 90 dias', b.d61_90),
-        bucketCard('d90plus', 'Mais de 90 dias', b.d90plus)
-      ]
-    })
+    // Mesma linha do Total a receber: 1 a 30, 31 a 60 e mais de 60 dias (61-90 + 90+).
+    const over60: Bucket = {
+      amount: roundCents((b.d61_90?.amount ?? 0) + (b.d90plus?.amount ?? 0)),
+      count: (b.d61_90?.count ?? 0) + (b.d90plus?.count ?? 0)
+    }
+    result[0]!.cards.push(
+      bucketCard('d1_30', '1 a 30 dias', b.d1_30),
+      bucketCard('d31_60', '31 a 60 dias', b.d31_60),
+      bucketCard('over60', 'Mais de 60 dias', over60)
+    )
   }
 
   if (s) {
@@ -124,13 +104,13 @@ const sections = computed(() => {
       cards: [
         {
           key: 'topDebtor',
-          label: 'Maior devedor',
-          sub: top ? `${top.clientName} · ${percentOf(top.totalOwed, total.value)}% do total` : 'sem devedores',
-          value: top ? formatCurrency(top.totalOwed) : '—',
+          label: 'Maior valor em atraso',
+          sub: top ? `${top.clientName} · ${percentOf(top.overdueAmount, overdue.value)}% do atraso` : 'sem atrasos',
+          value: top ? formatCurrency(top.overdueAmount) : '—',
           icon: 'i-lucide-user-round',
           color: 'text-primary',
           details: [],
-          hint: 'Cliente com o maior valor pendente (em atraso + em dia) dentro dos filtros atuais.'
+          hint: 'Cliente com o maior valor em atraso dentro dos filtros atuais. A porcentagem é sobre o total em atraso.'
         },
         {
           key: 'oldest',

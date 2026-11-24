@@ -56,7 +56,7 @@ interface DebtorsTotals {
 
 interface DebtorsSummaryData {
   overdueByAge?: Record<'d1_30' | 'd31_60' | 'd61_90' | 'd90plus', { amount: number, count: number }>
-  topDebtor?: { clientId: string, clientName: string, totalOwed: number } | null
+  topDebtor?: { clientId: string, clientName: string, totalOwed: number, overdueAmount: number } | null
   oldestOverdueDays?: number
 }
 
@@ -148,8 +148,7 @@ const sortByMap: Record<string, string> = {
   daysOverdue: 'days_overdue',
   overdueAmount: 'overdue_amount',
   earliestDue: 'earliest_due',
-  // Status ordena por gravidade (dias em atraso; em dia = 0), sem depender da ordem alfabetica.
-  status_col: 'days_overdue',
+  status_col: 'status',
   orderNumber: 'order_number'
 }
 
@@ -162,8 +161,13 @@ watch([dateFrom, dateTo, debouncedSearch, clientIds, statusFilters, paymentMetho
   rowSelection.value = {}
 })
 
+// Na visão por cliente só valem período e clientes; os demais filtros (visíveis só na visão por OS) não são enviados.
+const orderFilters = computed(() => viewMode.value === 'orders'
+  ? { statusFilters: statusFilters.value, paymentMethodFilters: paymentMethodFilters.value, orderStatusFilters: orderStatusFilters.value }
+  : { statusFilters: [] as string[], paymentMethodFilters: [] as string[], orderStatusFilters: [] as string[] })
+
 const queryKey = computed(() =>
-  `report-debtors-${viewMode.value}-${page.value}-${debouncedSearch.value}-${dateFrom.value}-${dateTo.value}-${clientIds.value.join(',')}-${statusFilters.value.join(',')}-${paymentMethodFilters.value.join(',')}-${orderStatusFilters.value.join(',')}-${sortBy.value}-${sortOrder.value}`
+  `report-debtors-${viewMode.value}-${page.value}-${debouncedSearch.value}-${dateFrom.value}-${dateTo.value}-${clientIds.value.join(',')}-${orderFilters.value.statusFilters.join(',')}-${orderFilters.value.paymentMethodFilters.join(',')}-${orderFilters.value.orderStatusFilters.join(',')}-${sortBy.value}-${sortOrder.value}`
 )
 
 const { data, status, error, refresh } = await useAsyncData(
@@ -178,9 +182,9 @@ const { data, status, error, refresh } = await useAsyncData(
       dateFrom: dateFrom.value,
       dateTo: dateTo.value,
       clientIds: clientIds.value.length ? clientIds.value : undefined,
-      statusFilters: statusFilters.value.length ? statusFilters.value : undefined,
-      paymentMethodFilters: paymentMethodFilters.value.length ? paymentMethodFilters.value : undefined,
-      orderStatusFilters: orderStatusFilters.value.length ? orderStatusFilters.value : undefined,
+      statusFilters: orderFilters.value.statusFilters.length ? orderFilters.value.statusFilters : undefined,
+      paymentMethodFilters: orderFilters.value.paymentMethodFilters.length ? orderFilters.value.paymentMethodFilters : undefined,
+      orderStatusFilters: orderFilters.value.orderStatusFilters.length ? orderFilters.value.orderStatusFilters : undefined,
       sortBy: sortBy.value,
       sortOrder: sortOrder.value
     }
@@ -206,15 +210,16 @@ const errorMessage = computed(() => {
 
 const hasTagFilters = computed(() =>
   clientIds.value.length > 0
-  || statusFilters.value.length > 0
-  || paymentMethodFilters.value.length > 0
-  || orderStatusFilters.value.length > 0
+  || orderFilters.value.statusFilters.length > 0
+  || orderFilters.value.paymentMethodFilters.length > 0
+  || orderFilters.value.orderStatusFilters.length > 0
 )
 const hasActiveFilters = computed(() => hasTagFilters.value || Boolean(debouncedSearch.value))
 
 // Só os 4 filtros de tag; período e busca ficam (uma única requisição, pois o watch agrupa).
 function clearTagFilters() {
   clientIds.value = []
+  if (viewMode.value !== 'orders') return
   statusFilters.value = []
   paymentMethodFilters.value = []
   orderStatusFilters.value = []
@@ -257,6 +262,7 @@ const clientColumns = [
   { accessorKey: 'overdueAmount', header: 'Em atraso' },
   { accessorKey: 'totalOwed', header: 'Total devido' },
   { id: 'status_col', header: 'Status' },
+  { accessorKey: 'daysOverdue', header: 'Dias em atraso' },
   { id: 'actions', header: '', enableSorting: false }
 ]
 
@@ -268,6 +274,7 @@ const orderColumns = [
   { accessorKey: 'overdueAmount', header: 'Em atraso' },
   { accessorKey: 'totalOwed', header: 'Total devido' },
   { id: 'status_col', header: 'Status' },
+  { accessorKey: 'daysOverdue', header: 'Dias em atraso' },
   { id: 'actions', header: '', enableSorting: false }
 ]
 
@@ -338,10 +345,10 @@ function openOrderDetails(row: DebtorOrderRow) {
   detailOpen.value = true
 }
 
-const viewItems = computed(() => [
-  { label: `Clientes (${counts.value.clients ?? 0})`, value: 'clients' as const, icon: 'i-lucide-user-round' },
-  { label: `OS (${counts.value.orders ?? 0})`, value: 'orders' as const, icon: 'i-lucide-file-text' }
-])
+const viewItems = [
+  { label: 'Clientes', value: 'clients' as const, icon: 'i-lucide-user-round' },
+  { label: 'OS', value: 'orders' as const, icon: 'i-lucide-file-text' }
+]
 
 function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
   if (viewMode.value === 'clients') {
@@ -498,19 +505,21 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
           </template>
 
           <template #status_col-cell="{ row }">
-            <div class="flex items-center justify-start gap-2">
-              <UBadge
-                :color="debtorStatusColor(String(row.original.status ?? ''))"
-                variant="subtle"
-                :label="formatDebtorStatusLabel(String(row.original.status ?? ''))"
-                :leading-icon="debtorStatusIcon(String(row.original.status ?? ''))"
-                size="sm"
-                class="px-2.5 py-1"
-              />
-              <span v-if="Number(row.original.daysOverdue ?? 0) > 0" class="text-xs text-muted">
-                {{ formatDaysOverdue(Number(row.original.daysOverdue)) }}
-              </span>
-            </div>
+            <UBadge
+              :color="debtorStatusColor(String(row.original.status ?? ''))"
+              variant="subtle"
+              :label="formatDebtorStatusLabel(String(row.original.status ?? ''))"
+              :leading-icon="debtorStatusIcon(String(row.original.status ?? ''))"
+              size="sm"
+              class="px-2.5 py-1"
+            />
+          </template>
+
+          <template #daysOverdue-cell="{ row }">
+            <span v-if="Number(row.original.daysOverdue ?? 0) > 0" class="tabular-nums text-muted">
+              {{ formatDaysOverdue(Number(row.original.daysOverdue)) }}
+            </span>
+            <span v-else class="text-muted">—</span>
           </template>
 
           <template #actions-cell="{ row }">
@@ -518,8 +527,7 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
               icon="i-lucide-eye"
               color="neutral"
               variant="ghost"
-              size="md"
-              class="min-h-11 min-w-11"
+              size="sm"
               :aria-label="viewMode === 'clients' ? `Ver detalhes de ${row.original.clientName}` : `Ver detalhes da OS ${row.original.orderNumber ?? ''} de ${row.original.clientName}`"
               @click="handleOpenDetails(row.original as DebtorReportItem | DebtorOrderRow)"
             />

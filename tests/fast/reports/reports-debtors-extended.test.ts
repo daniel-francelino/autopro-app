@@ -126,9 +126,10 @@ describe('3.12 debtors: summary aditivo e sortBy=overdue_amount', () => {
     // contrato antigo intacto
     expect(r.totals).toMatchObject({ total: 1300, overdue: 150, current: 1150, cancelled: 100 })
   })
-  it('topDebtor = maior totalOwed e respeita clientIds', async () => {
-    expect((await debtors()).summary.topDebtor).toMatchObject({ clientId: 'c1', totalOwed: 500 })
-    expect((await debtors({ clientIds: 'c3' })).summary.topDebtor).toMatchObject({ clientId: 'c3', totalOwed: 400 })
+  it('topDebtor = cliente com maior valor EM ATRASO (não o maior total) e respeita clientIds', async () => {
+    expect((await debtors()).summary.topDebtor).toMatchObject({ clientId: 'c3', totalOwed: 400, overdueAmount: 150 })
+    expect((await debtors({ clientIds: 'c3' })).summary.topDebtor).toMatchObject({ clientId: 'c3', overdueAmount: 150 })
+    expect((await debtors({ clientIds: 'c1' })).summary.topDebtor).toBeNull() // c1 deve 500, nada vencido
   })
   it('sem devedores: topDebtor null, faixas zeradas, oldestOverdueDays 0', async () => {
     const r = await debtors({ searchTerm: 'zzz-inexistente' })

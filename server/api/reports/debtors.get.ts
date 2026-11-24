@@ -37,6 +37,8 @@ interface PendingItem {
   orderStatus: string | null
   daysOverdue: number
   status: 'overdue' | 'current'
+  // Só para parcelas: "Parcela 2/5", "Entrada" ou "Avulso" (aditivo; `number` segue igual).
+  installmentLabel?: string | null
 }
 
 interface DebtorAggregate {
@@ -142,6 +144,22 @@ export default defineEventHandler(async (event) => {
     const installmentId = tx.service_order_installment_id ? String(tx.service_order_installment_id) : null
     if (!installmentId) continue
     receivedByInstallmentId.set(installmentId, (receivedByInstallmentId.get(installmentId) || 0) + toNumber(tx.amount, 0))
+  }
+
+  // Quantas parcelas regulares cada OS tem (para exibir "Parcela 2/5").
+  const regularCountByOrderId = new Map<string, number>()
+  for (const line of installments) {
+    if (line.kind === 'down_payment' || line.kind === 'extra') continue
+    const key = String(line.service_order_id || '')
+    regularCountByOrderId.set(key, (regularCountByOrderId.get(key) || 0) + 1)
+  }
+
+  function installmentFullLabel(installment: InstallmentRecord) {
+    if (installment.kind === 'down_payment') return 'Entrada'
+    if (installment.kind === 'extra') return 'Avulso'
+    const total = regularCountByOrderId.get(String(installment.service_order_id || '')) || 0
+    const n = installment.installment_number || '?'
+    return `Parcela ${n}/${Math.max(total, Number(n) || 0, 1)}`
   }
 
   function installmentLabel(installment: InstallmentRecord) {
@@ -252,7 +270,7 @@ export default defineEventHandler(async (event) => {
 
     addPendingItem(clientId, {
       type: 'installment', id: installment.id, orderId: order.id, orderNumber: String(order?.number || '-'), number: `${order?.number || '-'} ${installmentLabel(installment)}`,
-      amount, dueDate, paymentMethod: installment?.payment_method || null,
+      amount, dueDate, paymentMethod: installment?.payment_method || null, installmentLabel: installmentFullLabel(installment),
       orderStatus: order?.status || null, daysOverdue: dueInfo.daysOverdue,
       status: dueInfo.status
     })
@@ -414,9 +432,11 @@ export default defineEventHandler(async (event) => {
   const bucketsSum = roundMoney(ageBuckets.d1_30.amount + ageBuckets.d31_60.amount + ageBuckets.d61_90.amount + ageBuckets.d90plus.amount)
   if (bucketsSum !== overdueTotal) ageBuckets.d90plus.amount = roundMoney(ageBuckets.d90plus.amount + (overdueTotal - bucketsSum))
 
-  let topDebtor: { clientId: string, clientName: string, totalOwed: number } | null = null
+  // Maior devedor = cliente com o maior valor EM ATRASO (sem atraso => null). totalOwed segue no contrato.
+  let topDebtor: { clientId: string, clientName: string, totalOwed: number, overdueAmount: number } | null = null
   for (const d of debtors) {
-    if (!topDebtor || d.totalOwed > topDebtor.totalOwed) topDebtor = { clientId: d.clientId, clientName: d.clientName, totalOwed: d.totalOwed }
+    if (d.overdueAmount <= 0) continue
+    if (!topDebtor || d.overdueAmount > topDebtor.overdueAmount) topDebtor = { clientId: d.clientId, clientName: d.clientName, totalOwed: d.totalOwed, overdueAmount: d.overdueAmount }
   }
   const summary = { overdueByAge: ageBuckets, topDebtor, oldestOverdueDays }
 

@@ -74,13 +74,20 @@ const orderStatusOptions: TagFilterOption[] = [
               : 'i-lucide-check-circle-2'
 }))
 
-// Conta os 4 filtros de tag ativos (período e busca não entram).
-const activeCount = computed(() =>
-  [clientIds.value, statusFilters.value, paymentMethodFilters.value, orderStatusFilters.value].filter(v => v.length > 0).length
-)
+// Visão por cliente (foco na dívida): só período e clientes. Visão por OS (geral): todos os filtros.
+const isOrdersView = computed(() => props.viewMode === 'orders')
+
+// Conta só os filtros de tag visíveis na visão atual (período e busca não entram).
+const activeCount = computed(() => {
+  const visible = isOrdersView.value
+    ? [clientIds.value, statusFilters.value, paymentMethodFilters.value, orderStatusFilters.value]
+    : [clientIds.value]
+  return visible.filter(v => v.length > 0).length
+})
 
 function clearFilters() {
   clientIds.value = []
+  if (!isOrdersView.value) return
   statusFilters.value = []
   paymentMethodFilters.value = []
   orderStatusFilters.value = []
@@ -100,8 +107,8 @@ const clientOptions = computed<TagFilterOption[]>(() =>
 
 <template>
   <UCard :ui="{ body: 'p-3' }">
-    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-      <div class="flex min-h-9 items-center gap-2 text-muted sm:col-span-2 lg:col-span-3">
+    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2" :class="{ 'lg:grid-cols-3': isOrdersView }">
+      <div class="flex min-h-9 items-center gap-2 text-muted sm:col-span-2" :class="{ 'lg:col-span-3': isOrdersView }">
         <UIcon name="i-lucide-filter" class="size-4 shrink-0" />
         <span class="text-sm font-medium">Filtros</span>
         <UBadge
@@ -147,7 +154,7 @@ const clientOptions = computed<TagFilterOption[]>(() =>
         />
       </div>
 
-      <div class="min-w-0">
+      <div v-if="isOrdersView" class="min-w-0">
         <p class="mb-1 text-xs font-medium text-muted">
           Status da pendência
         </p>
@@ -159,7 +166,7 @@ const clientOptions = computed<TagFilterOption[]>(() =>
         />
       </div>
 
-      <div class="min-w-0">
+      <div v-if="isOrdersView" class="min-w-0">
         <p class="mb-1 text-xs font-medium text-muted">
           Forma de pagamento
         </p>
@@ -171,7 +178,7 @@ const clientOptions = computed<TagFilterOption[]>(() =>
         />
       </div>
 
-      <div class="min-w-0">
+      <div v-if="isOrdersView" class="min-w-0">
         <p class="mb-1 text-xs font-medium text-muted">
           Status da OS
         </p>
