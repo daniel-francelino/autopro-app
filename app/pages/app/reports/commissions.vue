@@ -56,8 +56,27 @@ const view = computed<CommissionView>({
 })
 const viewItems = [
   { label: 'Por pagamento', value: 'payment' as const, icon: 'i-lucide-credit-card' },
-  { label: 'Por conclusão da OS', value: 'completion' as const, icon: 'i-lucide-clipboard-check' }
+  { label: 'Por conclusão da OS', value: 'completion' as const, icon: 'i-lucide-clipboard-check' },
+  { label: 'Personalizado', value: 'custom' as const, icon: 'i-lucide-sliders-horizontal' }
 ]
+
+// Visão "Personalizado": mesma lista de "Por pagamento" + base de data à escolha, filtros da OS e busca.
+// Chaves de URL próprias (cuDateField, cuOrderStatus, cuOsPayment, cuOsMethod; as de "Por conclusão" são cOs*) para não contaminar "Por pagamento" via localStorage.
+const isCustom = computed(() => view.value === 'custom')
+const customDateField = useReportQueryParam<string>('cuDateField', 'due')
+const customOrderStatus = useReportQueryParam('cuOrderStatus', [] as string[])
+const customOrderPayment = useReportQueryParam('cuOsPayment', [] as string[])
+const customOrderMethod = useReportQueryParam('cuOsMethod', [] as string[])
+const customSearch = ref('')
+const debouncedCustomSearch = refDebounced(customSearch, 400)
+
+// Fora do Personalizado, a lista volta ao comportamento de "Por pagamento" (vigência, sem filtros da OS).
+const NO_VALUES: string[] = []
+const effectiveDateField = computed(() => isCustom.value ? customDateField.value : 'due')
+const effectiveOrderStatus = computed(() => isCustom.value ? customOrderStatus.value : NO_VALUES)
+const effectiveOrderPayment = computed(() => isCustom.value ? customOrderPayment.value : NO_VALUES)
+const effectiveOrderMethod = computed(() => isCustom.value ? customOrderMethod.value : NO_VALUES)
+const effectiveSearch = computed(() => isCustom.value ? debouncedCustomSearch.value : '')
 
 // Filter state
 const commissionStatus = useReportQueryParam('commissionStatus', [] as string[])
@@ -164,7 +183,12 @@ const {
   employees
 } = useCommissionsReportList({
   dateFrom, dateTo, selectedEmployees, commissionStatus, recordType,
-  sortBy, sortOrder
+  sortBy, sortOrder,
+  dateField: effectiveDateField,
+  orderStatus: effectiveOrderStatus,
+  orderPaymentStatus: effectiveOrderPayment,
+  orderPaymentMethod: effectiveOrderMethod,
+  searchTerm: effectiveSearch
 })
 
 await loadCommissions()
@@ -172,7 +196,8 @@ await loadCommissions()
 // The composable already resets the list itself for these same dependencies —
 // this only clears the row selection, which is page-level UI state it doesn't know about.
 watch(
-  [dateFrom, dateTo, selectedEmployees, commissionStatus, recordType, sortBy, sortOrder],
+  [dateFrom, dateTo, selectedEmployees, commissionStatus, recordType, sortBy, sortOrder,
+    effectiveDateField, effectiveOrderStatus, effectiveOrderPayment, effectiveOrderMethod, effectiveSearch],
   () => { selectedIds.value = [] }
 )
 
@@ -540,12 +565,16 @@ async function exportReport(format: 'csv' | 'pdf') {
         body: {
           format,
           view: view.value,
-          dateField: 'due',
+          dateField: effectiveDateField.value,
           dateFrom: dateFrom.value,
           dateTo: dateTo.value,
           employeeIds: selectedEmployees.value.length ? selectedEmployees.value : undefined,
           status: commissionStatus.value.length ? commissionStatus.value : undefined,
           recordType: recordType.value.length ? recordType.value : undefined,
+          orderStatusFilters: effectiveOrderStatus.value.length ? effectiveOrderStatus.value : undefined,
+          paymentStatusFilters: effectiveOrderPayment.value.length ? effectiveOrderPayment.value : undefined,
+          paymentMethods: effectiveOrderMethod.value.length ? effectiveOrderMethod.value : undefined,
+          searchTerm: effectiveSearch.value || undefined,
           sortBy: sortBy.value,
           sortOrder: sortOrder.value
         }
@@ -578,7 +607,7 @@ async function exportReport(format: 'csv' | 'pdf') {
     </template>
 
     <template #body>
-      <div class="space-y-4 p-4">
+      <div class="space-y-4">
         <div>
           <UTabs
             v-model="view"
@@ -598,6 +627,11 @@ async function exportReport(format: 'csv' | 'pdf') {
             v-model:selected-employees="selectedEmployees"
             v-model:commission-status="commissionStatus"
             v-model:record-type="recordType"
+            v-model:date-field="customDateField"
+            v-model:order-status="customOrderStatus"
+            v-model:order-payment-status="customOrderPayment"
+            v-model:order-payment-method="customOrderMethod"
+            :advanced="isCustom"
             :employees="employees"
           />
 
@@ -637,6 +671,8 @@ async function exportReport(format: 'csv' | 'pdf') {
 
           <AppDataTableInfinite
             v-model:sorting="sorting"
+            v-model:search-term="customSearch"
+            :show-search="isCustom"
             :columns="columns"
             :data="accumulatedItems as unknown as Record<string, unknown>[]"
             :loading="isLoading"
@@ -645,7 +681,7 @@ async function exportReport(format: 'csv' | 'pdf') {
             :total="totalFromServer"
             empty-icon="i-lucide-badge-percent"
             empty-title="Nenhuma comissão encontrada"
-            empty-description="Não há comissões registradas para o período selecionado."
+            :empty-description="isCustom ? 'Nenhuma comissão encontrada com os filtros escolhidos.' : 'Não há comissões registradas para o período selecionado.'"
             @load-more="loadMore"
           >
             <template #toolbar-right>

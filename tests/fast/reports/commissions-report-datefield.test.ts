@@ -407,15 +407,30 @@ describe('DF-19: front (estático; sem browser)', () => {
     // 3º argumento: { persist: false } — a aba padrão é sempre "Por pagamento" (não lembra a última escolha).
     expect(src).toMatch(/useReportQueryParam\('view', 'payment', \{ persist: false \}\)/)
     expect(src).toMatch(/<UTabs[\s\S]*?v-model="view"[\s\S]*?variant="link"/)
-    expect([...src.matchAll(/value: '(payment|completion)' as const/g)].map(m => m[1])).toEqual(['payment', 'completion'])
+    expect([...src.matchAll(/value: '(payment|completion|custom)' as const/g)].map(m => m[1])).toEqual(['payment', 'completion', 'custom'])
     expect(src).toContain('Por pagamento')
     expect(src).toContain('Por conclusão da OS')
+    expect(src).toContain('Personalizado')
   })
   it('view inválido/ausente cai em payment (normalizeCommissionView)', async () => {
     const { normalizeCommissionView: n } = await import('../../../lib/utils/commission-view')
     expect([undefined, null, '', 'xyz', 'PAYMENT', ['completion'], 1].map(n)).toEqual(Array(7).fill('payment'))
-    expect(['payment', 'completion'].map(n)).toEqual(['payment', 'completion'])
+    expect(['payment', 'completion', 'custom'].map(n)).toEqual(['payment', 'completion', 'custom'])
     expect(page()).toMatch(/normalizeCommissionView\(viewParam\.value\)/)
+  })
+  it('aba "Personalizado": mesma lista de "Por pagamento" + base de data e filtros da OS (estático)', () => {
+    const src = page()
+    const f = filters()
+    // Fora do Personalizado a lista volta ao padrão: vigência e sem filtros da OS.
+    expect(src).toMatch(/effectiveDateField = computed\(\(\) => isCustom\.value \? customDateField\.value : 'due'\)/)
+    expect(src).toMatch(/effectiveOrderStatus = computed\(\(\) => isCustom\.value \? customOrderStatus\.value : NO_VALUES\)/)
+    // Chaves de URL próprias (não contaminam "Por pagamento").
+    for (const key of ['cuDateField', 'cuOrderStatus', 'cuOsPayment', 'cuOsMethod']) expect(src).toContain(`'${key}'`)
+    expect(src).toContain(':advanced="isCustom"')
+    expect(src).toContain(':show-search="isCustom"')
+    // O filtro avançado só oferece as bases aceitas pelo servidor.
+    expect([...f.matchAll(/value: '(due|payment|completion|entry)' \}/g)].map(m => m[1])).toEqual(['due', 'payment', 'completion', 'entry'])
+    for (const label of ['Status da OS', 'Pagamento da OS', 'Forma de pagamento da OS', 'Base da data']) expect(f).toContain(label)
   })
   it('aba "Por conclusão da OS" renderiza CommissionsCompletionView (sem "Em breve") e não renderiza a Visão 1', () => {
     const src = page()
@@ -424,30 +439,39 @@ describe('DF-19: front (estático; sem browser)', () => {
     expect(src).not.toContain('Em breve')
     expect(src).not.toMatch(/<UAlert[^>]*v-if="view === 'completion'"/)
   })
-  it('não existe o seletor "Filtrar por" nem estado dateField no front da tela', () => {
+  it('seletor de base da data só existe no Personalizado (v-if advanced); "Por pagamento" segue fixo em vigência', () => {
     expect(filters()).not.toContain('Filtrar por')
-    expect(filters()).not.toMatch(/dateField/)
     expect(page()).not.toMatch(/Filtrar por/)
-    expect(page()).not.toMatch(/dateField(?!: 'due')/) // só o valor fixo 'due' no body da exportação
+    // O seletor só renderiza no modo avançado.
+    expect(filters()).toMatch(/<div v-if="props\.advanced"[^>]*>\s*<p[^>]*>\s*Base da data/)
+    // Fora do Personalizado o valor efetivo volta a 'due'.
+    expect(page()).toMatch(/effectiveDateField = computed\(\(\) => isCustom\.value \? customDateField\.value : 'due'\)/)
     expect(stats()).not.toMatch(/dateField|PAID_BASE_LABELS/)
   })
-  it('exportação envia dateField fixo "due" (vigência) no corpo, igual à tela', () => {
+  it('exportação envia o mesmo dateField efetivo da tela (vigência fora do Personalizado)', () => {
     const src = page()
     const body = src.match(/'\/api\/reports\/export-commissions',[\s\S]*?body: \{[\s\S]*?\n {8}\}/)?.[0] ?? ''
     expect(body).toContain('dateFrom')
-    expect(body).toMatch(/dateField: 'due'/)
+    expect(body).toMatch(/dateField: effectiveDateField\.value/)
+    expect(body).toMatch(/orderStatusFilters: effectiveOrderStatus\.value/)
   })
-  it('lista do relatório envia dateField fixo "due" (vigência) na query', () => {
-    expect(read('app/composables/useCommissionsReportList.ts')).toMatch(/dateField: 'due'/)
+  it('lista do relatório usa vigência ("due") por padrão e o dateField da visão quando informado', () => {
+    expect(read('app/composables/useCommissionsReportList.ts')).toMatch(/dateField: filters\.dateField\?\.value \|\| 'due'/)
   })
-  it('período rotulado "Vigência da comissão"; Visão 1 sem filtros de OS (status, pagamento, forma de pagamento)', () => {
+  it('período rotulado "Vigência da comissão"; filtros da OS (status, pagamento, forma) só no modo avançado', () => {
     const src = filters()
     expect(src).toMatch(/dateLabel: 'Vigência da comissão'/)
-    expect(src).not.toMatch(/Mais filtros|orderStatusFilters|paymentStatusFilters|paymentMethods|paymentMethodOptions/)
+    expect(src).not.toMatch(/Mais filtros/)
     expect(src).toContain('v-model="commissionStatus"')
     expect(src).toContain('v-model="recordType"')
+    // Os filtros da OS ficam dentro do bloco `v-if="props.advanced"` (não aparecem em "Por pagamento").
+    const advancedBlock = src.slice(src.indexOf('<!-- Row 3 (avançado)'))
+    expect(advancedBlock).toContain('v-if="props.advanced"')
+    for (const model of ['orderStatus', 'orderPaymentStatus', 'orderPaymentMethod']) expect(advancedBlock).toContain(`v-model="${model}"`)
+    // Fora do Personalizado a lista não recebe filtros da OS.
     const page = read('app/pages/app/reports/commissions.vue')
-    expect(page).not.toMatch(/orderStatusFilters|paymentStatusFilters|paymentMethods/)
+    expect(page).toMatch(/effectiveOrderPayment = computed\(\(\) => isCustom\.value \? customOrderPayment\.value : NO_VALUES\)/)
+    expect(page).toMatch(/effectiveOrderMethod = computed\(\(\) => isCustom\.value \? customOrderMethod\.value : NO_VALUES\)/)
   })
   it('filtros: sem opção Orçamento no status da OS', () => {
     expect(filters()).not.toMatch(/value: 'estimate'/)

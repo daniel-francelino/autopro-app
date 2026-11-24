@@ -64,7 +64,7 @@ function formatDateTime(value: Date) {
 const COMPLETION_EXPORT_LIMIT = 5000
 const COMPLETION_STATE_LABELS: Record<CompletionItem['state'], string> = { launched: 'Lançada', partial: 'Parcial', unlaunched: 'Não lançada' }
 
-const VIEW_LABELS = { payment: 'Por pagamento', completion: 'Por conclusão da OS' } as const
+const VIEW_LABELS = { payment: 'Por pagamento', completion: 'Por conclusão da OS', custom: 'Personalizado' } as const
 
 async function exportCompletionView(ctx: { body: Record<string, unknown>, format: 'csv' | 'pdf', supabase: ReturnType<typeof getSupabaseAdminClient>, organizationId: string }) {
   const { body, format, supabase, organizationId } = ctx

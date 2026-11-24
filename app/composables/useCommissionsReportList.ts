@@ -63,6 +63,12 @@ export interface CommissionsListFilters {
   recordType: Ref<string[]>
   sortBy: Ref<string> | ComputedRef<string>
   sortOrder: Ref<string> | ComputedRef<string>
+  // Visão "Personalizado" (pesquisa avançada). Ausentes = comportamento de "Por pagamento".
+  dateField?: Ref<string> | ComputedRef<string>
+  orderStatus?: Ref<string[]> | ComputedRef<string[]>
+  orderPaymentStatus?: Ref<string[]> | ComputedRef<string[]>
+  orderPaymentMethod?: Ref<string[]> | ComputedRef<string[]>
+  searchTerm?: Ref<string> | ComputedRef<string>
 }
 
 /**
@@ -93,13 +99,17 @@ export function useCommissionsReportList(filters: CommissionsListFilters, pageSi
         query: {
           dateFrom: filters.dateFrom.value,
           dateTo: filters.dateTo.value,
-          // Visão "Por pagamento": base de data fixa (o servidor continua aceitando outros valores).
-          dateField: 'due',
+          // Base de data: "Por pagamento" usa a vigência; "Personalizado" deixa escolher (o servidor valida o valor).
+          dateField: filters.dateField?.value || 'due',
           page,
           pageSize: limit,
           employeeIds: filters.selectedEmployees.value.length ? filters.selectedEmployees.value : undefined,
           status: filters.commissionStatus.value.length ? filters.commissionStatus.value : undefined,
           recordType: filters.recordType.value.length ? filters.recordType.value : undefined,
+          orderStatusFilters: filters.orderStatus?.value.length ? filters.orderStatus.value : undefined,
+          paymentStatusFilters: filters.orderPaymentStatus?.value.length ? filters.orderPaymentStatus.value : undefined,
+          paymentMethods: filters.orderPaymentMethod?.value.length ? filters.orderPaymentMethod.value : undefined,
+          searchTerm: filters.searchTerm?.value || undefined,
           sortBy: filters.sortBy.value,
           sortOrder: filters.sortOrder.value
         }
@@ -118,8 +128,9 @@ export function useCommissionsReportList(filters: CommissionsListFilters, pageSi
   watch(
     [
       filters.dateFrom, filters.dateTo, filters.selectedEmployees, filters.commissionStatus,
-      filters.recordType, filters.sortBy, filters.sortOrder
-    ],
+      filters.recordType, filters.sortBy, filters.sortOrder,
+      filters.dateField, filters.orderStatus, filters.orderPaymentStatus, filters.orderPaymentMethod, filters.searchTerm
+    ].filter(Boolean) as WatchSource[],
     () => list.reset()
   )
 
