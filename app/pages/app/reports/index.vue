@@ -234,7 +234,7 @@ const kpiGroups = computed(() => {
           value: formatCurrency(ov?.totalCosts ?? 0),
           icon: 'i-lucide-receipt',
           color: 'text-red-500',
-          hint: 'Despesas pagas (tipo despesa, status Pago, vencimento no período) + custo das peças/itens das ordens finalizadas com conclusão no período.'
+          hint: 'Despesas pagas (tipo despesa, status Pago, pela data de pagamento no período; sem data, pelo vencimento) + custo das peças/itens das ordens finalizadas com conclusão no período.'
         },
         {
           key: 'profit',

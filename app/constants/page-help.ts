@@ -47,7 +47,7 @@ const overviewHelp: HelpContent = {
       tone: 'info',
       items: [
         'O faturamento usa a data de conclusão da ordem de serviço (OS) dentro do período; o custo das peças acompanha a mesma data.',
-        'Despesas do financeiro usam a data de vencimento, não a data em que foram pagas.',
+        'Despesas pagas usam a data de pagamento (as antigas sem essa data usam o vencimento); as a pagar usam o vencimento.',
         'Novos clientes usam a data de cadastro do cliente.',
         'Orçamentos e OS canceladas nunca entram nos valores.'
       ]
@@ -86,7 +86,7 @@ const overviewHelp: HelpContent = {
           label: 'Gastos pagos',
           icon: 'i-lucide-receipt',
           what: 'O que a oficina já gastou no período.',
-          how: 'Despesas pagas (vencimento no período) + custo de peças/itens das OS finalizadas.',
+          how: 'Despesas pagas (data de pagamento no período) + custo de peças/itens das OS finalizadas.',
           read: 'Abra o card para ver quanto vem das peças e quanto vem das despesas, por grupo.'
         },
         {
@@ -205,7 +205,7 @@ const overviewHelp: HelpContent = {
           label: 'Faturamento vs Custo',
           icon: 'i-lucide-bar-chart-2',
           what: 'Um par de barras por dia do período.',
-          how: 'Faturamento: OS finalizadas, no dia de entrada. Custo: peças das OS finalizadas (dia de entrada) + despesas pagas (dia de vencimento).',
+          how: 'Faturamento: OS finalizadas, no dia de entrada. Custo: peças das OS finalizadas (dia de entrada) + despesas pagas (dia do pagamento).',
           read: 'Mostra picos de gasto e dias fortes de faturamento. Previsões (OS em andamento e despesas a pagar) não aparecem aqui.'
         },
         {
@@ -235,7 +235,7 @@ const overviewHelp: HelpContent = {
       items: [
         'Receita não é dinheiro recebido, e dinheiro recebido não é lucro. Este relatório mostra o valor das OS, não o que já foi pago pelo cliente (para isso veja o Relatório de Clientes).',
         'Peças e materiais, Investimento, Retirada do sócio e Dívidas e financiamentos ficam fora de custos e lucros. As peças já entram pelo custo das ordens de serviço, então a compra lançada no Financeiro não é contada de novo. Se você lançou essas despesas, o dinheiro saiu do caixa, mas elas não reduzem o lucro mostrado aqui.',
-        'Despesas entram pelo vencimento: uma conta paga hoje com vencimento em outro mês aparece no mês do vencimento.',
+        'Despesas pagas entram pela data de pagamento: uma conta paga hoje com vencimento em outro mês aparece no mês do pagamento. As antigas sem data de pagamento usam o vencimento.',
         'Despesas sem categoria ou grupo entram como "Sem classificação" e contam no resultado.',
         'Compare períodos do mesmo tamanho (mês com mês) para tirar conclusões.',
         'Se um valor parecer estranho, abra o card: o detalhe por status e por grupo mostra de onde ele vem.'

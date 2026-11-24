@@ -1,60 +1,64 @@
 <script setup lang="ts">
+interface Amount { amount: number, count: number }
+
 defineProps<{
   summary: {
-    totalRevenue?: number
     totalCosts?: number
-    netProfit?: number
-    profitMargin?: number
-    completedWithoutCompletionDate?: number
+    paid?: Amount
+    pending?: Amount
+    outsideResult?: Amount
+    paidWithoutPaymentDate?: number
   }
-  categoryCount?: number
 }>()
 
 function formatCurrency(v: number | string) {
   return parseFloat(String(v || 0)).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 }
 
-function formatPercent(v: number | string) {
-  return `${parseFloat(String(v || 0)).toFixed(1)}%`
-}
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 </script>
 
 <template>
   <div class="space-y-2">
-    <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
       <UCard
         v-for="stat in [
-          { label: 'Receita bruta', value: formatCurrency(summary.totalRevenue ?? 0), icon: 'i-lucide-banknote-arrow-up', color: 'text-success', bg: 'bg-success/10', description: 'no período' },
-          { label: 'Custos totais', value: formatCurrency(summary.totalCosts ?? 0), icon: 'i-lucide-arrow-down-wide-narrow', color: 'text-error', bg: 'bg-error/10', description: `${categoryCount ?? 0} categoria${(categoryCount ?? 0) !== 1 ? 's' : ''}` },
-          { label: 'Lucro líquido', value: formatCurrency(summary.netProfit ?? 0), icon: 'i-lucide-calculator', color: 'text-primary', bg: 'bg-primary/10', description: 'resultado do período' },
-          { label: 'Margem', value: (summary.totalRevenue ?? 0) > 0 ? formatPercent(summary.profitMargin ?? 0) : '-', icon: 'i-lucide-percent', color: 'text-info', bg: 'bg-info/10', description: 'sobre a receita' }
+          { label: 'Gastos pagos', value: formatCurrency(summary.paid?.amount ?? 0), icon: 'i-lucide-receipt', color: 'text-red-500', sub: plural(summary.paid?.count ?? 0, 'lançamento', 'lançamentos') },
+          { label: 'A pagar', value: formatCurrency(summary.pending?.amount ?? 0), icon: 'i-lucide-clock', color: 'text-amber-500', sub: plural(summary.pending?.count ?? 0, 'lançamento', 'lançamentos') },
+          { label: 'Fora do resultado', value: formatCurrency(summary.outsideResult?.amount ?? 0), icon: 'i-lucide-circle-slash', color: 'text-muted', sub: 'investimento, dívidas, retirada e peças' },
+          { label: 'Total lançado', value: formatCurrency(summary.totalCosts ?? 0), icon: 'i-lucide-wallet', color: 'text-primary', sub: 'pagos, a pagar e fora do resultado' }
         ]"
         :key="stat.label"
         :ui="{ body: 'p-3 sm:p-4' }"
       >
-        <div class="flex items-start gap-3">
-          <div :class="[stat.bg, 'rounded-xl p-2 shrink-0']">
-            <UIcon :name="stat.icon" :class="[stat.color, 'size-5']" />
+        <div class="flex items-center gap-3">
+          <div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-elevated">
+            <UIcon :name="stat.icon" class="size-5" :class="stat.color" />
           </div>
-          <div>
-            <p class="text-lg font-bold leading-tight">
+          <div class="min-w-0">
+            <p class="text-base font-bold leading-tight" :class="stat.color">
               {{ stat.value }}
             </p>
-            <p class="text-xs font-medium text-highlighted">
+            <p class="text-xs font-medium leading-tight">
               {{ stat.label }}
             </p>
-            <p class="text-xs text-muted">
-              {{ stat.description }}
+            <p class="line-clamp-2 text-[11px] leading-tight text-muted">
+              {{ stat.sub }}
             </p>
           </div>
         </div>
       </UCard>
     </div>
     <p class="text-xs text-muted">
-      Receita: OS finalizadas pela data de conclusão (o filtro de status não se aplica à receita). Custos: despesas pelo vencimento, conforme os filtros. Não inclui taxa de maquininha, nem comissões pendentes ou a lançar, nem o custo das peças das OS.
-      <template v-if="(summary.completedWithoutCompletionDate ?? 0) > 0">
-        {{ summary.completedWithoutCompletionDate }} OS sem data de conclusão usaram a data de entrada.
+      As despesas pagas contam pela data de pagamento e as a pagar pelo vencimento. "Gastos pagos" e "A pagar" não incluem o que está fora do resultado.
+      Não inclui o custo das peças das ordens, comissões pendentes ou a lançar, nem taxa de maquininha.
+      <template v-if="(summary.paidWithoutPaymentDate ?? 0) > 0">
+        {{ plural(summary.paidWithoutPaymentDate ?? 0, 'despesa paga sem data de pagamento usou', 'despesas pagas sem data de pagamento usaram') }} o vencimento.
       </template>
+      O resultado (lucro) está na
+      <NuxtLink to="/app/reports" class="text-primary hover:underline">
+        Visão Geral
+      </NuxtLink>.
     </p>
   </div>
 </template>

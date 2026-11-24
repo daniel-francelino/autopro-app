@@ -28,7 +28,8 @@ export function reportOverviewMonthlyReference(tables: Record<string, Row[]>, ar
   for (const t of tables.financial_transactions ?? []) {
     if (t.organization_id !== org || t.deleted_at != null || t.type !== 'expense') continue
     if (String(t.status ?? '').trim().toLowerCase() !== 'paid') continue
-    const day = t.due_date ? String(t.due_date).slice(0, 10) : null
+    const raw = t.payment_date ?? t.due_date
+    const day = raw ? String(raw).slice(0, 10) : null
     if (!inRange(day)) continue
     const group = (tables.financial_categories ?? []).find(c => c.id === t.category_id)?.expense_group ?? 'unclassified'
     if (excluded.includes(group)) continue

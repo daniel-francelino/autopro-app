@@ -9,7 +9,12 @@ type CategoryRow = {
   category: string
   icon: string
   color: string
+  group?: string
+  groupLabel?: string
+  inResult?: boolean
   amount: number
+  paid?: number
+  pending?: number
   percentage: number
 }
 
@@ -27,10 +32,10 @@ interface EvolutionPoint {
 
 interface CostsSummary {
   totalCosts?: number
-  totalRevenue?: number
-  netProfit?: number
-  profitMargin?: number
-  completedWithoutCompletionDate?: number
+  paid?: { amount: number, count: number }
+  pending?: { amount: number, count: number }
+  outsideResult?: { amount: number, count: number }
+  paidWithoutPaymentDate?: number
 }
 
 interface ExpenseGroupRow {
@@ -101,6 +106,8 @@ const sorting = computed<SortingState>({
 const sortByMap: Record<string, string> = {
   category: 'category',
   amount: 'amount',
+  paid: 'paid',
+  pending: 'pending',
   percentage: 'percentage'
 }
 
@@ -146,7 +153,9 @@ const pendingGroups = computed<ExpenseGroupRow[]>(() => costsReport.value?.expen
 
 const columns = [
   { id: 'category', header: 'Categoria', enableSorting: true },
-  { accessorKey: 'amount', header: 'Valor total' },
+  { accessorKey: 'paid', header: 'Pago' },
+  { accessorKey: 'pending', header: 'A pagar' },
+  { accessorKey: 'amount', header: 'Total' },
   { accessorKey: 'percentage', header: '% do total' },
   { id: 'actions', header: '', enableSorting: false }
 ]
@@ -220,10 +229,7 @@ watch([dateFrom, dateTo, debouncedSearch, selectedCategories, statusFilters], as
           :categories="availableCategories"
         />
 
-        <ReportsCostsSummary
-          :summary="summary"
-          :category-count="pagination?.totalItems ?? items.length"
-        />
+        <ReportsCostsSummary :summary="summary" />
 
         <UCard
           v-if="paidGroups.length || pendingGroups.length"
@@ -299,10 +305,23 @@ watch([dateFrom, dateTo, debouncedSearch, selectedCategories, statusFilters], as
                   {{ formatCategoryName(String(row.original.category ?? '')) }}
                 </p>
                 <p class="text-xs text-muted">
-                  {{ formatPercent(Number(row.original.percentage ?? 0)) }} do total
+                  {{ row.original.groupLabel }}
+                  <span v-if="row.original.inResult === false">· fora do resultado</span>
                 </p>
               </div>
             </button>
+          </template>
+
+          <template #paid-cell="{ row }">
+            <span class="text-sm" :class="Number(row.original.paid ?? 0) > 0 ? 'font-medium text-highlighted' : 'text-muted'">
+              {{ formatCurrency(Number(row.original.paid ?? 0)) }}
+            </span>
+          </template>
+
+          <template #pending-cell="{ row }">
+            <span class="text-sm" :class="Number(row.original.pending ?? 0) > 0 ? 'font-medium text-amber-500' : 'text-muted'">
+              {{ formatCurrency(Number(row.original.pending ?? 0)) }}
+            </span>
           </template>
 
           <template #amount-cell="{ row }">

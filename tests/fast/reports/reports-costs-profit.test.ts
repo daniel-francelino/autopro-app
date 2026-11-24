@@ -78,14 +78,18 @@ describe('3.4 fluxo de caixa', () => {
 
 describe('3.5 costs-profit', () => {
   const summary = async (q: Record<string, unknown> = {}) => (await getData('costs-profit', q)).costsReport.summary
-  it('[ATUAL] sem filtro: custos 330, receita 2950, lucro 2620', async () => {
-    expect(await summary()).toMatchObject({ totalCosts: 330, totalRevenue: 2950, netProfit: 2620 })
+  it('sem filtro: total 330 = pagas 250 + a pagar 80 (nenhum grupo fora do resultado)', async () => {
+    expect(await summary()).toMatchObject({ totalCosts: 330, paid: { amount: 250, count: 3 }, pending: { amount: 80, count: 1 }, outsideResult: { amount: 0, count: 0 } })
   })
-  it('[D1.4] status=paid: só a despesa filtra (250); receita não muda (2950)', async () => {
-    expect(await summary({ status: 'paid' })).toMatchObject({ totalCosts: 250, totalRevenue: 2950, netProfit: 2700 })
+  it('só despesas: o relatório não traz receita, lucro nem margem', async () => {
+    const s = await summary()
+    for (const k of ['totalRevenue', 'netProfit', 'profitMargin']) expect(s, k).not.toHaveProperty(k)
   })
-  it('[D1.4] status=pending: custos 80; receita segue 2950', async () => {
-    expect(await summary({ status: 'pending' })).toMatchObject({ totalCosts: 80, totalRevenue: 2950, netProfit: 2870 })
+  it('status=paid: só as pagas (250)', async () => {
+    expect(await summary({ status: 'paid' })).toMatchObject({ totalCosts: 250, paid: { amount: 250 }, pending: { amount: 0 } })
+  })
+  it('status=pending: só as a pagar (80)', async () => {
+    expect(await summary({ status: 'pending' })).toMatchObject({ totalCosts: 80, paid: { amount: 0 }, pending: { amount: 80 } })
   })
   it('[1.4] despesas por grupo: pagas+pendentes somam o total de custos; pendente 80 separada', async () => {
     const { costsReport } = await getData('costs-profit')
@@ -110,10 +114,52 @@ describe('3.5 costs-profit', () => {
     expect(cats['Sem categoria'].percentage).toBeCloseTo(12.12, 2)
     expect(costsReport.charts.categories.reduce((s: number, c: any) => s + c.percentage, 0)).toBeCloseTo(100, 6)
   })
-  it('[ATUAL] categoryIds=cat1: custos 230, lucro 2720 (receita não segue a categoria)', async () => {
-    expect(await summary({ categoryIds: 'cat1' })).toMatchObject({ totalCosts: 230, totalRevenue: 2950, netProfit: 2720 })
+  it('categoryIds=cat1: total 230 (pagas 150, a pagar 80)', async () => {
+    expect(await summary({ categoryIds: 'cat1' })).toMatchObject({ totalCosts: 230, paid: { amount: 150 }, pending: { amount: 80 } })
   })
-  it.todo('BL-11: receita acompanha o filtro de categoria (decisão pendente)')
+
+  describe('grupos, comissões e data de pagamento', () => {
+    const org = 'org-a'
+    const tx = (id: string, amount: number, over: Record<string, unknown> = {}) => ({ id, organization_id: org, deleted_at: null, type: 'expense', status: 'paid', amount, due_date: '2026-03-10', category_id: 'cat1', ...over })
+    beforeEach(() => {
+      const t = fake.tables
+      t.financial_categories!.find(c => c.id === 'cat-sal')!.expense_group = 'personnel'
+      t.financial_categories!.push({ id: 'cat-inv', organization_id: org, deleted_at: null, name: 'Investimento', type: 'expense', expense_group: 'investment' })
+      t.financial_transactions!.push(
+        tx('tc1', 100, { category_id: 'cat-sal', due_date: '2026-03-05' }), // comissão paga
+        tx('tinv', 500, { category_id: 'cat-inv' }), // fora do resultado
+        tx('tp1', 70, { due_date: '2026-02-20', payment_date: '2026-03-03' }), // vence em fev, paga em março
+        tx('tp2', 90, { due_date: '2026-03-10', payment_date: '2026-04-02' }) // vence em março, paga em abril
+      )
+      ;(t.employee_financial_records ??= []).push({ id: 'rc1', organization_id: org, deleted_at: null, record_type: 'commission', financial_transaction_id: 'tc1' })
+    })
+
+    it('paga conta pela data de pagamento (e não pelo vencimento)', async () => {
+      const { costsReport } = await getData('costs-profit')
+      const details = (await getData('costs-profit', { includeCategoryDetails: 'true', selectedCategory: 'cat1' })).costsCategoryDetails
+      const ids = details.items.map((i: any) => i.id)
+      expect(ids).toContain('tp1')
+      expect(ids).not.toContain('tp2')
+      expect(costsReport.summary.paidWithoutPaymentDate).toBeGreaterThan(0) // as demais caíram no vencimento
+    })
+
+    it('despesa de comissão sai de Pessoal e vira "Comissões"; o total não muda', async () => {
+      const { costsReport } = await getData('costs-profit')
+      const cats = Object.fromEntries(costsReport.charts.categories.map((c: any) => [c.category, c]))
+      expect(cats['Comissões']).toMatchObject({ amount: 100, paid: 100, groupLabel: 'Pessoal' })
+      expect(cats['Salários'].amount).toBe(60) // só o que não é comissão
+      const g = costsReport.expensesByGroup.paid.find((r: any) => r.group === 'commissions')
+      expect(g).toMatchObject({ label: 'Comissões', amount: 100, inResult: true })
+    })
+
+    it('grupo fora do resultado fica à parte; total lançado = pagas + a pagar + fora', async () => {
+      const { summary: s } = (await getData('costs-profit')).costsReport
+      expect(s.outsideResult).toMatchObject({ amount: 500, count: 1 })
+      expect(s.paid.amount + s.pending.amount + s.outsideResult.amount).toBe(s.totalCosts)
+      const inv = (await getData('costs-profit')).costsReport.charts.categories.find((c: any) => c.category === 'Investimento')
+      expect(inv).toMatchObject({ inResult: false, groupLabel: 'Investimento' })
+    })
+  })
   it('[ATUAL] despesa da org B (777) não aparece', async () => {
     const { costsReport } = await getData('costs-profit')
     expect(JSON.stringify(costsReport)).not.toContain('777')

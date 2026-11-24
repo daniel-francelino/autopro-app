@@ -10,6 +10,7 @@ export interface CostCategoryDetailItem {
   status: string
   type: string
   due_date: string | null
+  payment_date?: string | null
   recurrence: string | null
   is_installment: boolean
   current_installment: number | null
@@ -205,7 +206,7 @@ const headerColor = computed(() => props.data?.color ?? DEFAULT_CATEGORY_COLOR)
                   <div class="mt-2 flex flex-wrap items-center gap-3 text-sm text-muted">
                     <span class="inline-flex items-center gap-1.5">
                       <UIcon name="i-lucide-calendar-days" class="size-4" />
-                      {{ formatDate(item.due_date) }}
+                      {{ item.status === 'paid' ? 'Pago em' : 'Vence em' }} {{ formatDate(item.status === 'paid' ? (item.payment_date ?? item.due_date) : item.due_date) }}
                     </span>
                     <span class="inline-flex items-center gap-1.5">
                       <UIcon :name="props.data?.icon ?? 'i-lucide-tag'" class="size-4" />

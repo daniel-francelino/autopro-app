@@ -36,9 +36,14 @@ export function reportOverviewReference(tables: Record<string, Row[]>, args: { p
     && [...COMPLETED, ...ESTIMATED].includes(o.status))
   const completed = orders.filter(o => COMPLETED.includes(o.status))
   const estimated = orders.filter(o => ESTIMATED.includes(o.status))
+  // Paga: data de pagamento (legado sem ela cai no vencimento); pendente: vencimento.
+  const refDay = (t: Row): string | null => {
+    const raw = normStatus(t.status) === 'paid' ? (t.payment_date ?? t.due_date) : t.due_date
+    return raw ? String(raw).slice(0, 10) : null
+  }
   const expenses = (tables.financial_transactions ?? []).filter(t =>
     t.organization_id === org && t.deleted_at == null && t.type === 'expense'
-    && inRange(t.due_date ? String(t.due_date).slice(0, 10) : null))
+    && inRange(refDay(t)))
   const rawGroupOf = (t: Row): string => {
     const fc = (tables.financial_categories ?? []).find(c => c.id === t.category_id)
     return fc?.expense_group ?? 'unclassified'
@@ -75,7 +80,7 @@ export function reportOverviewReference(tables: Record<string, Row[]>, args: { p
     b.revenue += num(o.total_amount)
     b.cost += num(o.total_cost_amount)
   }
-  for (const t of paid) bucket(String(t.due_date).slice(0, 10)).cost += num(t.amount)
+  for (const t of paid) bucket(refDay(t)!).cost += num(t.amount)
 
   const byStatus: Record<string, { count: number, revenue: number, cost: number }> = {}
   for (const o of orders) {
@@ -111,6 +116,7 @@ export function reportOverviewReference(tables: Record<string, Row[]>, args: { p
     paidExpenses: sum(paid, 'amount'),
     pendingExpenses: sum(pending, 'amount'),
     paidExpensesCount: paid.length,
+    paidWithoutPaymentDate: paid.filter(t => t.payment_date == null).length,
     pendingExpensesCount: pending.length,
     newClients,
     expensesByGroup,
