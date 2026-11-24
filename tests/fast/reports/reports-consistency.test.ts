@@ -213,10 +213,12 @@ describe('R21–R28: commissions in the report', () => {
 })
 
 describe('Known report loose ends (KF-34 to KF-35)', () => {
-  // KF-34 (CORRIGIDO): OS ABERTA com sinal pago e is_installment=false entra em "devedores" só pelo saldo, descontando o sinal.
-  it('KF-34 [fixed]: debtors deduct the down payment already received from an OS without a plan yet', async () => {
+  // KF-34 (CORRIGIDO): o desconto do sinal já recebido continua coberto em debtors-residual.test.ts.
+  // Desde a visão "Por conclusão da OS", Devedores só considera OS concluídas (concluída/faturada/entregue):
+  // OS em andamento com sinal (400 − 100) deixa de aparecer, mesmo se filtrada por status.
+  it('KF-34: debtors (por conclusão da OS) não inclui OS em andamento, mesmo com sinal pago', async () => {
     const { debtorsReport } = await get('debtors', { orderStatusFilters: ['in_progress'], viewMode: 'orders' })
-    expect(debtorsReport.totals.total).toBe(300) // 400 da OS − 100 de sinal
+    expect(debtorsReport.totals.total).toBe(0)
   })
   // KF-35: dashboard mostra o mês corrente; o relatório "visão geral" nunca avisa quando o intervalo
   // vira de mês — mas dashboard e overview precisam coincidir no mesmo intervalo. (cobertura em R2)

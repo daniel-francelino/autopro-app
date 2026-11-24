@@ -171,6 +171,60 @@ describe('3.12 debtors: regra da visão clients (somente parcelas vencidas)', ()
   })
 })
 
+describe('3.12 debtors: visão por conclusão da OS', () => {
+  it('só OS concluídas (concluída/faturada/entregue); em andamento fica de fora e focus current/overdue filtra a lista', async () => {
+    const org = { organization_id: 'org-a', deleted_at: null }
+    fake.tables.clients!.push({ id: 'c7', ...org, name: 'Andamento', created_at: '2026-03-02T10:00:00Z' })
+    fake.tables.service_orders!.push({ id: 'W1', ...org, client_id: 'c7', number: '77', status: 'in_progress', entry_date: '2026-03-01', total_amount: 500, total_cost_amount: 0, commission_amount: 0, payment_status: 'pending', payment_method: 'pix', is_installment: false, items: [] })
+    const r = await getData('debtors', { pageSize: 100, clientIds: ['c7'], viewMode: 'orders' })
+    expect(r.debtorsReport.orderItems).toHaveLength(0)
+    expect(r.debtorsReport.totals.total).toBe(0)
+    const all = (await getData('debtors', { pageSize: 100, viewMode: 'orders' })).debtorsReport
+    expect(all.orderItems.every((o: { pendingItems: Array<{ orderStatus: string }> }) => o.pendingItems.every(i => DONE.includes(i.orderStatus)))).toBe(true)
+    const overdueOnly = (await getData('debtors', { pageSize: 100, viewMode: 'orders', focus: 'overdue' })).debtorsReport
+    expect(overdueOnly.orderItems.every((o: { currentAmount: number }) => o.currentAmount === 0)).toBe(true)
+    expect(overdueOnly.totals).toEqual(all.totals)
+    const currentOnly = (await getData('debtors', { pageSize: 100, viewMode: 'orders', focus: 'current' })).debtorsReport
+    expect(currentOnly.orderItems.every((o: { overdueAmount: number }) => o.overdueAmount === 0)).toBe(true)
+  })
+})
+
+describe('3.12 debtors: lançado x não lançado (visão por conclusão da OS)', () => {
+  it('summary.byKind separa parcelas lançadas de OS sem parcela; soma = total; focus filtra a lista', async () => {
+    const r = (await getData('debtors', { orderStatusFilters: DONE, pageSize: 100, viewMode: 'orders' })).debtorsReport
+    const { launched, notLaunched, planResidual } = r.summary.byKind
+    expect(Math.round((launched.amount + notLaunched.amount + planResidual.amount) * 100) / 100).toBe(r.totals.total)
+    expect(launched.count + notLaunched.count).toBeGreaterThan(0)
+    const onlyLaunched = (await getData('debtors', { orderStatusFilters: DONE, pageSize: 100, viewMode: 'orders', focus: 'launched' })).debtorsReport
+    expect(onlyLaunched.orderItems.every((o: { pendingItems: Array<{ type: string }> }) => o.pendingItems.every(i => i.type === 'installment'))).toBe(true)
+    const onlyNot = (await getData('debtors', { orderStatusFilters: DONE, pageSize: 100, viewMode: 'orders', focus: 'notLaunched' })).debtorsReport
+    expect(onlyNot.orderItems.every((o: { pendingItems: Array<{ type: string, planResidual?: boolean }> }) => o.pendingItems.every(i => i.type === 'order' && !i.planResidual))).toBe(true)
+    expect(onlyLaunched.summary.byKind).toEqual(r.summary.byKind) // foco não altera o resumo
+  })
+})
+
+describe('3.12 debtors: recebido das OS concluídas (visão por conclusão)', () => {
+  it('summary.received soma receitas pagas das OS concluídas no período, inclusive OS quitadas, e respeita o período', async () => {
+    const org = { organization_id: 'org-a', deleted_at: null }
+    fake.tables.clients!.push({ id: 'c6r', ...org, name: 'Recebido', created_at: '2026-03-02T10:00:00Z' })
+    fake.tables.service_orders!.push(
+      { id: 'R1', ...org, client_id: 'c6r', number: '60', status: 'completed', entry_date: '2026-03-01', completion_date: '2026-03-10', total_amount: 300, total_cost_amount: 0, commission_amount: 0, payment_status: 'paid', payment_method: 'pix', is_installment: false, items: [] },
+      { id: 'R2', ...org, client_id: 'c6r', number: '61', status: 'completed', entry_date: '2026-01-01', completion_date: '2026-01-10', total_amount: 900, total_cost_amount: 0, commission_amount: 0, payment_status: 'paid', payment_method: 'pix', is_installment: false, items: [] }
+    )
+    fake.tables.financial_transactions!.push(
+      { id: 'rt1', ...org, type: 'income', status: 'paid', amount: 100, service_order_id: 'R1', payment_date: '2026-03-12' },
+      { id: 'rt2', ...org, type: 'income', status: 'paid', amount: 200, service_order_id: 'R1', payment_date: '2026-04-02' },
+      { id: 'rt3', ...org, type: 'income', status: 'paid', amount: 900, service_order_id: 'R2', payment_date: '2026-01-15' }
+    )
+    const q = { clientIds: ['c6r'], viewMode: 'orders', dateFrom: '2026-03-01', dateTo: '2026-03-31' }
+    const r = (await getData('debtors', { orderStatusFilters: DONE, pageSize: 100, ...q })).debtorsReport
+    expect(r.summary.received).toMatchObject({ amount: 300, count: 1, orders: 1 }) // R1 (concluída em março), qualquer data de pagamento; R2 fora do período
+    expect(r.totals.total).toBe(0) // quitada: sem pendência, mas entra no recebido
+    const clients = (await getData('debtors', { orderStatusFilters: DONE, pageSize: 100, ...q, viewMode: 'clients' })).debtorsReport
+    expect(clients.summary.received).toMatchObject({ amount: 0, count: 0 }) // só na visão por conclusão
+  })
+})
+
 describe('3.12 debtors: foco dos cards (focus)', () => {
   it('focus filtra só a lista; totais, faixas e contagens ficam sobre todas as parcelas em atraso', async () => {
     const base = await debtors()

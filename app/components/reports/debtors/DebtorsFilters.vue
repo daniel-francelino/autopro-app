@@ -48,10 +48,8 @@ const paymentMethodOptions: TagFilterOption[] = [
   icon: paymentMethodIcon(method)
 }))
 
+// Visão por conclusão: só OS concluídas.
 const orderStatusOptions: TagFilterOption[] = [
-  'open',
-  'in_progress',
-  'waiting_for_part',
   'completed',
   'invoiced',
   'delivered'

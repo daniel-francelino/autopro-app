@@ -25,6 +25,8 @@ const props = defineProps<{
     overdueByAge?: { d1_30?: Bucket, d31_60?: Bucket, d61_90?: Bucket, d90plus?: Bucket }
     topDebtor?: { clientId: string, clientName: string, totalOwed: number, overdueAmount: number } | null
     oldestOverdueDays?: number
+    received?: { amount: number, count: number, orders: number }
+    byKind?: { launched?: Bucket, notLaunched?: Bucket, planResidual?: Bucket }
   } | null
   loading?: boolean
 }>()
@@ -32,6 +34,7 @@ const props = defineProps<{
 function isActive(key: string) {
   const topId = props.summary?.topDebtor?.clientId
   const clientFiltered = (props.activeClientIds?.length ?? 0) > 0
+  if (key === 'received') return false
   if (key === 'total') return !props.activeFocus && !clientFiltered
   if (key === 'topDebtor') return Boolean(topId) && props.activeClientIds?.length === 1 && props.activeClientIds[0] === topId
   return props.activeFocus === key
@@ -46,7 +49,6 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 const roundCents = (v: number) => Math.round(v * 100) / 100
 const total = computed(() => props.totals.total ?? 0)
 const overdue = computed(() => props.totals.overdue ?? 0)
-const current = computed(() => props.totals.current ?? 0)
 
 const sections = computed(() => {
   const clients = props.counts.clients ?? 0
@@ -59,34 +61,64 @@ const sections = computed(() => {
   }> = [
     {
       key: 'receivable',
-      title: 'Pendências a receber',
+      title: props.viewMode === 'orders' ? 'OS concluídas no período' : 'Pendências a receber',
       icon: 'i-lucide-badge-dollar-sign',
       cards: [
-        props.viewMode === 'orders'
-          ? {
-              key: 'total',
-              label: 'Total a receber',
-              sub: `${plural(clients, 'cliente', 'clientes')} · ${orders} OS`,
-              value: formatCurrency(total.value),
-              icon: 'i-lucide-badge-dollar-sign',
-              color: 'text-primary',
-              details: [
-                { label: 'Em atraso', note: `${percentOf(overdue.value, total.value)}% do total`, value: formatCurrency(overdue.value) },
-                { label: 'Em dia', note: `${percentOf(current.value, total.value)}% do total`, value: formatCurrency(current.value) },
-                { label: 'Total', value: formatCurrency(total.value) }
-              ] as Detail[],
-              hint: 'Tudo que está pendente nas OS (parcelas e OS sem parcela), com o período pela data de conclusão da OS. Parcelas parcialmente pagas contam só o que falta.'
-            }
-          : {
-              key: 'total',
-              label: 'Total em atraso',
-              sub: `${plural(clients, 'cliente', 'clientes')} · ${plural(orders, 'OS', 'OS')}`,
-              value: formatCurrency(overdue.value),
-              icon: 'i-lucide-triangle-alert',
-              color: 'text-error',
-              details: [] as Detail[],
-              hint: 'Parcelas lançadas que já venceram e ainda não foram pagas, no período de vencimento escolhido (sem período, todas). Parcelas parcialmente pagas contam só o que falta.'
-            }
+        ...(props.viewMode === 'orders'
+          ? [
+              {
+                key: 'received',
+                label: 'Recebido',
+                sub: `${plural(props.summary?.received?.count ?? 0, 'OS', 'OS')} com recebimento`,
+                value: formatCurrency(props.summary?.received?.amount ?? 0),
+                icon: 'i-lucide-hand-coins',
+                color: 'text-success',
+                details: [] as Detail[],
+                hint: 'Pagamentos já recebidos das OS concluídas no período (inclusive de OS quitadas, que não têm pendência), independente da data em que foram pagos.'
+              },
+              {
+                key: 'launched',
+                label: 'Lançado pendente',
+                sub: plural(props.summary?.byKind?.launched?.count ?? 0, 'parcela', 'parcelas'),
+                value: formatCurrency(props.summary?.byKind?.launched?.amount ?? 0),
+                icon: 'i-lucide-receipt-text',
+                color: 'text-primary',
+                details: [] as Detail[],
+                hint: 'Parcelas já lançadas das OS concluídas no período e ainda não pagas (em dia + em atraso). Parcelas parcialmente pagas contam só o que falta.'
+              },
+              {
+                key: 'notLaunched',
+                label: 'Não lançado',
+                sub: plural(props.summary?.byKind?.notLaunched?.count ?? 0, 'OS', 'OS'),
+                value: formatCurrency(props.summary?.byKind?.notLaunched?.amount ?? 0),
+                icon: 'i-lucide-file-question',
+                color: 'text-warning',
+                details: [] as Detail[],
+                hint: 'OS concluídas no período que não têm nenhuma parcela lançada. Vencimento pelo prazo de pagamento da OS, ou pela entrada se não houver.'
+              },
+              {
+                key: 'overdue',
+                label: 'Em atraso',
+                sub: `${percentOf(overdue.value, total.value)}% do pendente`,
+                value: formatCurrency(overdue.value),
+                icon: 'i-lucide-triangle-alert',
+                color: 'text-error',
+                details: [] as Detail[],
+                hint: 'Pendente dessas OS com vencimento anterior a hoje. A classificação é por parcela.'
+              }
+            ]
+          : [
+              {
+                key: 'total',
+                label: 'Total em atraso',
+                sub: `${plural(clients, 'cliente', 'clientes')} · ${plural(orders, 'OS', 'OS')}`,
+                value: formatCurrency(overdue.value),
+                icon: 'i-lucide-triangle-alert',
+                color: 'text-error',
+                details: [] as Detail[],
+                hint: 'Parcelas lançadas que já venceram e ainda não foram pagas, no período de vencimento escolhido (sem período, todas). Parcelas parcialmente pagas contam só o que falta.'
+              }
+            ])
       ]
     }
   ]
@@ -109,11 +141,16 @@ const sections = computed(() => {
       amount: roundCents((b.d61_90?.amount ?? 0) + (b.d90plus?.amount ?? 0)),
       count: (b.d61_90?.count ?? 0) + (b.d90plus?.count ?? 0)
     }
-    result[0]!.cards.push(
+    const ageCards = [
       bucketCard('d1_30', '1 a 30 dias', b.d1_30),
       bucketCard('d31_60', '31 a 60 dias', b.d31_60),
       bucketCard('over60', 'Mais de 60 dias', over60)
-    )
+    ]
+    if (props.viewMode === 'orders') {
+      result.push({ key: 'age', title: 'Atraso por faixa', icon: 'i-lucide-hourglass', cards: ageCards })
+    } else {
+      result[0]!.cards.push(...ageCards)
+    }
   }
 
   if (s) {
@@ -172,13 +209,13 @@ const sections = computed(() => {
           <UCard
             role="button"
             tabindex="0"
-            :aria-pressed="isActive(card.key)"
-            class="cursor-pointer transition-shadow hover:shadow-md"
-            :class="isActive(card.key) ? 'ring-2 ring-primary' : ''"
+            :aria-pressed="card.key === 'received' ? undefined : isActive(card.key)"
+            class="transition-shadow"
+            :class="[isActive(card.key) ? 'ring-2 ring-primary' : '', card.key === 'received' ? 'cursor-default' : 'cursor-pointer hover:shadow-md']"
             :ui="{ body: 'p-3 sm:p-4' }"
-            @click="emit('select', card.key)"
-            @keydown.enter.prevent="emit('select', card.key)"
-            @keydown.space.prevent="emit('select', card.key)"
+            @click="card.key !== 'received' && emit('select', card.key)"
+            @keydown.enter.prevent="card.key !== 'received' && emit('select', card.key)"
+            @keydown.space.prevent="card.key !== 'received' && emit('select', card.key)"
           >
             <div class="flex items-center gap-3">
               <div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-elevated">

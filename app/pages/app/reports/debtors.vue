@@ -58,6 +58,8 @@ interface DebtorsSummaryData {
   overdueByAge?: Record<'d1_30' | 'd31_60' | 'd61_90' | 'd90plus', { amount: number, count: number }>
   topDebtor?: { clientId: string, clientName: string, totalOwed: number, overdueAmount: number } | null
   oldestOverdueDays?: number
+  byKind?: Record<'launched' | 'notLaunched' | 'planResidual', { amount: number, count: number }>
+  received?: { amount: number, count: number, orders: number }
 }
 
 interface DebtorsPagination {
@@ -97,7 +99,7 @@ const { dateFrom: orderDateFrom, dateTo: orderDateTo, orderStatusFilters, paymen
 const search = useReportQueryParam('q', '')
 const debouncedSearch = refDebounced(search, 400)
 const pageSize = 20
-const viewMode = useReportQueryParam('debtorsView', 'clients' as 'clients' | 'orders')
+const viewMode = useReportQueryParam('debtorsView', 'orders' as 'clients' | 'orders')
 
 // Por pagamento: vencimento, sem período por padrão (dívida antiga continua aparecendo). Por OS: conclusão da OS, com o período padrão dos relatórios.
 const debtorFrom = useReportQueryParam('debtorFrom', '')
@@ -367,12 +369,13 @@ function openOrderDetails(row: DebtorOrderRow) {
 }
 
 const viewItems = [
-  { label: 'Por pagamento', value: 'clients' as const, icon: 'i-lucide-credit-card' },
-  { label: 'Por OS', value: 'orders' as const, icon: 'i-lucide-file-text' }
+  { label: 'Por conclusão da OS', value: 'orders' as const, icon: 'i-lucide-file-text' },
+  { label: 'Por pagamento', value: 'clients' as const, icon: 'i-lucide-credit-card' }
 ]
 
 // Clique nos cards de resumo: filtra a lista (clicar de novo no mesmo card remove o filtro).
 function onSummarySelect(key: string) {
+  if (key === 'received') return
   if (key === 'total') {
     focus.value = ''
     clientIds.value = []

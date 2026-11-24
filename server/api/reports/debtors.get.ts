@@ -21,6 +21,7 @@ interface InstallmentRecord {
 }
 
 interface ReceivedTransactionRecord {
+  service_order_id?: string | null
   service_order_installment_id?: string | null
   amount?: number | string | null
 }
@@ -39,6 +40,8 @@ interface PendingItem {
   status: 'overdue' | 'current'
   // Só para parcelas: "Parcela 2/5", "Entrada" ou "Avulso" (aditivo; `number` segue igual).
   installmentLabel?: string | null
+  // Só para item de OS: true quando a OS tem parcelas e este é o saldo além delas (não é "OS sem parcela").
+  planResidual?: boolean
 }
 
 interface DebtorAggregate {
@@ -104,9 +107,13 @@ export default defineEventHandler(async (event) => {
   // Foco vindo dos cards de resumo (faixa de atraso ou "mais antigo"): só afeta a LISTA;
   // totais e resumo continuam sobre todas as parcelas em atraso.
   const focusRaw = String(query.focus || '')
-  const focus = ['d1_30', 'd31_60', 'over60', 'oldest'].includes(focusRaw) ? focusRaw : null
+  const focus = ['d1_30', 'd31_60', 'over60', 'oldest', 'current', 'overdue', 'launched', 'notLaunched'].includes(focusRaw) ? focusRaw : null
   const orderStatusFilters = qArr(query.orderStatusFilters as string | string[] | undefined)
-  const allowedOrderStatuses = orderStatusFilters.length > 0 ? orderStatusFilters : null
+  // Visão por OS = OS concluídas (concluída/faturada/entregue), como na Visão geral; o filtro de status só restringe dentro delas.
+  const FINISHED_ORDER_STATUSES = ['completed', 'invoiced', 'delivered']
+  const allowedOrderStatuses = viewMode === 'orders'
+    ? (orderStatusFilters.length > 0 ? orderStatusFilters.filter(st => FINISHED_ORDER_STATUSES.includes(st)) : FINISHED_ORDER_STATUSES)
+    : (orderStatusFilters.length > 0 ? orderStatusFilters : null)
   // BL-23: data invalida ou "de" > "ate" => 400.
   assertValidDateRange(query.dateFrom, query.dateTo)
   // Período como dias civis 'YYYY-MM-DD' (sem Date local); só `from` => dia único.
@@ -177,12 +184,11 @@ export default defineEventHandler(async (event) => {
   const debtorsMap: Record<string, DebtorAggregate> = {}
 
   // Base do período: visão por cliente = vigência (vencimento da parcela/prazo da OS);
-  // visão por OS = data de conclusão da OS (legado sem conclusão cai na entrada; em andamento usa a entrada),
+  // visão por OS = data de conclusão da OS (só OS concluídas; legado sem conclusão cai na entrada),
   // igual à Visão geral e ao relatório de Clientes. Atraso e Em atraso/Em dia seguem sempre o vencimento.
   function periodKeyForOrder(order: DebtorOrderRecord | undefined, dueKey: string) {
     if (viewMode !== 'orders') return dueKey
-    const finished = ['completed', 'invoiced', 'delivered'].includes(String(order?.status || ''))
-    return dayKeyBRT(finished ? (order?.completion_date || order?.entry_date) : order?.entry_date) || null
+    return dayKeyBRT(order?.completion_date || order?.entry_date) || null
   }
 
   function getEligibleDueInfo(dueDate: string | null, order?: DebtorOrderRecord) {
@@ -249,8 +255,9 @@ export default defineEventHandler(async (event) => {
       amount = Number((amount - (installmentLinesByOrderId.get(String(order.id)) || 0)).toFixed(2))
       if (amount <= 0.01) continue
     }
+    const hasPlan = installmentLinesByOrderId.has(String(order.id))
     addPendingItem(clientId, {
-      type: 'order', id: order.id, orderId: order.id, orderNumber: String(order?.number || '-'), number: String(order?.number || '-'), amount,
+      type: 'order', planResidual: hasPlan, id: order.id, orderId: order.id, orderNumber: String(order?.number || '-'), number: String(order?.number || '-'), amount,
       dueDate, paymentMethod: order?.payment_method || null,
       orderStatus: order?.status || null, daysOverdue: dueInfo.daysOverdue,
       status: dueInfo.status
@@ -349,7 +356,11 @@ export default defineEventHandler(async (event) => {
 
   const inFocus = (item: PendingItem) => {
     if (!focus) return true
+    if (focus === 'launched') return item.type === 'installment'
+    if (focus === 'notLaunched') return item.type === 'order' && !item.planResidual
+    if (focus === 'current') return item.status === 'current'
     if (item.status !== 'overdue') return false
+    if (focus === 'overdue') return true
     const days = item.daysOverdue
     if (focus === 'd1_30') return days >= 1 && days <= 30
     if (focus === 'd31_60') return days >= 31 && days <= 60
@@ -474,7 +485,58 @@ export default defineEventHandler(async (event) => {
     if (d.overdueAmount <= 0) continue
     if (!topDebtor || d.overdueAmount > topDebtor.overdueAmount) topDebtor = { clientId: d.clientId, clientName: d.clientName, totalOwed: d.totalOwed, overdueAmount: d.overdueAmount }
   }
-  const summary = { overdueByAge: ageBuckets, topDebtor, oldestOverdueDays }
+  // Lançado = parcelas já lançadas (service_order_installments); não lançado = OS concluída SEM parcela.
+  const byKind = {
+    launched: { amount: 0, count: 0 },
+    notLaunched: { amount: 0, count: 0 },
+    // Saldo de OS que tem parcelas mas não cobrem o total: segue nos totais, fora dos dois cards.
+    planResidual: { amount: 0, count: 0 }
+  }
+  for (const item of allItems) {
+    const kind = item.type === 'installment' ? byKind.launched : item.planResidual ? byKind.planResidual : byKind.notLaunched
+    kind.amount += item.amount
+    kind.count += 1
+  }
+  byKind.launched.amount = roundMoney(byKind.launched.amount)
+  byKind.notLaunched.amount = roundMoney(byKind.notLaunched.amount)
+  byKind.planResidual.amount = roundMoney(byKind.planResidual.amount)
+  // Recebido das OS concluídas no período (visão por conclusão): receitas pagas ligadas a essas OS,
+  // tenham ou não pendência hoje. Respeita cliente, busca e status da OS; a forma de pagamento não se aplica.
+  const received = { amount: 0, count: 0, orders: 0 }
+  if (viewMode === 'orders') {
+    const receivedByOrderId = new Map<string, number>()
+    for (const tx of receivedTransactions) {
+      if (!tx.service_order_id) continue
+      const key = String(tx.service_order_id)
+      receivedByOrderId.set(key, (receivedByOrderId.get(key) || 0) + toNumber(tx.amount, 0))
+    }
+    for (const order of orders) {
+      if (order?.status === 'cancelled' || order?.status === 'estimate') continue
+      if (allowedOrderStatuses && !allowedOrderStatuses.includes(String(order?.status || ''))) continue
+      const clientId = String(order?.client_id || '')
+      if (!clientId) continue
+      if (clientIds.length > 0 && !clientIds.includes(clientId)) continue
+      const periodKey = dayKeyBRT(order?.completion_date || order?.entry_date)
+      if (!periodKey) continue
+      if (dateFromKey && periodKey < dateFromKey) continue
+      if (dateToKey && periodKey > dateToKey) continue
+      if (searchTerm) {
+        const c = clientsMap.get(clientId)
+        const hit = String(c?.name || 'Unknown').toLowerCase().includes(searchTerm)
+          || (c?.phone && c.phone.toLowerCase().includes(searchTerm))
+          || (c?.email && c.email.toLowerCase().includes(searchTerm))
+        if (!hit) continue
+      }
+      received.orders += 1
+      const value = receivedByOrderId.get(String(order.id)) || 0
+      if (value > 0) {
+        received.amount += value
+        received.count += 1
+      }
+    }
+    received.amount = roundMoney(received.amount)
+  }
+  const summary = { overdueByAge: ageBuckets, topDebtor, oldestOverdueDays, byKind, received }
 
   const sourceItems = viewMode === 'orders' ? orderRows : debtors
   const { data: paginatedItems, pagination } = paginate(sourceItems, page, pageSize)
