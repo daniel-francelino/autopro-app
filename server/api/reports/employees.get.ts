@@ -5,6 +5,7 @@ import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import type { SupabaseClientLike } from '../../utils/supabase-pagination'
 import { qArr, assertValidDateRange } from '../../utils/report-helpers'
+import { applyCommissionsByDue, type SupabaseRpcClient } from '../../utils/employee-commissions-by-due'
 import { getEmployeeReport } from '../../utils/employee-report'
 
 /**
@@ -34,6 +35,14 @@ export default defineEventHandler(async (event) => {
     paymentMethods: qArr(query.paymentMethods as string | string[] | undefined),
     commissionStatus: qArr(query.commissionStatus as string | string[] | undefined),
     recordType: qArr(query.recordType as string | string[] | undefined)
+  })
+
+  // Comissões pela vigência (cards + tabela), mesma base da tela de Comissões "Por pagamento".
+  await applyCommissionsByDue(supabase as unknown as SupabaseRpcClient, organizationId, result, {
+    dateFrom: query.dateFrom as string,
+    dateTo: query.dateTo as string,
+    recordType: query.recordType,
+    commissionStatus: query.commissionStatus
   })
 
   return { data: result }

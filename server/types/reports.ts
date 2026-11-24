@@ -123,7 +123,7 @@ export type SalesItemsOrderRecord = Pick<ServiceOrderRecord,
 /** employee-report.ts */
 export type EmployeeReportOrderRecord = Pick<ServiceOrderRecord,
   'id' | 'number' | 'client_id' | 'employee_responsible_id' | 'responsible_employees' | 'status'
-  | 'payment_status' | 'payment_method' | 'entry_date' | 'total_amount' | 'total_cost_amount'
+  | 'payment_status' | 'payment_method' | 'entry_date' | 'completion_date' | 'total_amount' | 'total_cost_amount'
   | 'discount' | 'total_taxes_amount' | 'items'>
 
 /** profit reports and costs-profit (service_orders select '*', reads only these columns) */

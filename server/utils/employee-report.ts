@@ -7,7 +7,8 @@
 
 import { fetchAllOrganizationRows } from './supabase-pagination'
 import type { SupabaseClientLike } from './supabase-pagination'
-import { parseDateStart, parseDateEnd, normalizeReportStatus, normalizeId, roundMoney, toNumber, matchesPaymentMethodFilter } from './report-helpers'
+import { normalizeReportStatus, normalizeId, roundMoney, toNumber, matchesPaymentMethodFilter } from './report-helpers'
+import { dayKeyBRT } from '../../lib/utils/brazil-time'
 import type { ClientNameRecord, EmployeeNameRecord, EmployeeReportOrderRecord } from '../types/reports'
 import {
   normalizeNumber,
@@ -22,6 +23,21 @@ import {
 interface CategoryRecord {
   id: string
   name?: string | null
+}
+
+// Q1/Q2: o relatório conta só OS finalizadas, pela data de conclusão (fallback na entrada),
+// igual à Visão geral e à Visão 2 de Comissões. Cancelada, orçamento e em andamento ficam fora.
+export const EMPLOYEE_REPORT_STATUSES = ['completed', 'invoiced', 'delivered'] as const
+
+type OrderPaymentStatus = 'paid' | 'pending' | 'partial' | 'cancelled'
+
+// Q9: "Parcial" é status próprio (antes normalizeReportStatus o fundia em "pendente" e o filtro nunca casava).
+function normalizeOrderPaymentStatus(value: unknown): OrderPaymentStatus {
+  const status = String(value || '').trim().toLowerCase()
+  if (status === 'paid') return 'paid'
+  if (status === 'cancelled') return 'cancelled'
+  if (status === 'partial') return 'partial'
+  return 'pending'
 }
 
 interface EmployeeFinancialRecord {
@@ -52,7 +68,11 @@ export interface EmployeeOrderRow {
   entryDate: string | null
   clientName: string
   status: string | null
-  paymentStatus: 'paid' | 'pending' | 'cancelled' | null
+  paymentStatus: OrderPaymentStatus | null
+  /** Data-base do relatório: conclusão (fallback entrada). */
+  baseDate: string | null
+  /** Nº de responsáveis da OS (crédito integral a cada um, Q3). */
+  responsibleCount: number
   totalAmount: number
   totalCostAmount: number
   employeeCommission: number
@@ -63,11 +83,15 @@ export interface EmployeeOrderRow {
 export interface EmployeeCommissionRow {
   id: string
   referenceDate: string | null
+  /** Vigência efetiva (prazo de pagamento); sem vigência gravada cai na referência (dueDateIsStored=false). */
+  dueDate?: string | null
+  dueDateIsStored?: boolean
+  paymentDate?: string | null
   description: string | null
   orderId: string | null
   orderNumber: string | null
   orderStatus: string | null
-  orderPaymentStatus: 'paid' | 'pending' | 'cancelled' | null
+  orderPaymentStatus: OrderPaymentStatus | null
   amount: number
   status: 'paid' | 'pending' | 'cancelled'
   recordType: string | null
@@ -93,8 +117,27 @@ export interface EmployeeReportSummary {
   osExpenses: number
   totalCommissions: number
   otherEmployeesCommissions: number
+  /** Venda bruta - despesas, antes da comissão (Q4). */
   netSales: number
+  /** Venda bruta - despesas - comissão (Q4). */
+  netAfterCommission: number
+  paidCommissions: number
+  pendingCommissions: number
   orderCount: number
+  /** Venda bruta / nº de OS (0 sem OS). */
+  averageTicket: number
+  /**
+   * Comissões do funcionário pela VIGÊNCIA (prazo de pagamento) no período: mesma base e mesma RPC da tela de
+   * Comissões ("Por pagamento"). null = RPC indisponível; a tela cai nos campos pela conclusão da OS.
+   */
+  commissionByDue?: {
+    total: number
+    paid: number
+    pending: number
+    paidCount: number
+    pendingCount: number
+    pendingOverdue: { count: number, total: number }
+  } | null
 }
 
 export interface EmployeeReportResult {
@@ -111,10 +154,15 @@ export async function getEmployeeReport(
   organizationId: string,
   filters: EmployeeReportFilters
 ): Promise<EmployeeReportResult> {
-  const dateFrom = parseDateStart(filters.dateFrom)
-  const dateTo = parseDateEnd(filters.dateTo)
+  // Período em dias civis 'YYYY-MM-DD' (BRT), comparados como texto: sem Date local do servidor (EMP-09).
+  // Só dateFrom = dia único, não período aberto (EMP-10); só dateTo = sem início.
+  const dateFrom = String(filters.dateFrom || '').trim() || null
+  const dateTo = String(filters.dateTo || '').trim() || dateFrom
   const employeeId = String(filters.employeeId || '').trim()
-  const { orderStatusFilters, paymentStatusFilters, paymentMethods, commissionStatus, recordType } = filters
+  const { paymentStatusFilters, paymentMethods, commissionStatus, recordType } = filters
+  // Filtro de status só aceita os finalizados; valores antigos (URL salva) são ignorados.
+  const requestedStatuses = filters.orderStatusFilters.filter(status => (EMPLOYEE_REPORT_STATUSES as readonly string[]).includes(status))
+  const orderStatusFilters: string[] = requestedStatuses.length > 0 ? requestedStatuses : [...EMPLOYEE_REPORT_STATUSES]
 
   const [orders, employees, clients, categories, financialRecords] = await Promise.all([
     fetchAllOrganizationRows<EmployeeReportOrderRecord>(supabase, {
@@ -170,13 +218,21 @@ export async function getEmployeeReport(
 
   const selectedEmployee = employeesMap.get(employeeId) ?? null
 
+  function orderBaseDay(order: EmployeeReportOrderRecord): string | null {
+    return dayKeyBRT(order?.completion_date) ?? dayKeyBRT(order?.entry_date)
+  }
+
+  function inPeriod(day: string | null): boolean {
+    if (!day) return false
+    if (dateFrom && day < dateFrom) return false
+    if (dateTo && day > dateTo) return false
+    return true
+  }
+
   function orderPassesFilters(order: EmployeeReportOrderRecord): boolean {
-    const entryDate = order?.entry_date ? new Date(`${order.entry_date}T00:00:00`) : null
-    if (!entryDate || Number.isNaN(entryDate.getTime())) return false
-    if (dateFrom && entryDate < dateFrom) return false
-    if (dateTo && entryDate > dateTo) return false
-    if (orderStatusFilters.length > 0 && !orderStatusFilters.includes(String(order?.status || ''))) return false
-    if (paymentStatusFilters.length > 0 && !paymentStatusFilters.includes(normalizeReportStatus(order?.payment_status))) return false
+    if (!orderStatusFilters.includes(String(order?.status || ''))) return false
+    if (!inPeriod(orderBaseDay(order))) return false
+    if (paymentStatusFilters.length > 0 && !paymentStatusFilters.includes(normalizeOrderPaymentStatus(order?.payment_status))) return false
     if (paymentMethods.length > 0 && !matchesPaymentMethodFilter(paymentMethods, order?.payment_method)) return false
     return true
   }
@@ -202,10 +258,7 @@ export async function getEmployeeReport(
     // reference_date against the selected period instead of requiring an
     // order that passes orderPassesFilters().
     if (String(record?.record_type || '') === 'bonus') {
-      const referenceDate = record?.reference_date ? new Date(`${record.reference_date}T00:00:00`) : null
-      if (!referenceDate || Number.isNaN(referenceDate.getTime())) return false
-      if (dateFrom && referenceDate < dateFrom) return false
-      if (dateTo && referenceDate > dateTo) return false
+      if (!inPeriod(dayKeyBRT(record?.reference_date))) return false
     } else {
       const orderId = normalizeId(record?.service_order_id)
       const order = orderId ? ordersMap.get(orderId) : null
@@ -223,12 +276,15 @@ export async function getEmployeeReport(
   // items actually attributed to this employee), not the full order totals,
   // since an order can have multiple responsibles splitting its items.
 
-  const commissionRecordsForItems = financialRecords.filter(record => isCommissionRecord(record.record_type) && normalizeNumber(record.amount) > 0)
+  // EMP-07/Q3: canceladas fora (mesma regra do card de comissão); sem isso o item caía no JSON `item.commissions`.
+  const commissionRecordsForItems = financialRecords.filter(record => isCommissionRecord(record.record_type) && normalizeNumber(record.amount) > 0 && normalizeReportStatus(record.status) !== 'cancelled')
   const commissionTotalsByOrderEmployee = buildCommissionTotalsByOrderEmployeeMap(commissionRecordsForItems)
   const ordersWithPersistedCommission = buildOrdersWithPersistedCommissionSet(commissionRecordsForItems)
   const responsibleIdsSet = new Set([employeeId])
 
   const itemsView: EmployeeItemRow[] = []
+  // Venda e custo atribuídos ao funcionário por OS: base única do card, das linhas da aba OS e do export (EMP-03).
+  const orderSalesById = new Map<string, { sales: number, cost: number }>()
 
   for (const order of matchingOrders) {
     const orderId = normalizeId(order.id) || ''
@@ -287,6 +343,12 @@ export async function getEmployeeReport(
     const commissionByItemKey = computeItemCommissionsFor(responsibleIdsSet)
     const otherCommissionByItemKey = computeItemCommissionsFor(otherResponsibleIdsSet)
 
+    // OS legada sem itens: sem item para atribuir, vale o total da própria OS (mesma base da Visão geral).
+    const orderTotals = normalizedItems.length === 0
+      ? { sales: roundMoney(toNumber(order.total_amount, 0)), cost: roundMoney(toNumber(order.total_cost_amount, 0)) }
+      : { sales: 0, cost: 0 }
+    orderSalesById.set(orderId, orderTotals)
+
     for (const item of normalizedItems) {
       const itemResponsiblesFromCommissions = getItemResponsiblesFromCommissions(item.rawItem, employeesMap)
       const itemResponsibles = itemResponsiblesFromCommissions.length > 0 ? itemResponsiblesFromCommissions : responsibles
@@ -295,12 +357,14 @@ export async function getEmployeeReport(
       const commissionCost = roundMoney(normalizeNumber(commissionByItemKey.get(item.key)))
       const otherEmployeesCommissionCost = roundMoney(normalizeNumber(otherCommissionByItemKey.get(item.key)))
       const profit = roundMoney(item.totalValue - item.totalCost - commissionCost)
+      orderTotals.sales = roundMoney(orderTotals.sales + item.totalValue)
+      orderTotals.cost = roundMoney(orderTotals.cost + item.totalCost)
 
       itemsView.push({
         id: item.key,
         orderId,
         orderNumber: order.number != null ? String(order.number) : '-',
-        date: order.entry_date || null,
+        date: orderBaseDay(order),
         itemDescription: String(item.rawItem?.description || item.rawItem?.name || 'Item sem descrição'),
         categoryName: item.categoryName,
         quantity: item.quantity,
@@ -342,8 +406,8 @@ export async function getEmployeeReport(
     return true
   })
 
-  const grossSales = roundMoney(itemsView.reduce((sum, item) => sum + item.totalValue, 0))
-  const osExpenses = roundMoney(itemsView.reduce((sum, item) => sum + item.totalCost, 0))
+  const grossSales = roundMoney([...orderSalesById.values()].reduce((sum, entry) => sum + entry.sales, 0))
+  const osExpenses = roundMoney([...orderSalesById.values()].reduce((sum, entry) => sum + entry.cost, 0))
   // Excludes bonus on purpose, even when the "Bônus" record-type filter is
   // selected (which lets bonus rows into matchingCommissionRecords for
   // display) — this summary total represents commission specifically, never
@@ -360,6 +424,13 @@ export async function getEmployeeReport(
   // this employee is commissioned on), and the "Comissões" figure is shown
   // on its own tab/export instead of folded into the headline net number.
   const netSales = roundMoney(grossSales - osExpenses)
+  const paidCommissions = roundMoney(
+    matchingCommissionRecords
+      .filter(record => String(record?.record_type || '') === 'commission' && normalizeReportStatus(record?.status) === 'paid')
+      .reduce((sum, record) => sum + toNumber(record?.amount, 0), 0)
+  )
+  const pendingCommissions = roundMoney(totalCommissions - paidCommissions)
+  const orderCount = matchingOrders.length
 
   const summary: EmployeeReportSummary = {
     grossSales,
@@ -367,12 +438,18 @@ export async function getEmployeeReport(
     totalCommissions,
     otherEmployeesCommissions,
     netSales,
-    orderCount: matchingOrders.length
+    netAfterCommission: roundMoney(netSales - totalCommissions),
+    paidCommissions,
+    pendingCommissions,
+    orderCount,
+    averageTicket: orderCount > 0 ? roundMoney(grossSales / orderCount) : 0
   }
 
   const commissionsByOrderId = new Map<string, number>()
   for (const record of matchingCommissionRecords) {
     if (normalizeReportStatus(record?.status) === 'cancelled') continue // BL-10
+    // Só comissão (igual ao card): a soma das linhas da aba OS bate com totalCommissions.
+    if (String(record?.record_type || '') !== 'commission') continue
     const orderId = normalizeId(record?.service_order_id)
     if (!orderId) continue
     commissionsByOrderId.set(orderId, roundMoney(normalizeNumber(commissionsByOrderId.get(orderId)) + toNumber(record?.amount, 0)))
@@ -392,8 +469,9 @@ export async function getEmployeeReport(
       const orderId = normalizeId(order.id) || ''
       const clientId = normalizeId(order.client_id)
       const clientName = clientId ? clientsMap.get(clientId)?.name || 'Cliente sem nome' : 'Cliente sem nome'
-      const totalAmount = roundMoney(toNumber(order.total_amount, 0))
-      const totalCostAmount = roundMoney(toNumber(order.total_cost_amount, 0))
+      // Venda/despesa = o que está atribuído a este funcionário (itens), a mesma base do card.
+      const totalAmount = orderSalesById.get(orderId)?.sales ?? 0
+      const totalCostAmount = orderSalesById.get(orderId)?.cost ?? 0
       const employeeCommission = roundMoney(commissionsByOrderId.get(orderId) || 0)
       const otherEmployeesCommission = roundMoney(otherEmployeesCommissionsByOrderId.get(orderId) || 0)
       const netAmount = roundMoney(totalAmount - totalCostAmount - employeeCommission)
@@ -404,7 +482,9 @@ export async function getEmployeeReport(
         entryDate: order.entry_date || null,
         clientName,
         status: order.status || null,
-        paymentStatus: order.payment_status ? normalizeReportStatus(order.payment_status) : null,
+        paymentStatus: order.payment_status ? normalizeOrderPaymentStatus(order.payment_status) : null,
+        baseDate: orderBaseDay(order),
+        responsibleCount: getResponsibles(order, employeesMap).length,
         totalAmount,
         totalCostAmount,
         employeeCommission,
@@ -412,7 +492,7 @@ export async function getEmployeeReport(
         netAmount
       }
     })
-    .sort((orderA, orderB) => String(orderB.entryDate || '').localeCompare(String(orderA.entryDate || '')))
+    .sort((orderA, orderB) => String(orderB.baseDate || '').localeCompare(String(orderA.baseDate || '')))
 
   // ─── "Comissões" view ───────────────────────────────────────────────────────
 
@@ -428,7 +508,7 @@ export async function getEmployeeReport(
         orderId,
         orderNumber: order?.number != null ? String(order.number) : null,
         orderStatus: order?.status || null,
-        orderPaymentStatus: order?.payment_status ? normalizeReportStatus(order.payment_status) : null,
+        orderPaymentStatus: order?.payment_status ? normalizeOrderPaymentStatus(order.payment_status) : null,
         amount: roundMoney(toNumber(record.amount, 0)),
         status: normalizeReportStatus(record.status),
         recordType: record.record_type || null

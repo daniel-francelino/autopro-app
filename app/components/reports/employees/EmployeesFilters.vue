@@ -67,14 +67,11 @@ const recordTypeOptions: TagFilterOption[] = [
   { value: 'bonus', label: 'Bônus', color: 'info', icon: 'i-lucide-gift' }
 ]
 
+// Só OS finalizadas entram no relatório (igual à Visão geral); sem seleção = as três.
 const orderStatusOptions: TagFilterOption[] = [
-  { value: 'open', label: 'Aberta', color: 'info', icon: 'i-lucide-circle-dot' },
-  { value: 'in_progress', label: 'Em andamento', color: 'warning', icon: 'i-lucide-wrench' },
-  { value: 'waiting_for_part', label: 'Aguard. peça', color: 'warning', icon: 'i-lucide-package-search' },
-  { value: 'completed', label: 'Concluída', color: 'success', icon: 'i-lucide-check-circle-2' },
-  { value: 'invoiced', label: 'Faturada', color: 'primary', icon: 'i-lucide-receipt' },
-  { value: 'delivered', label: 'Entregue', color: 'success', icon: 'i-lucide-truck' },
-  { value: 'estimate', label: 'Orçamento', color: 'neutral', icon: 'i-lucide-file-text' }
+  { value: 'completed', label: 'Concluída', color: 'success', icon: 'i-lucide-circle-check' },
+  { value: 'invoiced', label: 'Faturada', color: 'primary', icon: 'i-lucide-file-badge' },
+  { value: 'delivered', label: 'Entregue', color: 'success', icon: 'i-lucide-truck' }
 ]
 
 const paymentStatusOptions: TagFilterOption[] = [
@@ -160,7 +157,7 @@ const paymentMethodOptions: TagFilterOption[] = [
           <UiTagFilter
             v-model="orderStatusFilters"
             :options="orderStatusOptions"
-            placeholder="Todos"
+            placeholder="Concluídas, faturadas e entregues"
             class="w-full"
           />
         </div>

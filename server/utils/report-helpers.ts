@@ -203,6 +203,7 @@ export function formatStatusLabel(value: unknown): string {
     in_progress: 'Em andamento',
     waiting_for_part: 'Aguardando peça',
     completed: 'Concluída',
+    invoiced: 'Faturada',
     delivered: 'Entregue',
     estimate: 'Orçamento',
     cancelled: 'Cancelada',

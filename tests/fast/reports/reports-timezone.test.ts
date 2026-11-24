@@ -62,6 +62,7 @@ describe.each(PROCESS_TIME_ZONES)('BL-15 dia civil BRT [TZ=%s]', (tz) => {
     expect(text).not.toContain('NF-H')
   })
 
+  // viewMode 'custom' = regra ampla (vencidas e a vencer); a visão padrão 'clients' só traz parcelas já vencidas.
   it('debtors: parcela que vence hoje (03-25) é a vencer; 03-24 vencida com 1 dia', async () => {
     fake.tables.clients!.push({ id: 'c9', ...org, name: 'Fuso', created_at: '2026-03-02T10:00:00Z' })
     fake.tables.service_orders!.push({ id: 'Z1', ...org, client_id: 'c9', number: '90', status: 'completed', entry_date: '2026-03-01', total_amount: 300, total_cost_amount: 0, commission_amount: 0, payment_status: 'pending', payment_method: 'pix', is_installment: true, items: [] })
@@ -69,7 +70,7 @@ describe.each(PROCESS_TIME_ZONES)('BL-15 dia civil BRT [TZ=%s]', (tz) => {
       { id: 'z1', ...org, service_order_id: 'Z1', kind: 'installment', installment_number: 1, amount: 100, status: 'pending', due_date: '2026-03-24' },
       { id: 'z2', ...org, service_order_id: 'Z1', kind: 'installment', installment_number: 2, amount: 200, status: 'pending', due_date: '2026-03-25' }
     )
-    const r = (await getData('debtors', { orderStatusFilters: DONE, clientIds: ['c9'], pageSize: 100 })).debtorsReport
+    const r = (await getData('debtors', { orderStatusFilters: DONE, clientIds: ['c9'], pageSize: 100, viewMode: 'custom' })).debtorsReport
     const byDue = Object.fromEntries(r.items[0].pendingItems.map((p: any) => [p.dueDate, p]))
     expect(byDue['2026-03-24']).toMatchObject({ status: 'overdue', daysOverdue: 1, amount: 100 })
     expect(byDue['2026-03-25']).toMatchObject({ status: 'current', daysOverdue: 0, amount: 200 })
@@ -80,7 +81,7 @@ describe.each(PROCESS_TIME_ZONES)('BL-15 dia civil BRT [TZ=%s]', (tz) => {
     fake.tables.clients!.push({ id: 'c9', ...org, name: 'Fuso', created_at: '2026-03-02T10:00:00Z' })
     fake.tables.service_orders!.push({ id: 'Z1', ...org, client_id: 'c9', number: '90', status: 'completed', entry_date: '2026-03-01', total_amount: 100, total_cost_amount: 0, commission_amount: 0, payment_status: 'pending', payment_method: 'pix', is_installment: true, items: [] })
     fake.tables.service_order_installments!.push({ id: 'z1', ...org, service_order_id: 'Z1', kind: 'installment', installment_number: 1, amount: 100, status: 'pending', due_date: '2026-03-25' })
-    const r = (await getData('debtors', { orderStatusFilters: DONE, clientIds: ['c9'], dateFrom: '2026-03-25', dateTo: '2026-03-25' }, false)).debtorsReport
+    const r = (await getData('debtors', { orderStatusFilters: DONE, clientIds: ['c9'], dateFrom: '2026-03-25', dateTo: '2026-03-25', viewMode: 'custom' }, false)).debtorsReport
     expect(r.totals.total).toBe(100)
   })
 

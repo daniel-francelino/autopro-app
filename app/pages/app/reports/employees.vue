@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { ActionCode } from '~/constants/action-codes'
+import { dayKeyBRT } from '../../../../lib/utils/brazil-time'
 
 interface EmployeeRecord {
   id: string
   name?: string | null
+  termination_date?: string | null
 }
 
 interface EmployeesListResponse {
@@ -31,15 +33,26 @@ const recordType = useReportQueryParam('recordType', [] as string[])
 // endpoint, which pulls and aggregates every order/financial record for
 // the organization. That endpoint is only called per-employee, lazily,
 // once an accordion item is expanded (see ReportsEmployeesAccordion).
+// include_terminated: OS e comissões históricas de quem saiu precisam continuar auditáveis (EMP-05).
 const { data: employeesList } = await useAsyncData(
   'report-employees-options',
-  () => requestFetch<EmployeesListResponse>('/api/employees', { headers: requestHeaders }),
+  () => requestFetch<EmployeesListResponse>('/api/employees', { headers: requestHeaders, query: { include_terminated: 'true' } }),
   { default: () => ({ items: [] }) }
 )
 
+// Desligado = data de desligamento já passou (mesmo critério do filtro de /api/employees).
+function isTerminated(employee: EmployeeRecord) {
+  const date = employee.termination_date
+  if (!date) return false
+  return String(date).slice(0, 10) <= (dayKeyBRT(new Date()) ?? '')
+}
+
 const employeeOptions = computed(() =>
   (employeesList.value?.items ?? [])
-    .map(employee => ({ value: employee.id, label: employee.name || 'Sem nome' }))
+    .map(employee => ({
+      value: employee.id,
+      label: `${employee.name || 'Sem nome'}${isTerminated(employee) ? ' (desligado)' : ''}`
+    }))
 )
 
 const employeeOptionsById = computed(() => new Map(employeeOptions.value.map(option => [option.value, option])))
