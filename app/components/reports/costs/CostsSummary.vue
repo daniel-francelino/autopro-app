@@ -42,6 +42,12 @@ const totalPaidCost = computed(() => partsAmount.value + (props.summary.paid?.am
 const paidExpenseGroups = computed(() => (props.paidGroups ?? []).filter(g => g.inResult && g.group !== 'commissions'))
 const paidOutsideGroups = computed(() => (props.paidGroups ?? []).filter(g => !g.inResult))
 
+// "A pagar" sem comissões (elas têm card próprio): total pendente menos as comissões pendentes.
+const pendingExpensesOnly = computed(() => ({
+  amount: Math.max(0, (props.summary.pending?.amount ?? 0) - (props.summary.pendingCommissions?.amount ?? 0)),
+  count: Math.max(0, (props.summary.pending?.count ?? 0) - (props.summary.pendingCommissions?.count ?? 0))
+}))
+
 const sections = computed(() => {
   const s = props.summary
   return [
@@ -58,7 +64,7 @@ const sections = computed(() => {
           icon: 'i-lucide-package',
           color: 'text-red-500',
           details: [] as Detail[],
-          hint: 'Custo das peças e itens de todas as ordens de serviço concluídas, faturadas ou entregues com data de conclusão dentro do período (as antigas sem data de conclusão usam a data de entrada). Só aparece sem filtro de categoria, status ou busca, pois não é um lançamento financeiro.'
+          hint: 'Custo das peças e itens de todas as ordens de serviço concluídas, faturadas ou entregues com data de conclusão dentro do período (as antigas sem data de conclusão usam a data de entrada).'
         },
         {
           key: 'expenses',
@@ -103,22 +109,21 @@ const sections = computed(() => {
       cards: [
         {
           key: 'pending',
-          label: 'A pagar',
-          sub: plural(s.pending?.count ?? 0, 'lançamento', 'lançamentos'),
-          value: formatCurrency(s.pending?.amount ?? 0),
+          label: 'Despesas a pagar',
+          sub: plural(pendingExpensesOnly.value.count, 'lançamento', 'lançamentos'),
+          value: formatCurrency(pendingExpensesOnly.value.amount),
           icon: 'i-lucide-clock',
           color: 'text-amber-500',
           details: [
             { label: 'Despesas', note: plural(s.pendingExpenses?.count ?? 0, 'lançamento', 'lançamentos'), value: formatCurrency(s.pendingExpenses?.amount ?? 0) },
-            ...groupLines((props.pendingGroups ?? []).filter(g => g.group !== 'commissions')),
-            { label: 'Comissões', note: plural(s.pendingCommissions?.count ?? 0, 'comissão', 'comissões'), value: formatCurrency(s.pendingCommissions?.amount ?? 0) }
+            ...groupLines((props.pendingGroups ?? []).filter(g => g.group !== 'commissions'))
           ] as Detail[],
-          hint: 'Tudo que ainda não foi pago e vence (vigência) dentro do período: despesas do Financeiro de qualquer grupo e comissões já lançadas. Em despesa parcial conta o valor total. Não inclui comissões ainda não lançadas.'
+          hint: 'Despesas do Financeiro ainda não pagas que vencem (vigência) dentro do período, de qualquer grupo. Em despesa parcial conta o valor total. Não inclui comissões, que têm card próprio ao lado.'
         },
         {
           key: 'pendingCommissions',
           label: 'Comissões a pagar',
-          sub: 'já incluídas em A pagar',
+          sub: plural(s.pendingCommissions?.count ?? 0, 'comissão', 'comissões'),
           value: formatCurrency(s.pendingCommissions?.amount ?? 0),
           icon: 'i-lucide-hourglass',
           color: 'text-amber-500',
