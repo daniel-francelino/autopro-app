@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { ActionCode } from '~/constants/action-codes'
-import type { SortingState } from '@tanstack/vue-table'
 import type { CostCategoryDetailData } from '~/components/reports/costs/CostsCategoryDetailsSlideover.vue'
 import { DEFAULT_CATEGORY_COLOR, DEFAULT_CATEGORY_ICON, formatCategoryName } from '~/utils/financial-category-options'
 
@@ -27,7 +26,10 @@ interface CategoryOption {
 
 interface EvolutionPoint {
   name: string
-  cost: number
+  label: string
+  paid: number
+  pending: number
+  outside: number
 }
 
 interface CostsSummary {
@@ -46,10 +48,6 @@ interface ExpenseGroupRow {
   amount: number
 }
 
-interface CostsPagination {
-  totalItems?: number
-}
-
 interface CostsReportResponse {
   data?: {
     costsReport?: {
@@ -59,10 +57,6 @@ interface CostsReportResponse {
       charts?: {
         categories?: CategoryRow[]
         evolution?: EvolutionPoint[]
-      }
-      table?: {
-        items?: CategoryRow[]
-        pagination?: CostsPagination | null
       }
     }
     costsCategoryDetails?: CostCategoryDetailData | null
@@ -85,41 +79,35 @@ const search = useReportQueryParam('q', '')
 const debouncedSearch = refDebounced(search, 400)
 const selectedCategories = useReportQueryParam('categories', [] as string[])
 const statusFilters = useReportQueryParam('status', [] as string[])
-const page = useReportQueryParam('page', 1)
-const pageSize = 20
 const detailOpen = ref(false)
 const detailLoading = ref(false)
 const detailData = ref<CostCategoryDetailData | null>(null)
 const selectedCategory = ref('')
 
+// Ordenação das categorias (a lista é pequena: o servidor devolve todas, sem paginação).
 const sortByParam = useReportQueryParam<string>('sortBy', 'amount')
 const sortOrderParam = useReportQueryParam<string>('sortOrder', 'desc')
-const sorting = computed<SortingState>({
-  get: () => [{ id: sortByParam.value, desc: sortOrderParam.value !== 'asc' }],
+const SORT_OPTIONS = [
+  { label: 'Maior valor total', value: 'amount:desc' },
+  { label: 'Menor valor total', value: 'amount:asc' },
+  { label: 'Maior valor pago', value: 'paid:desc' },
+  { label: 'Maior valor a pagar', value: 'pending:desc' },
+  { label: 'Nome (A a Z)', value: 'category:asc' }
+]
+const sortKey = computed<string>({
+  get: () => {
+    const current = `${sortByParam.value}:${sortOrderParam.value}`
+    return SORT_OPTIONS.some(o => o.value === current) ? current : 'amount:desc'
+  },
   set: (val) => {
-    sortByParam.value = val[0]?.id ?? 'amount'
-    sortOrderParam.value = val[0]?.desc === false ? 'asc' : 'desc'
-    page.value = 1
+    const [by, order] = val.split(':')
+    sortByParam.value = by ?? 'amount'
+    sortOrderParam.value = order ?? 'desc'
   }
 })
 
-const sortByMap: Record<string, string> = {
-  category: 'category',
-  amount: 'amount',
-  paid: 'paid',
-  pending: 'pending',
-  percentage: 'percentage'
-}
-
-const sortBy = computed(() => sortByMap[sortByParam.value] ?? 'amount')
-const sortOrder = computed(() => sortOrderParam.value)
-
-watch([dateFrom, dateTo, debouncedSearch, selectedCategories, statusFilters, sortBy, sortOrder], () => {
-  page.value = 1
-})
-
 const queryKey = computed(() =>
-  `report-costs-${dateFrom.value}-${dateTo.value}-${page.value}-${debouncedSearch.value}-${selectedCategories.value.join(',')}-${statusFilters.value.join(',')}-${sortBy.value}-${sortOrder.value}`
+  `report-costs-${dateFrom.value}-${dateTo.value}-${debouncedSearch.value}-${selectedCategories.value.join(',')}-${statusFilters.value.join(',')}-${sortByParam.value}-${sortOrderParam.value}`
 )
 
 const { data, status } = await useAsyncData(
@@ -132,10 +120,10 @@ const { data, status } = await useAsyncData(
       categoryIds: selectedCategories.value.length ? selectedCategories.value : undefined,
       status: statusFilters.value.length ? statusFilters.value : undefined,
       searchTerm: debouncedSearch.value || undefined,
-      sortBy: sortBy.value,
-      sortOrder: sortOrder.value,
-      page: page.value,
-      pageSize
+      sortBy: sortByParam.value,
+      sortOrder: sortOrderParam.value,
+      page: 1,
+      pageSize: 100
     }
   }),
   { watch: [queryKey] }
@@ -143,22 +131,11 @@ const { data, status } = await useAsyncData(
 
 const costsReport = computed(() => data.value?.data?.costsReport)
 const summary = computed<CostsSummary>(() => costsReport.value?.summary ?? {})
-const chartCategories = computed<CategoryRow[]>(() => costsReport.value?.charts?.categories ?? [])
+const categories = computed<CategoryRow[]>(() => costsReport.value?.charts?.categories ?? [])
 const evolution = computed<EvolutionPoint[]>(() => costsReport.value?.charts?.evolution ?? [])
-const items = computed<CategoryRow[]>(() => costsReport.value?.table?.items ?? [])
-const pagination = computed<CostsPagination | null>(() => costsReport.value?.table?.pagination ?? null)
 const availableCategories = computed<CategoryOption[]>(() => costsReport.value?.availableCategories ?? [])
 const paidGroups = computed<ExpenseGroupRow[]>(() => costsReport.value?.expensesByGroup?.paid ?? [])
 const pendingGroups = computed<ExpenseGroupRow[]>(() => costsReport.value?.expensesByGroup?.pending ?? [])
-
-const columns = [
-  { id: 'category', header: 'Categoria', enableSorting: true },
-  { accessorKey: 'paid', header: 'Pago' },
-  { accessorKey: 'pending', header: 'A pagar' },
-  { accessorKey: 'amount', header: 'Total' },
-  { accessorKey: 'percentage', header: '% do total' },
-  { id: 'actions', header: '', enableSorting: false }
-]
 
 function formatCurrency(v: number | string) {
   return parseFloat(String(v || 0)).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
@@ -168,10 +145,12 @@ function formatPercent(v: number | string) {
   return `${parseFloat(String(v || 0)).toFixed(1)}%`
 }
 
-function normalizePercent(v: number | string) {
-  const value = Number.parseFloat(String(v || 0))
-  if (!Number.isFinite(value)) return 0
-  return Math.min(100, Math.max(0, value))
+// Barra do card: quanto do total da categoria já foi pago e quanto ainda falta pagar.
+function paidShare(row: CategoryRow) {
+  return row.amount > 0 ? Math.min(100, ((row.paid ?? 0) / row.amount) * 100) : 0
+}
+function pendingShare(row: CategoryRow) {
+  return row.amount > 0 ? Math.min(100 - paidShare(row), ((row.pending ?? 0) / row.amount) * 100) : 0
 }
 
 async function loadCategoryDetails() {
@@ -229,131 +208,124 @@ watch([dateFrom, dateTo, debouncedSearch, selectedCategories, statusFilters], as
           :categories="availableCategories"
         />
 
-        <ReportsCostsSummary :summary="summary" />
-
-        <UCard
-          v-if="paidGroups.length || pendingGroups.length"
-          :ui="{ body: 'p-3 sm:p-4' }"
-        >
-          <p class="mb-3 text-sm font-semibold text-highlighted">
-            Despesas por grupo
-          </p>
-          <div class="grid gap-4 sm:grid-cols-2">
-            <div v-for="block in [{ title: 'Pagas', rows: paidGroups }, { title: 'Pendentes', rows: pendingGroups }]" :key="block.title">
-              <p class="mb-1 text-xs font-medium uppercase text-muted">
-                {{ block.title }}
-              </p>
-              <p v-if="!block.rows.length" class="text-xs text-muted">
-                Nenhuma despesa.
-              </p>
-              <ul v-else class="space-y-1">
-                <li v-for="g in block.rows" :key="g.group" class="flex items-center justify-between gap-2 text-sm">
-                  <span class="text-default">
-                    {{ g.label }}
-                    <span v-if="!g.inResult" class="text-xs text-muted">(fora do Resultado)</span>
-                    <span class="text-xs text-muted">· {{ g.count }}</span>
-                  </span>
-                  <span class="font-medium text-highlighted">{{ formatCurrency(g.amount) }}</span>
-                </li>
-              </ul>
-            </div>
-          </div>
-        </UCard>
+        <ReportsCostsSummary
+          :summary="summary"
+          :paid-groups="paidGroups"
+          :pending-groups="pendingGroups"
+        />
 
         <ReportsCostsCharts
-          :categories="chartCategories"
+          :categories="categories"
           :evolution="evolution"
         />
 
-        <AppDataTable
-          v-model:page="page"
-          v-model:sorting="sorting"
-          v-model:search-term="search"
-          :columns="columns"
-          :data="items as Record<string, unknown>[]"
-          :loading="status === 'pending'"
-          :page-size="pageSize"
-          :total="pagination?.totalItems ?? items.length"
-          :show-page-size-selector="false"
-          show-search
-          search-placeholder="Buscar categoria ou descrição..."
-          empty-icon="i-lucide-wallet-cards"
-          empty-title="Nenhum custo encontrado"
-          empty-description="Não há categorias de custo para o período e filtros selecionados."
-          @search-change="page = 1"
-        >
-          <template #toolbar-right>
-            <p class="text-xs text-muted">
-              {{ pagination?.totalItems ?? items.length }} categoria{{ (pagination?.totalItems ?? items.length) !== 1 ? 's' : '' }}
-            </p>
-          </template>
-
-          <template #category-cell="{ row }">
-            <button
-              type="button"
-              class="flex items-center gap-3 text-left transition-opacity hover:opacity-80"
-              @click="openCategoryDetails(String(row.original.categoryKey ?? ''))"
-            >
-              <div
-                class="flex size-8 shrink-0 items-center justify-center rounded-xl text-white shadow-sm"
-                :style="{ backgroundColor: String(row.original.color || DEFAULT_CATEGORY_COLOR) }"
-              >
-                <UIcon :name="String(row.original.icon || DEFAULT_CATEGORY_ICON)" class="size-4" />
-              </div>
-              <div>
-                <p class="font-medium text-highlighted">
-                  {{ formatCategoryName(String(row.original.category ?? '')) }}
-                </p>
-                <p class="text-xs text-muted">
-                  {{ row.original.groupLabel }}
-                  <span v-if="row.original.inResult === false">· fora do resultado</span>
-                </p>
-              </div>
-            </button>
-          </template>
-
-          <template #paid-cell="{ row }">
-            <span class="text-sm" :class="Number(row.original.paid ?? 0) > 0 ? 'font-medium text-highlighted' : 'text-muted'">
-              {{ formatCurrency(Number(row.original.paid ?? 0)) }}
-            </span>
-          </template>
-
-          <template #pending-cell="{ row }">
-            <span class="text-sm" :class="Number(row.original.pending ?? 0) > 0 ? 'font-medium text-amber-500' : 'text-muted'">
-              {{ formatCurrency(Number(row.original.pending ?? 0)) }}
-            </span>
-          </template>
-
-          <template #amount-cell="{ row }">
-            <span class="font-medium text-highlighted">
-              {{ formatCurrency(Number(row.original.amount ?? 0)) }}
-            </span>
-          </template>
-
-          <template #percentage-cell="{ row }">
-            <div class="flex min-w-[180px] items-center gap-3">
-              <UProgress
-                :model-value="normalizePercent(Number(row.original.percentage ?? 0))"
-                :max="100"
-                size="sm"
-                class="flex-1"
-              />
-              <span class="w-12 shrink-0 text-right text-sm font-medium text-highlighted">
-                {{ formatPercent(Number(row.original.percentage ?? 0)) }}
+        <section class="space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2">
+              <UIcon name="i-lucide-layers" class="size-4 text-muted" />
+              <h2 class="text-sm font-semibold text-highlighted">
+                Categorias
+              </h2>
+              <span class="text-xs text-muted">
+                {{ categories.length }} {{ categories.length === 1 ? 'categoria' : 'categorias' }}
               </span>
             </div>
-          </template>
+            <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+              <UInput
+                v-model="search"
+                icon="i-lucide-search"
+                placeholder="Buscar categoria ou descrição..."
+                class="w-full sm:w-72"
+              />
+              <USelect
+                v-model="sortKey"
+                :items="SORT_OPTIONS"
+                value-key="value"
+                class="w-full sm:w-52"
+              />
+            </div>
+          </div>
 
-          <template #actions-cell="{ row }">
-            <UButton
-              icon="i-lucide-eye"
-              color="neutral"
-              variant="ghost"
-              size="xs"
-              @click="openCategoryDetails(String(row.original.categoryKey ?? ''))"
-            />
-          </template>
-        </AppDataTable>
+          <div v-if="status === 'pending' && !categories.length" class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <USkeleton v-for="i in 6" :key="i" class="h-36 rounded-xl" />
+          </div>
+
+          <div v-else-if="!categories.length" class="rounded-xl border border-default p-10 text-center">
+            <UIcon name="i-lucide-wallet-cards" class="mx-auto mb-3 size-8 text-muted" />
+            <p class="text-sm font-semibold text-highlighted">
+              Nenhum custo encontrado
+            </p>
+            <p class="mt-1 text-sm text-muted">
+              Não há categorias de custo para o período e filtros selecionados.
+            </p>
+          </div>
+
+          <div v-else class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <button
+              v-for="row in categories"
+              :key="row.categoryKey"
+              type="button"
+              class="group flex flex-col gap-3 rounded-xl border border-default bg-default p-4 text-left shadow-sm transition hover:border-primary/50 hover:shadow-md focus-visible:outline-2 focus-visible:outline-primary"
+              @click="openCategoryDetails(row.categoryKey)"
+            >
+              <div class="flex items-start gap-3">
+                <div
+                  class="flex size-10 shrink-0 items-center justify-center rounded-xl text-white shadow-sm"
+                  :style="{ backgroundColor: row.color || DEFAULT_CATEGORY_COLOR }"
+                >
+                  <UIcon :name="row.icon || DEFAULT_CATEGORY_ICON" class="size-5" />
+                </div>
+                <div class="min-w-0 flex-1">
+                  <p class="truncate text-sm font-semibold text-highlighted">
+                    {{ formatCategoryName(row.category) }}
+                  </p>
+                  <div class="mt-0.5 flex flex-wrap items-center gap-1.5">
+                    <UBadge
+                      :label="row.groupLabel"
+                      color="neutral"
+                      variant="subtle"
+                      size="xs"
+                    />
+                    <UBadge
+                      v-if="row.inResult === false"
+                      label="fora do resultado"
+                      color="neutral"
+                      variant="outline"
+                      size="xs"
+                    />
+                  </div>
+                </div>
+                <UIcon name="i-lucide-chevron-right" class="mt-1 size-4 shrink-0 text-muted transition group-hover:text-primary" />
+              </div>
+
+              <div class="flex items-end justify-between gap-2">
+                <p class="text-xl font-bold leading-none text-highlighted">
+                  {{ formatCurrency(row.amount) }}
+                </p>
+                <p class="text-xs font-medium text-muted">
+                  {{ formatPercent(row.percentage) }} do total
+                </p>
+              </div>
+
+              <div class="space-y-1.5">
+                <div class="flex h-2 w-full overflow-hidden rounded-full bg-elevated" role="img" :aria-label="`Pago ${formatCurrency(row.paid ?? 0)}, a pagar ${formatCurrency(row.pending ?? 0)}`">
+                  <div class="h-full bg-red-500" :style="{ width: `${paidShare(row)}%` }" />
+                  <div class="h-full bg-amber-500" :style="{ width: `${pendingShare(row)}%` }" />
+                </div>
+                <div class="flex items-center justify-between text-xs">
+                  <span class="inline-flex items-center gap-1.5 text-muted">
+                    <span class="size-2 rounded-full bg-red-500" />
+                    Pago <span class="font-medium text-highlighted">{{ formatCurrency(row.paid ?? 0) }}</span>
+                  </span>
+                  <span class="inline-flex items-center gap-1.5 text-muted">
+                    <span class="size-2 rounded-full bg-amber-500" />
+                    A pagar <span class="font-medium text-highlighted">{{ formatCurrency(row.pending ?? 0) }}</span>
+                  </span>
+                </div>
+              </div>
+            </button>
+          </div>
+        </section>
       </div>
 
       <ReportsCostsCategoryDetailsSlideover

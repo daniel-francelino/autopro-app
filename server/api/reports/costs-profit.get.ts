@@ -5,7 +5,7 @@ import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
 import type { FinancialCategoryNameRecord, FinancialTransactionRecord } from '../../types/reports'
-import { assertValidDateRange, toNumber, qArr, normalizeStatusFilters, paginate, sortFactor, normalizeReportStatus } from '../../utils/report-helpers'
+import { assertValidDateRange, todayKeyBRT, toNumber, qArr, normalizeStatusFilters, paginate, sortFactor, normalizeReportStatus } from '../../utils/report-helpers'
 import { enforceReportAccess } from '../../utils/license'
 import { dayKeyBRT } from '../../../lib/utils/brazil-time'
 import { DEFAULT_EXPENSE_GROUP, EXPENSE_GROUPS, expenseGroupLabel, isExpenseGroupKey } from '../../../lib/utils/expense-groups'
@@ -120,7 +120,7 @@ export default defineEventHandler(async (event) => {
     .map(categoryId => ({ id: categoryId, ...categoryMeta(categoryId) }))
     .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }))
 
-  const filteredExpenses = periodExpenses.filter((t: FinancialTransactionRecord) => {
+  const matchesFilters = (t: FinancialTransactionRecord) => {
     const cat = keyOf(t)
     if (combinedCategoryIds.length > 0 && !combinedCategoryIds.includes(cat)) return false
     if (categoryFilter && cat !== categoryFilter) return false
@@ -130,7 +130,8 @@ export default defineEventHandler(async (event) => {
       if (!description.includes(searchTerm) && !categoryLabel.includes(searchTerm)) return false
     }
     return true
-  })
+  }
+  const filteredExpenses = periodExpenses.filter(matchesFilters)
 
   // Totais: pagas e pendentes DENTRO do Resultado, e o que está fora dele (investimento, dívidas, retirada, peças),
   // somado à parte e só informativo. Mesmas regras da Visão Geral. totalCosts = tudo o que o filtro mostra.
@@ -209,14 +210,26 @@ export default defineEventHandler(async (event) => {
 
   const { data: categoryPage, pagination } = paginate(categoryRows, page, pageSize)
 
-  const dailyMap: Record<string, { cost: number }> = {}
-  for (const t of filteredExpenses as PaymentRecord[]) {
-    const date = refDay(t)
-    if (!date) continue
-    if (!dailyMap[date]) dailyMap[date] = { cost: 0 }
-    dailyMap[date].cost += toNumber(t?.amount, 0)
+  // Evolução: últimos 12 meses (até o mês corrente, em Brasília), independente do período; respeita categoria, busca e status.
+  const MONTH_LABELS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
+  const today = todayKeyBRT()
+  const curYear = Number(today.slice(0, 4))
+  const curMonth = Number(today.slice(5, 7))
+  const monthly = new Map<string, { name: string, label: string, paid: number, pending: number, outside: number }>()
+  for (let i = 11; i >= 0; i--) {
+    const d = new Date(Date.UTC(curYear, curMonth - 1 - i, 1))
+    const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`
+    monthly.set(key, { name: `${key}-01`, label: `${MONTH_LABELS[d.getUTCMonth()]}/${String(d.getUTCFullYear()).slice(2)}`, paid: 0, pending: 0, outside: 0 })
   }
-  const evolutionData = Object.entries(dailyMap).sort(([a], [b]) => a.localeCompare(b)).map(([date, v]) => ({ name: date, ...v }))
+  for (const t of expenseList.filter(matchesFilters) as PaymentRecord[]) {
+    const day = refDay(t)
+    const bucket = day ? monthly.get(day.slice(0, 7)) : null
+    if (!bucket) continue
+    if (outside(t)) bucket.outside += num(t)
+    else if (isPaid(t)) bucket.paid += num(t)
+    else bucket.pending += num(t)
+  }
+  const evolutionData = [...monthly.values()]
 
   const responseData: Record<string, unknown> = {
     costsReport: {
@@ -252,6 +265,11 @@ export default defineEventHandler(async (event) => {
       color: selectedMeta.color,
       totalItems: categoryEntries.length,
       totalValue: totalCategoryValue,
+      totalPaid: sumOf(categoryEntries.filter(isPaid)),
+      totalPending: sumOf(categoryEntries.filter(t => !isPaid(t))),
+      percentage: totalCosts > 0 ? (totalCategoryValue / totalCosts) * 100 : 0,
+      groupLabel: categoryRows.find(r => r.categoryKey === selectedCategory)?.groupLabel ?? null,
+      inResult: categoryRows.find(r => r.categoryKey === selectedCategory)?.inResult ?? true,
       items: categoryEntries.map((t: FinancialTransactionRecord) => ({
         id: t?.id, description: t?.description || 'No description', category: selectedMeta.name,
         amount: toNumber(t?.amount, 0), status: normalizeReportStatus(t?.status),
