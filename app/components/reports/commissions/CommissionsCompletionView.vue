@@ -116,7 +116,7 @@ const stats = computed(() => {
   const s = summary.value
   return [
     {
-      label: 'Total lançado', value: formatCurrency(s.launchedTotal), icon: 'i-lucide-wallet', color: 'text-info',
+      label: 'Total lançado', value: formatCurrency(s.launchedTotal), icon: 'i-lucide-wallet', color: 'text-primary',
       description: plural(s.ordersLaunched, 'lançamento', 'lançamentos'),
       hint: 'Soma do que já foi lançado (pago + pendente; canceladas ficam fora) nas OS do período.',
       details: [
@@ -125,7 +125,7 @@ const stats = computed(() => {
       ] as Detail[]
     },
     {
-      label: 'Com comissão lançada', value: formatCurrency(s.launchedTotal), icon: 'i-lucide-circle-check', color: 'text-success',
+      label: 'Com comissão lançada', value: formatCurrency(s.launchedTotal), icon: 'i-lucide-circle-check', color: 'text-green-600',
       filter: 'launched' as CompletionLaunchStateValue,
       description: plural(s.ordersLaunched, 'lançamento', 'lançamentos'),
       hint: 'Combinações OS × funcionário com valor já lançado (pago ou pendente; canceladas ficam fora).',
@@ -135,7 +135,7 @@ const stats = computed(() => {
       ] as Detail[]
     },
     {
-      label: 'Sem comissão lançada', value: formatCurrency(s.unlaunched.total), icon: 'i-lucide-alert-triangle', color: 'text-warning',
+      label: 'Sem comissão lançada', value: formatCurrency(s.unlaunched.total), icon: 'i-lucide-alert-triangle', color: 'text-amber-500',
       filter: 'unlaunched' as CompletionLaunchStateValue,
       description: `${plural(s.unlaunched.orders, 'OS', 'OS')} · valor estimado`,
       hint: 'OS com valor de comissão ainda a lançar. O valor estimado é o direito calculado pelas regras vigentes menos o já lançado; muda se a OS ou o plano mudar. Esta tela não altera a regra de liberação.',
@@ -147,7 +147,7 @@ const stats = computed(() => {
       ] as Detail[]
     },
     {
-      label: 'OS concluídas no período', value: String(s.orders), icon: 'i-lucide-clipboard-check', color: 'text-primary',
+      label: 'OS concluídas no período', value: String(s.orders), icon: 'i-lucide-clipboard-check', color: 'text-green-600',
       description: 'com funcionário responsável',
       hint: 'OS concluídas, faturadas ou entregues, com conclusão dentro do período, que têm ao menos um funcionário com comissão a conferir.',
       details: [] as Detail[]
@@ -356,7 +356,7 @@ async function exportReport(format: 'csv' | 'pdf') {
           />
         </div>
 
-        <div class="col-span-2 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div class="col-span-2 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <p class="mb-1 text-xs font-medium text-muted">
               Funcionário
@@ -390,7 +390,7 @@ async function exportReport(format: 'csv' | 'pdf') {
               class="w-full"
             />
           </div>
-          <div class="sm:col-span-1 lg:col-span-2">
+          <div>
             <p class="mb-1 text-xs font-medium text-muted">
               Situação da comissão
             </p>
@@ -445,10 +445,10 @@ async function exportReport(format: 'csv' | 'pdf') {
               <p class="text-base font-bold leading-tight" :class="stat.color">
                 {{ stat.value }}
               </p>
-              <p class="truncate text-xs text-muted">
+              <p class="text-xs font-medium leading-tight">
                 {{ stat.label }}
               </p>
-              <p class="truncate text-xs text-muted">
+              <p class="line-clamp-2 text-[11px] leading-tight text-muted">
                 {{ stat.description }}
               </p>
             </div>

@@ -100,7 +100,7 @@ describe('3.8 customers', () => {
       expect(byId(risk.items).c7.daysSinceLastVisit).toBe(175)
       expect(risk.summary).toEqual(periodList.summary) // card selecionado não muda o resumo
     })
-    it('card "Em aberto": filtra a lista e não muda o resumo; resumo traz o detalhe de quem deve', async () => {
+    it('card "Falta receber": filtra a lista e não muda o resumo; resumo traz o detalhe de quem deve', async () => {
       const all = await getData('customers')
       expect(all.summary.pendingClients).toBe(all.items.filter((i: any) => i.totalPending > 0).length)
       expect(all.summary.topPending[0].value).toBe(Math.max(...all.items.map((i: any) => i.totalPending)))
@@ -110,7 +110,7 @@ describe('3.8 customers', () => {
       expect(pending.items.map((i: any) => i.id)).not.toContain(all.items.find((i: any) => i.totalPending === 0)?.id ?? '__none__')
       expect(pending.summary).toEqual(all.summary)
     })
-    it('card "Clientes novos": lista só os novos; resumo traz a receita de novos x recorrentes', async () => {
+    it('card "Novos clientes": lista só os novos; resumo traz a receita de novos x recorrentes', async () => {
       addClient('c9', 'Novo 9', [{ id: 'Z9', date: '2026-03-10', amount: 100 }])
       const all = await getData('customers')
       const news = await getData('customers', { focus: 'new' })

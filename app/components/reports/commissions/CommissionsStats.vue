@@ -64,7 +64,7 @@ const stats = computed(() => {
       ] as Detail[]
     },
     {
-      label: 'Pagas no período', value: formatCurrency(props.summary.totalPaid ?? 0), icon: 'i-lucide-circle-check', color: 'text-success',
+      label: 'Pagas no período', value: formatCurrency(props.summary.totalPaid ?? 0), icon: 'i-lucide-circle-check', color: 'text-green-600',
       description: plural(paidCount.value, 'comissão', 'comissões'),
       hint: 'Comissões já pagas cuja vigência (prazo de pagamento) está dentro do período filtrado (sem bônus; canceladas ficam fora).',
       details: [
@@ -73,7 +73,7 @@ const stats = computed(() => {
       ] as Detail[]
     },
     {
-      label: 'Pendentes a pagar', value: formatCurrency(pendingCard.value.total), icon: 'i-lucide-clock', color: 'text-warning',
+      label: 'Pendentes a pagar', value: formatCurrency(pendingCard.value.total), icon: 'i-lucide-clock', color: 'text-amber-500',
       clickable: true,
       description: plural(pendingCard.value.count, 'comissão', 'comissões'),
       hint: 'Comissões já lançadas e ainda não pagas, com vigência (prazo de pagamento) dentro do período filtrado.',
@@ -85,7 +85,7 @@ const stats = computed(() => {
       ] as Detail[]
     },
     {
-      label: 'Funcionários', value: employeeCount.value, icon: 'i-lucide-users', color: 'text-info',
+      label: 'Funcionários', value: employeeCount.value, icon: 'i-lucide-users', color: 'text-primary',
       description: `média ${formatCurrency(averagePerEmployee.value)} por funcionário`,
       hint: 'Funcionários com comissão no período. Média = total de comissões ÷ funcionários com comissão > 0.',
       details: [
@@ -129,10 +129,10 @@ const stats = computed(() => {
             <p class="text-base font-bold leading-tight" :class="stat.color">
               {{ stat.value }}
             </p>
-            <p class="text-xs text-muted truncate">
+            <p class="text-xs font-medium leading-tight">
               {{ stat.label }}
             </p>
-            <p class="text-xs text-muted truncate">
+            <p class="text-[11px] text-muted leading-tight line-clamp-2">
               {{ stat.description }}
             </p>
           </div>

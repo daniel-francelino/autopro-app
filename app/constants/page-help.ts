@@ -256,7 +256,7 @@ const customersHelp: HelpContent = {
       tone: 'info',
       items: [
         'O período filtra pela data de entrada da OS.',
-        'Receita total usa OS Concluídas, Faturadas ou Entregues.',
+        'O faturamento usa OS Concluídas, Faturadas ou Entregues.',
         'Receita estimada usa OS Abertas, Em andamento ou Aguardando peça.',
         'Orçamentos e OS canceladas ficam fora.',
         'O resumo no topo acompanha o período e os filtros de status, mas não muda com a busca por nome nem com o card selecionado.'
@@ -267,7 +267,7 @@ const customersHelp: HelpContent = {
       icon: 'i-lucide-layout-grid',
       metrics: [
         {
-          label: 'Receita total',
+          label: 'Faturamento do período',
           icon: 'i-lucide-trending-up',
           what: 'Soma das OS concluídas de todos os clientes listados.'
         },
@@ -283,7 +283,7 @@ const customersHelp: HelpContent = {
           what: 'Quantos clientes tiveram OS (concluída ou em andamento) dentro dos filtros.'
         },
         {
-          label: 'Total de OS',
+          label: 'Ordens finalizadas',
           icon: 'i-lucide-clipboard-list',
           what: 'Quantidade de OS concluídas no período (as em andamento não entram nessa conta).'
         }
@@ -295,14 +295,14 @@ const customersHelp: HelpContent = {
       description: 'Clique em um card para filtrar a tabela por ele; clique de novo para remover o filtro. Um card por vez, e os números dos cards não mudam com o filtro. Passe o mouse para ver os detalhes.',
       metrics: [
         {
-          label: 'Em aberto',
+          label: 'Falta receber',
           icon: 'i-lucide-clock',
           what: 'O que as ordens concluídas já valem e ainda não foi pago, somando todos os clientes.',
-          how: 'Receita total − Total pago. O pago vem dos recebimentos registrados em cada OS.',
+          how: 'Faturamento do período − Já recebido. O pago vem dos recebimentos registrados em cada OS.',
           read: 'Filtra só os clientes que devem algo. O detalhe mostra quantos clientes devem e os 5 maiores saldos. Para vencimentos e parcelas, use o relatório Devedores.'
         },
         {
-          label: 'Clientes novos',
+          label: 'Novos clientes',
           icon: 'i-lucide-user-plus',
           what: 'Clientes cuja primeira OS (em qualquer data) caiu dentro do período. Recorrente já tinha OS antes.',
           read: 'Filtra só os novos. O detalhe compara a receita de novos e de recorrentes: mostra se o crescimento vem de gente nova ou de quem volta.'
@@ -317,7 +317,7 @@ const customersHelp: HelpContent = {
         {
           label: 'Top 10 clientes',
           icon: 'i-lucide-crown',
-          what: 'Que parte da receita total vem dos 10 clientes que mais geraram receita.',
+          what: 'Que parte do faturamento vem dos 10 clientes que mais geraram receita.',
           read: 'Filtra os 10 maiores. Percentual alto indica dependência de poucos clientes: perder um deles pesa muito.'
         }
       ]
@@ -326,7 +326,7 @@ const customersHelp: HelpContent = {
       title: 'Comparação com o período anterior',
       icon: 'i-lucide-git-compare',
       items: [
-        'Os cards Receita total, Clientes ativos e Total de OS mostram a variação contra o período imediatamente anterior, com o mesmo número de dias (ex.: 1 a 31 de março compara com os 31 dias antes de 1º de março).',
+        'Os cards Faturamento do período, Clientes ativos e Ordens finalizadas mostram a variação contra o período imediatamente anterior, com o mesmo número de dias (ex.: 1 a 31 de março compara com os 31 dias antes de 1º de março).',
         'A Receita estimada não é comparada: é uma previsão do que ainda está em andamento, não um resultado fechado.',
         'Só aparece quando há data inicial e final.',
         '"Sem base anterior" significa que o período anterior teve zero: não existe percentual honesto para mostrar.'
@@ -337,7 +337,7 @@ const customersHelp: HelpContent = {
       icon: 'i-lucide-table',
       metrics: [
         {
-          label: 'Receita total',
+          label: 'Faturamento',
           icon: 'i-lucide-banknote',
           what: 'Quanto o cliente gerou em OS concluídas no período.'
         },
@@ -347,16 +347,16 @@ const customersHelp: HelpContent = {
           what: 'Quanto o cliente tem em OS ainda em andamento.'
         },
         {
-          label: 'Total pago',
+          label: 'Já recebido',
           icon: 'i-lucide-circle-check',
           what: 'Quanto o cliente realmente pagou das OS concluídas.',
           how: 'Soma dos recebimentos pagos de cada OS (direto ou pelas parcelas), nunca acima do valor da OS. OS marcada como paga conta o valor total, mesmo sem recebimento registrado (casos antigos).'
         },
         {
-          label: 'Em aberto',
+          label: 'Falta receber',
           icon: 'i-lucide-clock',
           what: 'Quanto o cliente ainda deve das OS concluídas.',
-          how: 'Receita total − Total pago. Não inclui a receita estimada.',
+          how: 'Faturamento − Já recebido. Não inclui a receita estimada.',
           read: 'Destacado em laranja quando maior que zero: é o valor a cobrar.'
         },
         {
@@ -365,10 +365,10 @@ const customersHelp: HelpContent = {
           what: 'Quantidade de OS concluídas do cliente no período.'
         },
         {
-          label: 'Ticket médio',
+          label: 'Valor médio por ordem',
           icon: 'i-lucide-tag',
           what: 'Quanto cada OS concluída rende em média.',
-          how: 'Receita total ÷ número de OS concluídas.'
+          how: 'Faturamento ÷ número de OS concluídas.'
         },
         {
           label: 'Última visita',
@@ -386,10 +386,10 @@ const customersHelp: HelpContent = {
         'Status da OS: mostra só clientes com OS naquele status.',
         'Pagamento (Pendente, Pago, Parcial): olha a situação de pagamento registrada na OS. Qualquer situação que não seja "paga" é tratada como pendente.',
         'Cliente (busca): procura pelo nome do cliente na tabela, sem alterar os cards do resumo.',
-        'Cards da carteira (Em aberto, Clientes novos, Clientes inativos, Top 10): clique para filtrar a tabela; clique de novo para remover.',
+        'Cards da carteira (Novos clientes, Clientes inativos, Top 10): clique para filtrar a tabela; clique de novo para remover.',
         'Exportar (ícone de download na barra da tabela): baixa a lista completa (todas as linhas, não só as carregadas) em CSV ou PDF, com os mesmos filtros, busca, ordenação e card selecionado.',
         'A tabela carrega mais clientes conforme você rola até o fim.',
-        'Clique no título de uma coluna para ordenar (por padrão, maior receita total primeiro).'
+        'Clique no título de uma coluna para ordenar (por padrão, maior faturamento primeiro).'
       ]
     },
     {
@@ -398,11 +398,11 @@ const customersHelp: HelpContent = {
       tone: 'success',
       items: [
         'Quem são seus melhores clientes e quanto do faturamento depende deles.',
-        'Quem está devendo e quanto: ordene por "Em aberto" para organizar as cobranças.',
+        'Quem está devendo e quanto: ordene por "Falta receber" para organizar as cobranças.',
         'Quais clientes não voltam há tempo: clique no card "Clientes inativos" e entre em contato antes que sumam de vez.',
         'Se o crescimento vem de clientes novos ou de quem volta (novos x recorrentes).',
         'O quanto o faturamento depende de poucos clientes (concentração nos 10 maiores).',
-        'Quanto cada cliente gasta por visita (ticket médio) e quem é frequente (muitas OS).',
+        'Quanto cada cliente gasta por visita (valor médio por ordem) e quem é frequente (muitas OS).',
         'Quanto ainda deve entrar dos serviços em andamento (receita estimada).'
       ]
     },
@@ -411,10 +411,10 @@ const customersHelp: HelpContent = {
       icon: 'i-lucide-triangle-alert',
       tone: 'warning',
       items: [
-        'Receita total não é dinheiro recebido: veja "Total pago" e "Em aberto" para saber o que entrou de fato.',
+        'O faturamento não é dinheiro recebido: veja "Já recebido" e "Falta receber" para saber o que entrou de fato.',
         'Receita não é lucro: aqui não há desconto de custos. Para o lucro, use a Visão Geral.',
         'Trocar o período muda quais OS contam: uma OS entrou no mês, mas pode ter sido paga em outro.',
-        'Um cliente pode aparecer só com receita estimada e zero de receita total: ele tem serviço em andamento, mas nada concluído no período.',
+        'Um cliente pode aparecer só com receita estimada e zero de faturamento: ele tem serviço em andamento, mas nada concluído no período.',
         'O pagamento recebido de uma OS é limitado ao valor dela: sobras não viram crédito do cliente neste relatório.'
       ]
     }

@@ -154,7 +154,7 @@ function clientInitial(name?: string) {
               {{ formatCurrency(data.stats.totalSpent) }}
             </p>
             <p class="text-xs text-muted mt-0.5">
-              Receita total
+              Faturamento
             </p>
           </div>
           <div class="rounded-xl border border-default bg-gradient-to-b from-elevated/50 to-default p-3 text-center">
@@ -165,7 +165,7 @@ function clientInitial(name?: string) {
               {{ formatCurrency(data.stats.totalPaid ?? 0) }}
             </p>
             <p class="text-xs text-muted mt-0.5">
-              Recebido
+              Já recebido
             </p>
           </div>
           <div class="rounded-xl border border-default bg-gradient-to-b from-elevated/50 to-default p-3 text-center">
@@ -176,7 +176,7 @@ function clientInitial(name?: string) {
               {{ formatCurrency(data.stats.totalPending ?? 0) }}
             </p>
             <p class="text-xs text-muted mt-0.5">
-              Em aberto
+              Falta receber
             </p>
           </div>
           <div class="rounded-xl border border-default bg-gradient-to-b from-elevated/50 to-default p-3 text-center">
@@ -198,7 +198,7 @@ function clientInitial(name?: string) {
               {{ formatCurrency(data.stats.averageTicket) }}
             </p>
             <p class="text-xs text-muted mt-0.5">
-              Ticket médio
+              Valor médio por ordem
             </p>
           </div>
         </div>

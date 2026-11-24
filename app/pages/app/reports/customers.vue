@@ -216,11 +216,11 @@ const emptyDescription = computed(() => {
 
 const columns = [
   { accessorKey: 'name', header: 'Cliente' },
-  { accessorKey: 'totalSpent', header: 'Receita total' },
-  { accessorKey: 'totalPaid', header: 'Total pago' },
-  { accessorKey: 'totalPending', header: 'Em aberto' },
+  { accessorKey: 'totalSpent', header: 'Faturamento' },
+  { accessorKey: 'totalPaid', header: 'Já recebido' },
+  { accessorKey: 'totalPending', header: 'Falta receber' },
   { accessorKey: 'totalOrders', header: 'OS' },
-  { accessorKey: 'averageTicket', header: 'Ticket médio' },
+  { accessorKey: 'averageTicket', header: 'Valor médio por ordem' },
   { accessorKey: 'lastVisit', header: 'Última visita' },
   { id: 'actions', header: '', enableSorting: false }
 ]
