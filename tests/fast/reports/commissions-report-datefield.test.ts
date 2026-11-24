@@ -405,7 +405,7 @@ describe('DF-19: front (estático; sem browser)', () => {
   it('página tem abas UTabs variant="link" ligadas a `view` (useReportQueryParam("view", "payment"))', () => {
     const src = page()
     // 3º argumento: { persist: false } — a aba padrão é sempre "Por pagamento" (não lembra a última escolha).
-    expect(src).toMatch(/useReportQueryParam\('view', 'payment', \{ persist: false \}\)/)
+    expect(src).toMatch(/useReportQueryParam(<string>)?\('view', 'payment', \{ persist: false \}\)/)
     expect(src).toMatch(/<UTabs[\s\S]*?v-model="view"[\s\S]*?variant="link"/)
     expect([...src.matchAll(/value: '(payment|completion|custom)' as const/g)].map(m => m[1])).toEqual(['payment', 'completion', 'custom'])
     expect(src).toContain('Por pagamento')

@@ -1,3 +1,5 @@
+import type { WatchSource } from 'vue'
+
 export interface CommissionReportItem {
   id: string
   employee_name: string

@@ -49,7 +49,7 @@ const { dateFrom, dateTo, selectedEmployees } = useReportDateRange()
 // Visão do relatório: 'payment' (padrão) ou 'completion' (Por conclusão da OS). Valor inválido cai em 'payment'.
 // persist: false — não lembra a última aba no localStorage (a chave 'view' também é usada por outros relatórios);
 // ao abrir o relatório a aba é sempre "Por pagamento", salvo link com ?view=completion.
-const viewParam = useReportQueryParam('view', 'payment', { persist: false })
+const viewParam = useReportQueryParam<string>('view', 'payment', { persist: false })
 const view = computed<CommissionView>({
   get: () => normalizeCommissionView(viewParam.value),
   set: (value) => { viewParam.value = normalizeCommissionView(value) }
