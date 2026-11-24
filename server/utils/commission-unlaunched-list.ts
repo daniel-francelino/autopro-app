@@ -51,12 +51,33 @@ export interface CompletionItem {
   noEntitlement: boolean
 }
 
+/**
+ * Conferência "estimado x lançado": o estimado é o direito calculado pelo motor (itens da OS + regras vigentes)
+ * e o lançado vem dos registros de comissão (pago + pendente, sem cancelados). Identidade:
+ * difference = launched - entitled = overLaunched + noEntitlement - underLaunched.
+ */
+export interface CommissionEstimate {
+  /** Soma do direito calculado (OS x funcionário). */
+  entitled: number
+  /** Soma do lançado nas mesmas linhas. */
+  launched: number
+  /** launched - entitled (positivo = lançado acima do estimado). */
+  difference: number
+  /** Estimado ainda não lançado: total, parte liberável agora (deveria estar lançada) e parte aguardando recebimento (normal). */
+  underLaunched: { total: number, releasableNow: number, awaitingReceipt: number, rows: number }
+  /** Lançado acima do estimado em linhas com direito calculado. */
+  overLaunched: { total: number, rows: number }
+  /** Lançado em linhas sem direito calculado (regra removida, funcionário inativo...). */
+  noEntitlement: { total: number, rows: number }
+}
+
 export interface CompletionSummary {
   orders: number
   ordersLaunched: number
   ordersUnlaunched: number
   launchedTotal: number
   unlaunched: { total: number, orders: number, releasableNow: number, awaitingReceipt: number }
+  estimate: CommissionEstimate
 }
 
 /** Mantém só status de OS permitidos nesta visão; valores fora do conjunto são descartados. Vazio = todos. */
@@ -118,6 +139,45 @@ export function filterCompletionRows(rows: UnlaunchedRow[], filters: CompletionF
   })
 }
 
+/** Estimado (motor) x lançado, por OS x funcionário, sobre as linhas dadas. */
+export function summarizeCommissionEstimate(rows: UnlaunchedRow[]): CommissionEstimate {
+  let entitled = 0
+  let launched = 0
+  const under = { total: 0, releasableNow: 0, rows: 0 }
+  const over = { total: 0, rows: 0 }
+  const none = { total: 0, rows: 0 }
+  for (const r of rows) {
+    entitled += r.entitled
+    launched += r.launched
+    if (!r.hasEntitlement) {
+      if (r.launched > 0) {
+        none.total += r.launched
+        none.rows += 1
+      }
+      continue
+    }
+    const gap = roundMoney(r.entitled - r.launched)
+    if (gap > 0) {
+      under.total += gap
+      under.releasableNow += Math.min(gap, r.releasable)
+      under.rows += 1
+    } else if (gap < 0) {
+      over.total += -gap
+      over.rows += 1
+    }
+  }
+  const underTotal = roundMoney(under.total)
+  const releasableNow = roundMoney(under.releasableNow)
+  return {
+    entitled: roundMoney(entitled),
+    launched: roundMoney(launched),
+    difference: roundMoney(launched - entitled),
+    underLaunched: { total: underTotal, releasableNow, awaitingReceipt: roundMoney(underTotal - releasableNow), rows: under.rows },
+    overLaunched: { total: roundMoney(over.total), rows: over.rows },
+    noEntitlement: { total: roundMoney(none.total), rows: none.rows }
+  }
+}
+
 /** Totais sobre as linhas dadas (conjunto completo filtrado, nunca o truncado). */
 export function summarizeCompletionRows(rows: UnlaunchedRow[]): CompletionSummary {
   const fold = foldUnlaunchedRows(rows)
@@ -138,7 +198,8 @@ export function summarizeCompletionRows(rows: UnlaunchedRow[]): CompletionSummar
       orders: fold.completed.orders,
       releasableNow: fold.completed.releasableNow,
       awaitingReceipt: fold.completed.awaitingReceipt
-    }
+    },
+    estimate: summarizeCommissionEstimate(rows)
   }
 }
 

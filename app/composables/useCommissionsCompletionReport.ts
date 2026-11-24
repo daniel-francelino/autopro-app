@@ -1,4 +1,5 @@
 import { buildCompletionQuery } from '../../lib/utils/commission-completion-filters'
+import { EMPTY_COMMISSION_ESTIMATE, type CommissionEstimateData } from '../../lib/utils/commission-estimate'
 
 export interface CompletionReportItem {
   orderId: string
@@ -24,6 +25,7 @@ export interface CompletionReportSummary {
   ordersUnlaunched: number
   launchedTotal: number
   unlaunched: { total: number, orders: number, releasableNow: number, awaitingReceipt: number }
+  estimate: CommissionEstimateData
 }
 
 export interface CompletionReportData {
@@ -52,7 +54,8 @@ export const EMPTY_COMPLETION_SUMMARY: CompletionReportSummary = {
   ordersLaunched: 0,
   ordersUnlaunched: 0,
   launchedTotal: 0,
-  unlaunched: { total: 0, orders: 0, releasableNow: 0, awaitingReceipt: 0 }
+  unlaunched: { total: 0, orders: 0, releasableNow: 0, awaitingReceipt: 0 },
+  estimate: EMPTY_COMMISSION_ESTIMATE
 }
 
 /**

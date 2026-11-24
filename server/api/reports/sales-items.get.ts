@@ -7,11 +7,13 @@ import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
 import type { SupabaseClientLike } from '../../utils/supabase-pagination'
 import { assertValidDateRange, toNumber, roundMoney, paginate, sortFactor, normalizeReportStatus, formatStatusLabel, normalizeId } from '../../utils/report-helpers'
 import { enforceReportAccess } from '../../utils/license'
-import { normalizeSalesItemsScope, salesItemsBaseDay, isSalesItemsCompletedStatus } from '../../utils/sales-items-scope'
+import { normalizeSalesItemsScope, salesItemsBaseDay, isSalesItemsCompletedStatus, allocateOrderTotalAcrossItems } from '../../utils/sales-items-scope'
 import type { ClientNameRecord, EmployeeNameRecord, SalesItemsOrderRecord } from '../../types/reports'
 import {
   normalizeNumber,
-  isCommissionRecord,
+  isActiveCommissionRecord,
+  buildCommissionRecordTotalsByOrder,
+  reconcileItemCommissionsToRecords,
   buildCommissionTotalsByOrderEmployeeMap,
   buildOrdersWithPersistedCommissionSet,
   getResponsibles,
@@ -37,6 +39,7 @@ interface EmployeeFinancialRecord {
   service_order_id?: string | null
   record_type?: string | null
   amount?: number | string | null
+  status?: string | null
 }
 
 interface ExpandedItemRow {
@@ -241,7 +244,7 @@ export default defineEventHandler(async (event) => {
     fetchAllOrganizationRows<EmployeeFinancialRecord>(reportSupabase, {
       table: 'employee_financial_records',
       organizationId,
-      columns: 'id, employee_id, service_order_id, record_type, amount',
+      columns: 'id, employee_id, service_order_id, record_type, amount, status',
       nullColumns: ['deleted_at'],
       order: { column: 'reference_date' }
     })
@@ -251,7 +254,8 @@ export default defineEventHandler(async (event) => {
   const employeesMap = new Map<string, EmployeeNameRecord>(employees.map(employee => [String(employee.id), employee]))
   const productsMap = new Map<string, ProductRecord>(products.map(product => [String(product.id), product]))
   const categoriesMap = new Map<string, CategoryRecord>(categories.map(category => [String(category.id), category]))
-  const commissionRecords = employeeFinancialRecords.filter(record => isCommissionRecord(record.record_type) && normalizeNumber(record.amount) > 0)
+  const commissionRecords = employeeFinancialRecords.filter(record => isActiveCommissionRecord(record))
+  const commissionRecordTotalsByOrder = buildCommissionRecordTotalsByOrder(commissionRecords)
   const commissionTotalsByOrderEmployee = buildCommissionTotalsByOrderEmployeeMap(commissionRecords)
   const ordersWithPersistedCommission = buildOrdersWithPersistedCommissionSet(commissionRecords)
 
@@ -344,6 +348,11 @@ export default defineEventHandler(async (event) => {
       }
     })
 
+    // Valor líquido por item: rateia o total da OS (igual à Visão Geral) entre os itens. A comissão continua
+    // calculada sobre o valor bruto do item (totalValue), sem mudança de regra.
+    const netValues = allocateOrderTotalAcrossItems(normalizedItems.map(item => item.totalValue), order?.total_amount)
+    const netValueByKey = new Map(normalizedItems.map((item, index) => [item.key, roundMoney(netValues[index] ?? item.totalValue)]))
+
     const hasPersistedCommissionRecords = ordersWithPersistedCommission.has(orderId)
     const hasStoredCommissions = normalizedItems.length > 0
       && normalizedItems.every(item => item.rawItem?.commission_total != null && Array.isArray(item.rawItem?.commissions))
@@ -384,6 +393,9 @@ export default defineEventHandler(async (event) => {
       })
     }
 
+    // A comissão de cada OS fecha com o que foi lançado (mesma base do relatório de Comissões).
+    commissionByItemKey = reconcileItemCommissionsToRecords(commissionByItemKey, normalizedItems, commissionRecordTotalsByOrder.get(orderId), responsibleIdsSet)
+
     for (const item of normalizedItems) {
       if (categoryIdsSet.size > 0 && !item.categoryId) continue
       if (categoryIdsSet.size > 0 && item.categoryId && !categoryIdsSet.has(item.categoryId)) continue
@@ -401,7 +413,7 @@ export default defineEventHandler(async (event) => {
 
       const commissionCost = roundMoney(normalizeNumber(commissionByItemKey.get(item.key)))
       const totalCost = item.totalCost
-      const totalValue = item.totalValue
+      const totalValue = netValueByKey.get(item.key) ?? item.totalValue
       const totalCostWithCommission = roundMoney(totalCost + commissionCost)
       const profit = roundMoney(totalValue - totalCostWithCommission)
       const responsible = itemResponsibles.length > 0

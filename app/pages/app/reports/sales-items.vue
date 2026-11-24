@@ -411,6 +411,11 @@ async function exportReport(format: 'csv' | 'pdf') {
         <ReportsSalesItemsSummary
           :summary="summary"
           :view-mode="viewMode"
+          :scope="scope"
+          :loading="status === 'pending' && page === 1"
+          :date-from="dateFrom"
+          :date-to="dateTo"
+          :employee-ids="responsibleIds"
         />
 
         <AppDataTableInfinite

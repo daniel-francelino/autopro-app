@@ -118,7 +118,7 @@ export type DebtorOrderRecord = Pick<ServiceOrderRecord,
 /** sales-items.get.ts */
 export type SalesItemsOrderRecord = Pick<ServiceOrderRecord,
   'id' | 'number' | 'client_id' | 'employee_responsible_id' | 'responsible_employees' | 'status'
-  | 'payment_status' | 'payment_method' | 'entry_date' | 'completion_date' | 'discount' | 'total_taxes_amount' | 'items'>
+  | 'payment_status' | 'payment_method' | 'entry_date' | 'completion_date' | 'total_amount' | 'discount' | 'total_taxes_amount' | 'items'>
 
 /** employee-report.ts */
 export type EmployeeReportOrderRecord = Pick<ServiceOrderRecord,

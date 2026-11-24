@@ -8,6 +8,7 @@ import type { SortingState } from '@tanstack/vue-table'
 import type { TagFilterOption } from '~/components/ui/TagFilter.vue'
 import type { CompletionReportItem } from '~/composables/useCommissionsCompletionReport'
 import { ActionCode } from '~/constants/action-codes'
+import { buildCommissionEstimateCard, EMPTY_COMMISSION_ESTIMATE } from '../../../../lib/utils/commission-estimate'
 import { PAYMENT_STATUS_COLOR, PAYMENT_STATUS_ICON, PAYMENT_STATUS_LABEL } from '~/utils/service-orders'
 import {
   COMPLETION_PAYMENT_METHOD_VALUES,
@@ -114,6 +115,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 // Cards (4.2)
 const stats = computed(() => {
   const s = summary.value
+  const estimateCard = buildCommissionEstimateCard(s.estimate ?? EMPTY_COMMISSION_ESTIMATE)
   return [
     {
       label: 'Total lançado', value: formatCurrency(s.launchedTotal), icon: 'i-lucide-wallet', color: 'text-primary',
@@ -151,6 +153,13 @@ const stats = computed(() => {
       description: 'com funcionário responsável',
       hint: 'OS concluídas, faturadas ou entregues, com conclusão dentro do período, que têm ao menos um funcionário com comissão a conferir.',
       details: [] as Detail[]
+    },
+    {
+      label: estimateCard.label, value: estimateCard.value, icon: 'i-lucide-scale',
+      color: estimateCard.tone === 'ok' ? 'text-green-600' : 'text-amber-500',
+      description: estimateCard.description,
+      hint: estimateCard.hint,
+      details: estimateCard.details as Detail[]
     }
   ]
 })
@@ -416,7 +425,7 @@ async function exportReport(format: 'csv' | 'pdf') {
       :actions="[{ label: 'Tentar novamente', color: 'error', variant: 'outline', onClick: load }]"
     />
 
-    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4" :class="isLoading ? 'opacity-60' : ''">
+    <div class="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-5" :class="isLoading ? 'opacity-60' : ''">
       <UPopover
         v-for="stat in stats"
         :key="stat.label"

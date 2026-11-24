@@ -55,6 +55,7 @@ const GUARDED: Case[] = [
   { name: 'reports/profit-cash-flow GET', file: api('reports/profit-cash-flow.get.ts'), query: range, code: 'reports.profit' },
   { name: 'reports/purchases GET', file: api('reports/purchases.get.ts'), query: range, code: 'reports.purchases' },
   { name: 'reports/sales-items GET', file: api('reports/sales-items.get.ts'), query: range, code: 'reports.sales' },
+  { name: 'reports/sales-items-commission-estimate GET', file: api('reports/sales-items-commission-estimate.get.ts'), query: range, code: 'reports.sales' },
   { name: 'reports/suppliers GET', file: api('reports/suppliers.get.ts'), query: range, code: 'reports.suppliers' },
   { name: 'reports/employees GET', file: api('reports/employees.get.ts'), query: { ...range, employeeId: 'e1' }, code: 'reports.employees' },
   { name: 'reports/commissions/:id GET', file: api('reports/commissions/[id].get.ts'), params: { id: 'cm1' }, code: 'reports.commissions' },

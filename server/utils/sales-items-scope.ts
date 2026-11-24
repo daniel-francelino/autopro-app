@@ -23,3 +23,33 @@ export function salesItemsBaseDay(
 export function isSalesItemsCompletedStatus(status: unknown): boolean {
   return (SALES_ITEMS_COMPLETED_STATUSES as readonly string[]).includes(String(status || ''))
 }
+
+/**
+ * Rateia o total líquido da OS (`service_orders.total_amount`, o mesmo valor da Visão Geral) entre os itens,
+ * proporcionalmente ao valor bruto de cada um. Trabalha em centavos e distribui as sobras para que a soma dos
+ * itens seja EXATAMENTE o total da OS (desconto e ajustes entram no valor dos itens).
+ * Sem total válido ou sem valor bruto para ratear, devolve os valores brutos sem alteração.
+ */
+export function allocateOrderTotalAcrossItems(grossValues: number[], orderTotal: unknown): number[] {
+  const total = Number(orderTotal)
+  const grossCents = grossValues.map(value => Math.round((Number.isFinite(value) ? value : 0) * 100))
+  const grossSum = grossCents.reduce((acc, cents) => acc + cents, 0)
+  if (orderTotal == null || String(orderTotal) === '' || !Number.isFinite(total) || total < 0 || grossSum <= 0) return grossValues
+
+  const targetCents = Math.round(total * 100)
+  if (targetCents === grossSum) return grossValues
+
+  const exact = grossCents.map(cents => (cents * targetCents) / grossSum)
+  const floors = exact.map(value => Math.floor(value))
+  let remainder = targetCents - floors.reduce((acc, cents) => acc + cents, 0)
+  const order = exact
+    .map((value, index) => ({ index, frac: value - Math.floor(value) }))
+    .sort((a, b) => b.frac - a.frac || a.index - b.index)
+  for (const { index } of order) {
+    if (remainder <= 0) break
+    if ((grossCents[index] ?? 0) <= 0) continue
+    floors[index] = (floors[index] ?? 0) + 1
+    remainder -= 1
+  }
+  return floors.map(cents => cents / 100)
+}

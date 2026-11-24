@@ -156,11 +156,11 @@ describe('3.8 customers', () => {
 
 describe('3.9 sales-items', () => {
   const summary = async (q: Record<string, unknown> = {}) => (await getData('sales-items', { pageSize: 100, scope: 'custom', ...q })).salesItemsReport.summary
-  it('[ATUAL] sem filtro: 7 itens, 5 OS, qtd 8, custo 170, receita 2000 (inclui D e E)', async () => {
-    expect(await summary()).toMatchObject({ itemCount: 7, orderCount: 5, totalQuantity: 8, totalCost: 170, totalRevenue: 2000 })
+  it('[ATUAL] sem filtro: 7 itens, 5 OS, qtd 8, custo 170, receita 1950 (total das OS; inclui D e E)', async () => {
+    expect(await summary()).toMatchObject({ itemCount: 7, orderCount: 5, totalQuantity: 8, totalCost: 170, totalRevenue: 1950 })
   })
-  it('[ATUAL] statusFilters concluídas: 5 itens, 3 OS, qtd 6, custo 170, receita da lista 900', async () => {
-    expect(await summary({ statusFilters: DONE })).toMatchObject({ itemCount: 5, orderCount: 3, totalQuantity: 6, totalCost: 170, totalRevenue: 900 })
+  it('[ATUAL] statusFilters concluídas: 5 itens, 3 OS, qtd 6, custo 170, receita da lista 850 (total da OS rateado nos itens)', async () => {
+    expect(await summary({ statusFilters: DONE })).toMatchObject({ itemCount: 5, orderCount: 3, totalQuantity: 6, totalCost: 170, totalRevenue: 850 })
   })
   it('[ATUAL] costFilters: zeroCost 4 itens (D, E, Mão de obra, Serviço Y); withCost 3', async () => {
     expect((await summary({ costFilters: 'zeroCost' })).itemCount).toBe(4)
@@ -171,8 +171,8 @@ describe('3.9 sales-items', () => {
     expect((await summary({ costSources: 'none' })).itemCount).toBe(2)
     expect((await summary({ costSources: 'product' })).itemCount).toBe(0)
   })
-  it('[ATUAL] comissão por item hoje não aparece (r1/r2/r6 => 0 no resumo); caracterização, não regra', async () => {
-    expect((await summary()).totalCommissionCost).toBe(0)
+  it('[CORRIGIDO] comissão lançada (r1/r2/r6, sem cancelados) aparece no resumo e fecha com o relatório de Comissões', async () => {
+    expect((await summary()).totalCommissionCost).toBe(40)
   })
   it('[ATUAL] org B fora; starter => 403', async () => {
     const d = await getData('sales-items', { pageSize: 100, scope: 'custom' })
@@ -180,7 +180,7 @@ describe('3.9 sales-items', () => {
     fake.tables.subscriptions![0]!.plan_key = 'starter'
     expect((await callGet('sales-items', { scope: 'custom' })).status).toBe(403)
   })
-  it.fails('[FAIL BL-21] item com total 0 vale igual na lista e no export (alvo 850)', async () => {
+  it('[BL-21 corrigido] item com total 0 vale igual na lista e no export (850)', async () => {
     expect((await summary({ statusFilters: DONE })).totalRevenue).toBe(850)
   })
   it.todo('BL-26/BL-27: itens de OS cancelada/orçamento sem filtro (decisão PO)')
@@ -197,7 +197,7 @@ describe('3.13 export-sales-items', () => {
     expect(e.footer['Total de Linhas']).toBe('5')
     expect(e.revenue).toBe(850)
   })
-  it.fails('[FAIL BL-21] paridade tela x export de receita (lista 900 x export 850)', async () => {
+  it('[BL-21 corrigido] paridade tela x export de receita (850)', async () => {
     const list = (await getData('sales-items', { pageSize: 100, scope: 'custom', statusFilters: DONE })).salesItemsReport.summary.totalRevenue
     expect((await exportRevenue({ statusFilters: DONE })).revenue).toBe(list)
   })

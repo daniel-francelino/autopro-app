@@ -6,7 +6,8 @@ import { resolveOrganizationId } from '../../utils/organization'
 import { buildReportDownloadData, defineReportExportHandler } from '../../utils/report-export'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
 import { enforceReportAccess } from '../../utils/license'
-import { normalizeSalesItemsScope, salesItemsBaseDay, isSalesItemsCompletedStatus } from '../../utils/sales-items-scope'
+import { normalizeSalesItemsScope, salesItemsBaseDay, isSalesItemsCompletedStatus, allocateOrderTotalAcrossItems } from '../../utils/sales-items-scope'
+import { isActiveCommissionRecord, buildCommissionRecordTotalsByOrder, reconcileItemCommissionsToRecords, type CommissionFinancialRecord } from '../../utils/sales-item-commissions'
 import { assertValidDateRange, toNumber, roundMoney, formatCurrency, formatOptionalDate, normalizeReportStatus } from '../../utils/report-helpers'
 
 interface ItemCommission {
@@ -39,6 +40,7 @@ interface OrderRecord {
   payment_status?: unknown
   payment_method?: unknown
   client_id?: unknown
+  total_amount?: unknown
   discount?: unknown
   total_taxes_amount?: unknown
   employee_responsible_id?: unknown
@@ -72,6 +74,7 @@ interface CommissionRecord {
   amount?: unknown
   service_order_id?: unknown
   employee_id?: unknown
+  status?: unknown
 }
 
 interface Responsible {
@@ -121,11 +124,6 @@ function normalizeNumber(value: unknown) {
 function normalizeId(value: unknown) {
   const id = String(value ?? '').trim()
   return id.length > 0 ? id : null
-}
-
-function isCommissionRecord(value: unknown) {
-  const normalized = String(value || '').trim().toLowerCase()
-  return normalized === 'commission' || normalized === 'comissao'
 }
 
 function normalizeCommissionType(value: unknown): 'percentage' | 'fixed_amount' | null {
@@ -375,7 +373,8 @@ export default defineReportExportHandler('export-sales-items', async (event) => 
     })
   ])
 
-  const commissionRecords = commissionRecordsRaw.filter(r => isCommissionRecord(r?.record_type) && normalizeNumber(r?.amount) > 0)
+  const commissionRecords = commissionRecordsRaw.filter(r => isActiveCommissionRecord(r as CommissionFinancialRecord))
+  const commissionRecordTotalsByOrder = buildCommissionRecordTotalsByOrder(commissionRecords as CommissionFinancialRecord[])
 
   const clientsMap = new Map(clients.map(c => [String(c.id), c] as const))
   const employeesMap = new Map(employees.map(e => [String(e.id), e] as const))
@@ -429,6 +428,10 @@ export default defineReportExportHandler('export-sales-items', async (event) => 
     })
 
     const orderId = normalizeId(order?.id)
+    // Mesmo rateio da tela: valor líquido por item (total da OS igual à Visão Geral). Comissão segue sobre o bruto.
+    const netValues = allocateOrderTotalAcrossItems(normalizedItems.map(item => item.totalValue), order?.total_amount)
+    const netValueByKey = new Map(normalizedItems.map((item, index) => [item.key, roundMoney(netValues[index] ?? item.totalValue)] as const))
+
     const hasPersistedCommission = orderId ? ordersWithPersistedCommission.has(orderId) : false
     const hasStoredCommissions = normalizedItems.length > 0 && normalizedItems.every(item => item.rawItem?.commission_total != null && Array.isArray(item.rawItem?.commissions))
 
@@ -456,6 +459,9 @@ export default defineReportExportHandler('export-sales-items', async (event) => 
       })
     }
 
+    // A comissão de cada OS fecha com o que foi lançado (mesma base do relatório de Comissões).
+    commissionByItemKey = reconcileItemCommissionsToRecords(commissionByItemKey, normalizedItems, orderId ? commissionRecordTotalsByOrder.get(orderId) : undefined, responsibleIdsSet)
+
     for (const item of normalizedItems) {
       const itemRespFromCommissions = getItemResponsiblesFromCommissions(item.rawItem, employeesMap)
       const itemResponsibles = itemRespFromCommissions.length > 0 ? itemRespFromCommissions : responsibles
@@ -470,7 +476,7 @@ export default defineReportExportHandler('export-sales-items', async (event) => 
         client: clientName, orderNumber,
         itemDescription: String(item.rawItem?.description || 'Item sem descrição'),
         totalCost: item.totalCost, commissionCost: normalizeNumber(commissionByItemKey.get(item.key)),
-        totalValue: item.totalValue,
+        totalValue: netValueByKey.get(item.key) ?? item.totalValue,
         responsible: itemResponsibles.length > 0 ? itemResponsibles.map(r => r.name).join(', ') : 'No responsible',
         responsibleIds: itemResponsibles.map(r => String(r.id)),
         orderId: orderFilterValue, date: String(baseDay || '')
