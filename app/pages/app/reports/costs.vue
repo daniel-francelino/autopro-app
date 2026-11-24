@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ActionCode } from '~/constants/action-codes'
 import type { CostCategoryDetailData } from '~/components/reports/costs/CostsCategoryDetailsSlideover.vue'
-import { DEFAULT_CATEGORY_COLOR, DEFAULT_CATEGORY_ICON, formatCategoryName } from '~/utils/financial-category-options'
 
 type CategoryRow = {
   categoryKey: string
@@ -32,12 +31,17 @@ interface EvolutionPoint {
   outside: number
 }
 
+interface Amount { amount: number, count: number }
 interface CostsSummary {
   totalCosts?: number
-  paid?: { amount: number, count: number }
-  pending?: { amount: number, count: number }
-  outsideResult?: { amount: number, count: number }
-  paidWithoutPaymentDate?: number
+  parts?: Amount | null
+  paid?: Amount
+  paidExpenses?: Amount
+  paidCommissions?: Amount
+  paidOutside?: Amount
+  pending?: Amount
+  pendingExpenses?: Amount
+  pendingCommissions?: Amount
 }
 
 interface ExpenseGroupRow {
@@ -269,29 +273,21 @@ watch([dateFrom, dateTo, debouncedSearch, selectedCategories, statusFilters], as
               @click="openCategoryDetails(row.categoryKey)"
             >
               <div class="flex items-start gap-3">
-                <div
-                  class="flex size-10 shrink-0 items-center justify-center rounded-xl text-white shadow-sm"
-                  :style="{ backgroundColor: row.color || DEFAULT_CATEGORY_COLOR }"
-                >
-                  <UIcon :name="row.icon || DEFAULT_CATEGORY_ICON" class="size-5" />
-                </div>
-                <div class="min-w-0 flex-1">
-                  <p class="truncate text-sm font-semibold text-highlighted">
-                    {{ formatCategoryName(row.category) }}
-                  </p>
-                  <div class="mt-0.5 flex flex-wrap items-center gap-1.5">
+                <div class="min-w-0 flex-1 space-y-1.5">
+                  <FinancialCategoryChip :name="row.category" :icon="row.icon" :color="row.color" />
+                  <div class="flex flex-wrap items-center gap-1.5">
                     <UBadge
                       :label="row.groupLabel"
                       color="neutral"
                       variant="subtle"
-                      size="xs"
+                      size="sm"
                     />
                     <UBadge
                       v-if="row.inResult === false"
-                      label="fora do resultado"
+                      label="Não é custo"
                       color="neutral"
                       variant="outline"
-                      size="xs"
+                      size="sm"
                     />
                   </div>
                 </div>

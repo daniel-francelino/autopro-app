@@ -274,8 +274,11 @@ describe('C41: paid commission enters each report only once (invariant I9)', () 
     expect(r.status).toBe(200)
     const data = JSON.stringify((r.body as { data: unknown }).data)
     expect(data).not.toContain('"transactions"')
-    // despesas pagas/pendentes não canceladas do mês: 150 + 80 + 60 + 100 (comissão) = 390
-    expect(data).toContain('"totalCosts":390')
+    // despesas pagas/pendentes não canceladas do mês: 150 + 80 + 60 + 100 (comissão paga) = 390,
+    // mais 129 de comissões JÁ LANÇADAS e não pagas (vigência no mês), que entram em "A pagar". O direito calculado
+    // da OS (commission_amount) continua fora: só entra o que foi lançado.
+    expect(data).toContain('"totalCosts":519')
+    expect(data).toContain('"pendingCommissions":{"amount":129')
   })
 })
 

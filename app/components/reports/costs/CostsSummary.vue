@@ -8,10 +8,14 @@ interface Detail { label: string, value: string, note?: string, sub?: boolean }
 const props = defineProps<{
   summary: {
     totalCosts?: number
+    parts?: Amount | null
     paid?: Amount
+    paidExpenses?: Amount
+    paidCommissions?: Amount
+    paidOutside?: Amount
     pending?: Amount
-    outsideResult?: Amount
-    paidWithoutPaymentDate?: number
+    pendingExpenses?: Amount
+    pendingCommissions?: Amount
   }
   paidGroups?: GroupRow[]
   pendingGroups?: GroupRow[]
@@ -30,124 +34,176 @@ function groupLines(rows: GroupRow[]): Detail[] {
   return rows.map(g => ({ label: g.label, note: plural(g.count, 'lançamento', 'lançamentos'), value: formatCurrency(g.amount), sub: true }))
 }
 
-const cards = computed(() => {
+const partsAmount = computed(() => props.summary.parts?.amount ?? 0)
+const hasParts = computed(() => props.summary.parts != null)
+const totalPaidCost = computed(() => partsAmount.value + (props.summary.paid?.amount ?? 0))
+
+// Grupos de despesa pagos que entram no custo (sem as comissões, que têm card próprio).
+const paidExpenseGroups = computed(() => (props.paidGroups ?? []).filter(g => g.inResult && g.group !== 'commissions'))
+const paidOutsideGroups = computed(() => (props.paidGroups ?? []).filter(g => !g.inResult))
+
+const sections = computed(() => {
   const s = props.summary
-  const paidRows = (props.paidGroups ?? []).filter(g => g.inResult)
-  const pendingRows = (props.pendingGroups ?? []).filter(g => g.inResult)
-  // Fora do resultado: pagas e pendentes juntas, por grupo.
-  const outsideMap = new Map<string, GroupRow>()
-  for (const g of [...(props.paidGroups ?? []), ...(props.pendingGroups ?? [])].filter(x => !x.inResult)) {
-    const cur = outsideMap.get(g.group)
-    outsideMap.set(g.group, cur ? { ...cur, count: cur.count + g.count, amount: cur.amount + g.amount } : { ...g })
-  }
-  const outsideRows = [...outsideMap.values()].sort((a, b) => b.amount - a.amount)
   return [
     {
-      key: 'paid',
-      label: 'Gastos pagos',
-      sub: plural(s.paid?.count ?? 0, 'lançamento', 'lançamentos'),
-      value: formatCurrency(s.paid?.amount ?? 0),
+      key: 'costs',
+      title: 'Custos pagos no período',
       icon: 'i-lucide-receipt',
-      color: 'text-red-500',
-      details: groupLines(paidRows),
-      hint: 'Despesas com status Pago, pela data de pagamento dentro do período (as antigas sem data de pagamento usam o vencimento). Não inclui os grupos fora do resultado nem o custo das peças das ordens.'
+      cards: [
+        {
+          key: 'parts',
+          label: 'Peças das ordens',
+          sub: hasParts.value ? plural(s.parts?.count ?? 0, 'ordem concluída', 'ordens concluídas') : 'indisponível com filtros',
+          value: hasParts.value ? formatCurrency(partsAmount.value) : '—',
+          icon: 'i-lucide-package',
+          color: 'text-red-500',
+          details: [] as Detail[],
+          hint: 'Custo das peças e itens de todas as ordens de serviço concluídas, faturadas ou entregues com data de conclusão dentro do período (as antigas sem data de conclusão usam a data de entrada). Só aparece sem filtro de categoria, status ou busca, pois não é um lançamento financeiro.'
+        },
+        {
+          key: 'expenses',
+          label: 'Despesas pagas',
+          sub: plural(s.paidExpenses?.count ?? 0, 'lançamento', 'lançamentos'),
+          value: formatCurrency(s.paidExpenses?.amount ?? 0),
+          icon: 'i-lucide-wallet',
+          color: 'text-red-500',
+          details: groupLines(paidExpenseGroups.value),
+          hint: 'Despesas do Financeiro com status Pago, pela data de pagamento dentro do período (as antigas sem data de pagamento usam o vencimento). Não inclui comissões nem as saídas que não são custo da oficina.'
+        },
+        {
+          key: 'commissions',
+          label: 'Comissões pagas',
+          sub: plural(s.paidCommissions?.count ?? 0, 'comissão', 'comissões'),
+          value: formatCurrency(s.paidCommissions?.amount ?? 0),
+          icon: 'i-lucide-hand-coins',
+          color: 'text-red-500',
+          details: [] as Detail[],
+          hint: 'Comissões já pagas aos funcionários. O pagamento vira uma despesa, então conta como custo na data em que foi pago.'
+        },
+        {
+          key: 'total',
+          label: 'Custo total pago',
+          sub: hasParts.value ? 'peças + despesas + comissões' : 'despesas + comissões',
+          value: formatCurrency(totalPaidCost.value),
+          icon: 'i-lucide-calculator',
+          color: 'text-primary',
+          details: [
+            ...(hasParts.value ? [{ label: 'Peças das ordens', value: formatCurrency(partsAmount.value) }] : []),
+            { label: 'Despesas pagas', value: formatCurrency(s.paidExpenses?.amount ?? 0) },
+            { label: 'Comissões pagas', value: formatCurrency(s.paidCommissions?.amount ?? 0) }
+          ] as Detail[],
+          hint: 'Soma dos três cards ao lado. É o mesmo valor de "Gastos pagos" na Visão Geral, para o mesmo período.'
+        }
+      ]
     },
     {
-      key: 'pending',
-      label: 'A pagar',
-      sub: plural(s.pending?.count ?? 0, 'lançamento', 'lançamentos'),
-      value: formatCurrency(s.pending?.amount ?? 0),
-      icon: 'i-lucide-clock',
-      color: 'text-amber-500',
-      details: groupLines(pendingRows),
-      hint: 'Despesas ainda não pagas (pendentes, parciais ou vencidas), pelo vencimento dentro do período. Em despesa parcial conta o valor total do lançamento. Não inclui comissões pendentes ou a lançar.'
-    },
-    {
-      key: 'outside',
-      label: 'Fora do resultado',
-      sub: 'investimento, dívidas, retirada e peças',
-      value: formatCurrency(s.outsideResult?.amount ?? 0),
-      icon: 'i-lucide-circle-slash',
-      color: 'text-muted',
-      details: groupLines(outsideRows),
-      hint: 'Dinheiro que saiu (ou vai sair) mas não é custo do mês: investimentos, dívidas e financiamentos, retirada do sócio e compra de peças e materiais. As peças já entram pelo custo das ordens de serviço. Pagas e a pagar somadas.'
-    },
-    {
-      key: 'total',
-      label: 'Total lançado',
-      sub: 'pagos, a pagar e fora do resultado',
-      value: formatCurrency(s.totalCosts ?? 0),
-      icon: 'i-lucide-wallet',
-      color: 'text-primary',
-      details: [
-        { label: 'Gastos pagos', value: formatCurrency(s.paid?.amount ?? 0) },
-        { label: 'A pagar', value: formatCurrency(s.pending?.amount ?? 0) },
-        { label: 'Fora do resultado', value: formatCurrency(s.outsideResult?.amount ?? 0) }
-      ] as Detail[],
-      hint: 'Gastos pagos + A pagar + Fora do resultado: tudo o que os filtros mostram. Não inclui taxa de maquininha.'
+      key: 'other',
+      title: 'A pagar e outras saídas',
+      icon: 'i-lucide-arrow-left-right',
+      cards: [
+        {
+          key: 'pending',
+          label: 'A pagar',
+          sub: plural(s.pending?.count ?? 0, 'lançamento', 'lançamentos'),
+          value: formatCurrency(s.pending?.amount ?? 0),
+          icon: 'i-lucide-clock',
+          color: 'text-amber-500',
+          details: [
+            { label: 'Despesas', note: plural(s.pendingExpenses?.count ?? 0, 'lançamento', 'lançamentos'), value: formatCurrency(s.pendingExpenses?.amount ?? 0) },
+            ...groupLines((props.pendingGroups ?? []).filter(g => g.group !== 'commissions')),
+            { label: 'Comissões', note: plural(s.pendingCommissions?.count ?? 0, 'comissão', 'comissões'), value: formatCurrency(s.pendingCommissions?.amount ?? 0) }
+          ] as Detail[],
+          hint: 'Tudo que ainda não foi pago e vence (vigência) dentro do período: despesas do Financeiro de qualquer grupo e comissões já lançadas. Em despesa parcial conta o valor total. Não inclui comissões ainda não lançadas.'
+        },
+        {
+          key: 'pendingCommissions',
+          label: 'Comissões a pagar',
+          sub: 'já incluídas em A pagar',
+          value: formatCurrency(s.pendingCommissions?.amount ?? 0),
+          icon: 'i-lucide-hourglass',
+          color: 'text-amber-500',
+          details: [] as Detail[],
+          hint: 'Comissões lançadas e ainda não pagas, pela data de vigência (prazo de pagamento) dentro do período. É o mesmo valor de "Pendentes a pagar" no relatório de Comissões.'
+        },
+        {
+          key: 'outside',
+          label: 'Outras saídas pagas',
+          sub: 'retirada, investimento, dívidas e peças',
+          value: formatCurrency(s.paidOutside?.amount ?? 0),
+          icon: 'i-lucide-arrow-up-right',
+          color: 'text-muted',
+          details: groupLines(paidOutsideGroups.value),
+          hint: 'Dinheiro que saiu da oficina no período, mas não é custo do serviço: retirada do sócio, investimentos, pagamento de dívidas e financiamentos e compra de peças e materiais. As peças compradas já entram pelo custo das ordens, então não são contadas de novo.'
+        }
+      ]
     }
   ]
 })
 </script>
 
 <template>
-  <div class="space-y-2">
-    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <UPopover
-        v-for="card in cards"
-        :key="card.key"
-        :mode="canHover ? 'hover' : 'click'"
-        :open-delay="150"
-        :content="{ side: 'bottom' }"
-        :ui="{ content: 'max-w-sm' }"
-      >
-        <UCard tabindex="0" class="cursor-help" :ui="{ body: 'p-3 sm:p-4' }">
-          <div class="flex items-center gap-3">
-            <div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-elevated">
-              <UIcon :name="card.icon" class="size-5" :class="card.color" />
+  <div class="space-y-4">
+    <section v-for="section in sections" :key="section.key" class="space-y-2">
+      <div class="flex items-center gap-2 text-muted">
+        <UIcon :name="section.icon" class="size-4 shrink-0" />
+        <h2 class="text-xs font-semibold uppercase tracking-wide">
+          {{ section.title }}
+        </h2>
+      </div>
+      <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <UPopover
+          v-for="card in section.cards"
+          :key="card.key"
+          :mode="canHover ? 'hover' : 'click'"
+          :open-delay="150"
+          :content="{ side: 'bottom' }"
+          :ui="{ content: 'max-w-sm' }"
+        >
+          <UCard tabindex="0" class="cursor-help" :ui="{ body: 'p-3 sm:p-4' }">
+            <div class="flex items-center gap-3">
+              <div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-elevated">
+                <UIcon :name="card.icon" class="size-5" :class="card.color" />
+              </div>
+              <div class="min-w-0">
+                <p class="text-base font-bold leading-tight" :class="card.color">
+                  {{ card.value }}
+                </p>
+                <p class="text-xs font-medium leading-tight">
+                  {{ card.label }}
+                </p>
+                <p class="line-clamp-2 text-[11px] leading-tight text-muted">
+                  {{ card.sub }}
+                </p>
+              </div>
             </div>
-            <div class="min-w-0">
-              <p class="text-base font-bold leading-tight" :class="card.color">
-                {{ card.value }}
-              </p>
-              <p class="text-xs font-medium leading-tight">
+          </UCard>
+
+          <template #content>
+            <div class="space-y-2 p-3 text-sm">
+              <p class="font-semibold">
                 {{ card.label }}
               </p>
-              <p class="line-clamp-2 text-[11px] leading-tight text-muted">
-                {{ card.sub }}
+              <ul v-if="card.details.length" class="divide-y divide-default">
+                <li
+                  v-for="(d, idx) in card.details"
+                  :key="`${idx}-${d.label}`"
+                  class="flex items-baseline justify-between gap-4 py-1"
+                  :class="d.sub ? 'pl-4 text-xs text-muted' : ''"
+                >
+                  <span>
+                    {{ d.label }}
+                    <span v-if="d.note" class="text-xs text-muted">· {{ d.note }}</span>
+                  </span>
+                  <span class="font-medium tabular-nums">{{ d.value }}</span>
+                </li>
+              </ul>
+              <p class="text-xs text-muted">
+                {{ card.hint }}
               </p>
             </div>
-          </div>
-        </UCard>
-
-        <template #content>
-          <div class="space-y-2 p-3 text-sm">
-            <p class="font-semibold">
-              {{ card.label }}
-            </p>
-            <ul v-if="card.details.length" class="divide-y divide-default">
-              <li
-                v-for="(d, idx) in card.details"
-                :key="`${idx}-${d.label}`"
-                class="flex items-baseline justify-between gap-4 py-1"
-                :class="d.sub ? 'text-xs' : ''"
-              >
-                <span>
-                  {{ d.label }}
-                  <span v-if="d.note" class="text-xs text-muted">· {{ d.note }}</span>
-                </span>
-                <span class="font-medium tabular-nums">{{ d.value }}</span>
-              </li>
-            </ul>
-            <p class="text-xs text-muted">
-              {{ card.hint }}
-            </p>
-          </div>
-        </template>
-      </UPopover>
-    </div>
-    <p v-if="(summary.paidWithoutPaymentDate ?? 0) > 0" class="text-xs text-muted">
-      {{ plural(summary.paidWithoutPaymentDate ?? 0, 'despesa paga sem data de pagamento usou', 'despesas pagas sem data de pagamento usaram') }} o vencimento.
-    </p>
+          </template>
+        </UPopover>
+      </div>
+    </section>
   </div>
 </template>

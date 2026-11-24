@@ -27,16 +27,30 @@ function formatCurrency(v: number | string) {
   return parseFloat(String(v || 0)).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 }
 
-const donutLabels = computed(() => props.categories.map(category => formatCategoryName(category.category)))
-const donutSeries = computed(() => props.categories.map(category => Number(category.amount ?? 0)))
-const donutColors = computed(() => props.categories.map(category => category.color))
+// Com muitas categorias a rosca fica ilegível: mostra as 6 maiores e junta o resto em "Outras".
+const DONUT_TOP = 6
+const donutRows = computed(() => {
+  const sorted = [...props.categories].sort((a, b) => Number(b.amount ?? 0) - Number(a.amount ?? 0))
+  if (sorted.length <= DONUT_TOP + 1) {
+    return sorted.map(c => ({ label: formatCategoryName(c.category), value: Number(c.amount ?? 0), color: c.color }))
+  }
+  const top = sorted.slice(0, DONUT_TOP)
+  const rest = sorted.slice(DONUT_TOP)
+  return [
+    ...top.map(c => ({ label: formatCategoryName(c.category), value: Number(c.amount ?? 0), color: c.color })),
+    { label: `Outras (${rest.length})`, value: rest.reduce((a, c) => a + Number(c.amount ?? 0), 0), color: '#94a3b8' }
+  ]
+})
+const donutLabels = computed(() => donutRows.value.map(r => r.label))
+const donutSeries = computed(() => donutRows.value.map(r => r.value))
+const donutColors = computed(() => donutRows.value.map(r => r.color))
 
 const hasEvolution = computed(() => props.evolution.some(p => p.paid + p.pending + p.outside > 0))
 const evolutionCategories = computed(() => props.evolution.map(point => point.label))
 const evolutionSeries = computed(() => [
   { name: 'Pagos', data: props.evolution.map(point => Number(point.paid ?? 0)) },
   { name: 'A pagar', data: props.evolution.map(point => Number(point.pending ?? 0)) },
-  { name: 'Fora do resultado', data: props.evolution.map(point => Number(point.outside ?? 0)) }
+  { name: 'Outras saídas', data: props.evolution.map(point => Number(point.outside ?? 0)) }
 ])
 </script>
 

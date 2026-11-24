@@ -5,7 +5,7 @@ import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
 import type { FinancialCategoryNameRecord, FinancialTransactionRecord } from '../../types/reports'
-import { assertValidDateRange, todayKeyBRT, toNumber, qArr, normalizeStatusFilters, paginate, sortFactor, normalizeReportStatus } from '../../utils/report-helpers'
+import { assertValidDateRange, roundMoney, todayKeyBRT, toNumber, qArr, normalizeStatusFilters, paginate, sortFactor, normalizeReportStatus } from '../../utils/report-helpers'
 import { enforceReportAccess } from '../../utils/license'
 import { dayKeyBRT } from '../../../lib/utils/brazil-time'
 import { DEFAULT_EXPENSE_GROUP, EXPENSE_GROUPS, expenseGroupLabel, isExpenseGroupKey } from '../../../lib/utils/expense-groups'
@@ -20,8 +20,23 @@ const COMMISSIONS_META = { name: 'Comissões', icon: 'i-lucide-hand-coins', colo
 // Grupos fora do Resultado: listados e somados à parte (mesma lista da Visão Geral).
 const EXCLUDED_GROUPS: string[] = EXPENSE_GROUPS.filter(g => !g.inResult).map(g => g.key)
 
-type PaymentRecord = FinancialTransactionRecord & { payment_date?: string | null }
-type CommissionLink = { financial_transaction_id?: string | null }
+type PaymentRecord = FinancialTransactionRecord & { payment_date?: string | null, commission_record?: boolean }
+type CommissionRecord = {
+  id?: string | null
+  amount?: number | string | null
+  status?: string | null
+  due_date?: string | null
+  reference_date?: string | null
+  description?: string | null
+  financial_transaction_id?: string | null
+}
+type OrderCostRecord = {
+  status?: string | null
+  total_cost_amount?: number | string | null
+  completion_date?: string | null
+  entry_date?: string | null
+}
+const COMPLETED_ORDER_STATUSES = ['completed', 'invoiced', 'delivered']
 
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
@@ -47,17 +62,17 @@ export default defineEventHandler(async (event) => {
   const includeCategoryDetails = query.includeCategoryDetails === 'true'
   const selectedCategory = String(query.selectedCategory || '').trim()
 
-  const [transactions, commissionLinks, categories] = await Promise.all([
+  const [rawTransactions, commissionRecords, categories, orders] = await Promise.all([
     fetchAllOrganizationRows<PaymentRecord>(supabase, {
       table: 'financial_transactions',
       organizationId,
       nullColumns: ['deleted_at'],
       order: { column: 'due_date' }
     }),
-    fetchAllOrganizationRows<CommissionLink>(supabase, {
+    fetchAllOrganizationRows<CommissionRecord>(supabase, {
       table: 'employee_financial_records',
       organizationId,
-      columns: 'financial_transaction_id',
+      columns: 'id, amount, status, due_date, reference_date, description, financial_transaction_id',
       nullColumns: ['deleted_at'],
       eq: { record_type: 'commission' }
     }),
@@ -66,22 +81,49 @@ export default defineEventHandler(async (event) => {
       organizationId,
       columns: 'id, name, icon, color, expense_group',
       nullColumns: ['deleted_at']
+    }),
+    // Só o necessário para o custo das peças das OS (sem itens/JSON).
+    fetchAllOrganizationRows<OrderCostRecord>(supabase, {
+      table: 'service_orders',
+      organizationId,
+      columns: 'id, status, total_cost_amount, completion_date, entry_date',
+      nullColumns: ['deleted_at'],
+      order: { column: 'created_at' }
     })
   ])
+
+  // Comissões lançadas e ainda não pagas não são despesas ainda (só viram despesa quando pagas): entram como "a pagar"
+  // pela vigência (due_date, ou data de referência no legado), igual ao relatório de Comissões.
+  const commissionTxIds0 = new Set(commissionRecords.map(r => String(r.financial_transaction_id ?? '')).filter(Boolean))
+  const pendingCommissionRows: PaymentRecord[] = commissionRecords
+    .filter(r => normalizeReportStatus(r.status) === 'pending' && !r.financial_transaction_id)
+    .map(r => ({
+      id: `commission-${r.id}`,
+      type: 'expense',
+      status: 'pending',
+      amount: r.amount,
+      due_date: r.due_date || r.reference_date || null,
+      category_id: null,
+      description: r.description || 'Comissão',
+      commission_record: true
+    }))
+  const transactions: PaymentRecord[] = [...rawTransactions, ...pendingCommissionRows]
 
   const categoriesById = new Map<string, { name: string, icon: string, color: string, expense_group?: string | null }>(
     categories.map(c => [c.id, { name: c.name, icon: c.icon, color: c.color, expense_group: c.expense_group }])
   )
 
-  const commissionTxIds = new Set(commissionLinks.map(l => String(l.financial_transaction_id ?? '')).filter(Boolean))
+  const commissionTxIds = commissionTxIds0
 
   function rawGroupOf(t: FinancialTransactionRecord): string {
+    if ((t as PaymentRecord).commission_record) return 'personnel'
     const cat = String(t?.category_id || '')
     const g = cat ? categoriesById.get(cat)?.expense_group : null
     return isExpenseGroupKey(g) ? g : DEFAULT_EXPENSE_GROUP
   }
   // Categoria exibida: comissão paga/pendente de Pessoal vira "Comissões"; o resto segue a categoria do lançamento.
   function keyOf(t: FinancialTransactionRecord): string {
+    if ((t as PaymentRecord).commission_record) return COMMISSIONS_KEY
     if (rawGroupOf(t) === 'personnel' && commissionTxIds.has(String(t?.id ?? ''))) return COMMISSIONS_KEY
     return String(t?.category_id || UNCATEGORIZED_KEY)
   }
@@ -138,11 +180,35 @@ export default defineEventHandler(async (event) => {
   const num = (t: FinancialTransactionRecord) => toNumber(t?.amount, 0)
   const isPaid = (t: FinancialTransactionRecord) => normalizeReportStatus(t?.status) === 'paid'
   const outside = (t: FinancialTransactionRecord) => EXCLUDED_GROUPS.includes(rawGroupOf(t))
-  const sumOf = (rows: FinancialTransactionRecord[]) => rows.reduce((a, t) => a + num(t), 0)
+  const sumOf = (rows: FinancialTransactionRecord[]) => roundMoney(rows.reduce((a, t) => a + num(t), 0))
+  const isCommission = (t: FinancialTransactionRecord) => keyOf(t) === COMMISSIONS_KEY
   const paidIn = filteredExpenses.filter(t => isPaid(t) && !outside(t))
-  const pendingIn = filteredExpenses.filter(t => !isPaid(t) && !outside(t))
-  const outsideRows = filteredExpenses.filter(outside)
+  const paidInCommissions = paidIn.filter(isCommission)
+  const paidInExpenses = paidIn.filter(t => !isCommission(t))
+  const paidOutsideRows = filteredExpenses.filter(t => isPaid(t) && outside(t))
+  // A pagar = tudo o que não foi pago, pela vigência (vencimento) dentro do período, de qualquer grupo.
+  const pendingAll = filteredExpenses.filter(t => !isPaid(t))
+  const pendingCommissionRows2 = pendingAll.filter(isCommission)
+  const pendingExpenseRows = pendingAll.filter(t => !isCommission(t))
   const totalCosts = sumOf(filteredExpenses)
+
+  // Peças das OS finalizadas no período (data de conclusão; legado sem ela, entrada): mesmo número do custo bruto da
+  // Visão Geral. Só faz sentido sem filtro de categoria, busca ou status (não é um lançamento financeiro).
+  const hasExpenseFilters = Boolean(combinedCategoryIds.length || categoryFilter || searchTerm || statusFilters.length)
+  const partsOrders = hasExpenseFilters
+    ? null
+    : orders.filter((o) => {
+        if (!COMPLETED_ORDER_STATUSES.includes(String(o.status ?? ''))) return false
+        const raw = o.completion_date || o.entry_date
+        const day = raw ? String(raw).slice(0, 10) : null
+        if (!day) return false
+        if (fromKey && day < fromKey) return false
+        if (toKey && day > toKey) return false
+        return true
+      })
+  const parts = partsOrders
+    ? { amount: roundMoney(partsOrders.reduce((a, o) => a + toNumber(o.total_cost_amount, 0), 0)), count: partsOrders.length }
+    : null
 
   // Despesas por grupo, pagas x pendentes. Comissões aparecem como grupo próprio (fora de Pessoal).
   const groupAcc = new Map<string, { status: 'paid' | 'pending', group: string, count: number, amount: number }>()
@@ -236,10 +302,17 @@ export default defineEventHandler(async (event) => {
       availableCategories,
       summary: {
         totalCosts,
+        // Custos pagos (dentro do resultado): despesas, comissões e, à parte, as peças das OS.
+        parts,
         paid: { amount: sumOf(paidIn), count: paidIn.length },
-        pending: { amount: sumOf(pendingIn), count: pendingIn.length },
-        outsideResult: { amount: sumOf(outsideRows), count: outsideRows.length },
-        // Pagas sem data de pagamento (legado): entraram pelo vencimento.
+        paidExpenses: { amount: sumOf(paidInExpenses), count: paidInExpenses.length },
+        paidCommissions: { amount: sumOf(paidInCommissions), count: paidInCommissions.length },
+        // Saídas pagas que não são custo da oficina (retirada, investimento, dívidas, compra de peças).
+        paidOutside: { amount: sumOf(paidOutsideRows), count: paidOutsideRows.length },
+        // A pagar: tudo que não foi pago pela vigência no período (despesas de qualquer grupo + comissões lançadas).
+        pending: { amount: sumOf(pendingAll), count: pendingAll.length },
+        pendingExpenses: { amount: sumOf(pendingExpenseRows), count: pendingExpenseRows.length },
+        pendingCommissions: { amount: sumOf(pendingCommissionRows2), count: pendingCommissionRows2.length },
         paidWithoutPaymentDate: (filteredExpenses as PaymentRecord[]).filter(t => isPaid(t) && !t.payment_date).length
       },
       expensesByGroup,

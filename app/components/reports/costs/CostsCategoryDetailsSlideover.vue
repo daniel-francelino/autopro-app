@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import { DEFAULT_CATEGORY_COLOR, formatCategoryName } from '~/utils/financial-category-options'
-
 export interface CostCategoryDetailItem {
   id: string
   description: string
@@ -82,7 +80,6 @@ function itemDate(item: CostCategoryDetailItem) {
   return item.status === 'paid' ? (item.payment_date ?? item.due_date) : item.due_date
 }
 
-const headerColor = computed(() => props.data?.color ?? DEFAULT_CATEGORY_COLOR)
 const items = computed(() => props.data?.items ?? [])
 const counts = computed(() => ({
   all: items.value.length,
@@ -95,7 +92,7 @@ const visibleItems = computed(() => items.value.filter(i =>
 const tabs = computed(() => [
   { key: 'all' as Tab, label: 'Todos', count: counts.value.all },
   { key: 'paid' as Tab, label: 'Pagos', count: counts.value.paid },
-  { key: 'pending' as Tab, label: 'A pagar', count: counts.value.pending }
+  { key: 'pending' as Tab, label: 'Pendentes', count: counts.value.pending }
 ])
 
 const total = computed(() => props.data?.totalValue ?? 0)
@@ -119,33 +116,23 @@ const pendingPct = computed(() => total.value > 0 ? Math.min(100 - paidPct.value
             <USkeleton class="h-3.5 w-28" />
           </div>
         </div>
-        <div v-else-if="props.data" class="flex min-w-0 items-center gap-3">
-          <div
-            class="flex size-10 shrink-0 items-center justify-center rounded-xl text-white shadow-sm"
-            :style="{ backgroundColor: headerColor }"
-          >
-            <UIcon :name="props.data.icon" class="size-5" />
-          </div>
-          <div class="min-w-0">
-            <h2 class="truncate text-base font-bold leading-tight text-highlighted">
-              {{ formatCategoryName(props.data.category) }}
-            </h2>
-            <div class="mt-1 flex flex-wrap items-center gap-1.5">
-              <UBadge
-                v-if="props.data.groupLabel"
-                :label="props.data.groupLabel"
-                color="neutral"
-                variant="subtle"
-                size="xs"
-              />
-              <UBadge
-                v-if="props.data.inResult === false"
-                label="fora do resultado"
-                color="neutral"
-                variant="outline"
-                size="xs"
-              />
-            </div>
+        <div v-else-if="props.data" class="min-w-0 space-y-1.5">
+          <FinancialCategoryChip :name="props.data.category" :icon="props.data.icon" :color="props.data.color" />
+          <div class="flex flex-wrap items-center gap-1.5">
+            <UBadge
+              v-if="props.data.groupLabel"
+              :label="props.data.groupLabel"
+              color="neutral"
+              variant="subtle"
+              size="sm"
+            />
+            <UBadge
+              v-if="props.data.inResult === false"
+              label="Não é custo"
+              color="neutral"
+              variant="outline"
+              size="sm"
+            />
           </div>
         </div>
         <UButton
@@ -249,9 +236,10 @@ const pendingPct = computed(() => total.value > 0 ? Math.min(100 - paidPct.value
               <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
                 <UBadge
                   :color="item.status === 'paid' ? 'success' : 'warning'"
+                  :leading-icon="item.status === 'paid' ? 'i-lucide-circle-check' : 'i-lucide-clock'"
+                  :label="item.status === 'paid' ? 'Pago' : 'Pendente'"
                   variant="subtle"
-                  :label="item.status === 'paid' ? 'Pago' : 'A pagar'"
-                  size="xs"
+                  size="sm"
                 />
                 <span class="inline-flex items-center gap-1">
                   <UIcon name="i-lucide-calendar-days" class="size-3.5" />
@@ -259,21 +247,19 @@ const pendingPct = computed(() => total.value > 0 ? Math.min(100 - paidPct.value
                 </span>
                 <UBadge
                   v-if="item.is_installment && item.current_installment && item.installment_count"
+                  variant="outline"
                   color="info"
-                  variant="soft"
                   size="xs"
-                >
-                  {{ item.current_installment }}/{{ item.installment_count }}x
-                </UBadge>
+                  :label="`${item.current_installment}/${item.installment_count}x`"
+                />
                 <UBadge
                   v-if="recurrenceLabel(item.recurrence)"
-                  color="neutral"
                   variant="outline"
+                  color="primary"
                   size="xs"
                   icon="i-lucide-repeat"
-                >
-                  {{ recurrenceLabel(item.recurrence) }}
-                </UBadge>
+                  :label="recurrenceLabel(item.recurrence) ?? ''"
+                />
               </div>
               <p v-if="item.notes" class="break-words text-xs text-muted">
                 {{ item.notes }}
