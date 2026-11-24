@@ -2,8 +2,10 @@
 import { ActionCode } from '~/constants/action-codes'
 import type { RowSelectionState, SortingState } from '@tanstack/vue-table'
 import type { DebtorDetailData, DebtorPendingItem } from '~/components/reports/debtors/DebtorsDetailSlideover.vue'
+import { useMediaQuery } from '@vueuse/core'
 import {
   debtorStatusColor,
+  formatDaysOverdue,
   formatDebtorStatusLabel
 } from '~/utils/report-debtors'
 
@@ -24,6 +26,7 @@ type DebtorReportItem = {
   daysOverdue: number
   earliestDue: string | null
   status: string
+  overdueAmount?: number
   client?: DebtorClient | null
 }
 
@@ -40,12 +43,20 @@ type DebtorOrderRow = {
   daysOverdue: number
   earliestDue: string | null
   status: string
+  overdueAmount?: number
 }
 
 interface DebtorsTotals {
   total?: number
   overdue?: number
   current?: number
+  cancelled?: number
+}
+
+interface DebtorsSummaryData {
+  overdueByAge?: Record<'d1_30' | 'd31_60' | 'd61_90' | 'd90plus', { amount: number, count: number }>
+  topDebtor?: { clientId: string, clientName: string, totalOwed: number } | null
+  oldestOverdueDays?: number
 }
 
 interface DebtorsPagination {
@@ -63,6 +74,7 @@ interface DebtorsReportResponse {
       items?: DebtorReportItem[]
       orderItems?: DebtorOrderRow[]
       totals?: DebtorsTotals
+      summary?: DebtorsSummaryData
       counts?: { clients?: number, orders?: number }
       pagination?: DebtorsPagination | null
       sort?: { sortBy?: string, sortOrder?: string }
@@ -133,8 +145,10 @@ const sortByMap: Record<string, string> = {
   clientName: 'client_name',
   totalOwed: 'total_owed',
   daysOverdue: 'days_overdue',
+  overdueAmount: 'overdue_amount',
   earliestDue: 'earliest_due',
-  status_col: 'status',
+  // Status ordena por gravidade (dias em atraso; em dia = 0), sem depender da ordem alfabetica.
+  status_col: 'days_overdue',
   orderNumber: 'order_number'
 }
 
@@ -151,7 +165,7 @@ const queryKey = computed(() =>
   `report-debtors-${viewMode.value}-${page.value}-${debouncedSearch.value}-${dateFrom.value}-${dateTo.value}-${clientIds.value.join(',')}-${statusFilters.value.join(',')}-${paymentMethodFilters.value.join(',')}-${orderStatusFilters.value.join(',')}-${sortBy.value}-${sortOrder.value}`
 )
 
-const { data, status } = await useAsyncData(
+const { data, status, error, refresh } = await useAsyncData(
   () => queryKey.value,
   () => requestFetch<DebtorsReportResponse>('/api/reports/debtors', {
     headers: requestHeaders,
@@ -175,8 +189,35 @@ const { data, status } = await useAsyncData(
 
 const report = computed(() => data.value?.data?.debtorsReport)
 const totals = computed<DebtorsTotals>(() => report.value?.totals ?? {})
+const summary = computed(() => report.value?.summary ?? null)
 const counts = computed(() => report.value?.counts ?? { clients: 0, orders: 0 })
 const availableClients = computed(() => report.value?.filters?.availableClients ?? [])
+
+const errorMessage = computed(() => {
+  const err = error.value as { statusCode?: number, statusMessage?: string, data?: { statusMessage?: string } } | null
+  if (!err) return ''
+  if (err.statusCode === 400) {
+    const detail = err.data?.statusMessage || err.statusMessage
+    return detail ? `Período ou filtros inválidos: ${detail}` : 'Período ou filtros inválidos. Revise o vencimento no período.'
+  }
+  return 'Não foi possível carregar o relatório de devedores.'
+})
+
+const hasTagFilters = computed(() =>
+  clientIds.value.length > 0
+  || statusFilters.value.length > 0
+  || paymentMethodFilters.value.length > 0
+  || orderStatusFilters.value.length > 0
+)
+const hasActiveFilters = computed(() => hasTagFilters.value || Boolean(debouncedSearch.value))
+
+// Só os 4 filtros de tag; período e busca ficam (uma única requisição, pois o watch agrupa).
+function clearTagFilters() {
+  clientIds.value = []
+  statusFilters.value = []
+  paymentMethodFilters.value = []
+  orderStatusFilters.value = []
+}
 
 watch(data, (newData) => {
   const r = newData?.data?.debtorsReport
@@ -191,6 +232,14 @@ watch(data, (newData) => {
   }
 }, { immediate: true })
 
+// Falha na 1a pagina: nao manter itens antigos nem cair no estado "vazio".
+watch(error, (err) => {
+  if (err && page.value === 1) {
+    accumulatedItems.value = []
+    totalFromServer.value = 0
+  }
+})
+
 const hasMore = computed(() => accumulatedItems.value.length < totalFromServer.value)
 const loadingMore = computed(() => status.value === 'pending' && page.value > 1)
 
@@ -204,6 +253,7 @@ const clientColumns = [
   { accessorKey: 'clientName', header: 'Cliente' },
   { id: 'pending_items', header: 'Itens', enableSorting: false },
   { accessorKey: 'earliestDue', header: 'Vencimento' },
+  { accessorKey: 'overdueAmount', header: 'Em atraso' },
   { accessorKey: 'totalOwed', header: 'Total devido' },
   { id: 'status_col', header: 'Status' },
   { id: 'actions', header: '', enableSorting: false }
@@ -214,12 +264,18 @@ const orderColumns = [
   { accessorKey: 'clientName', header: 'Cliente' },
   { id: 'pending_items', header: 'Itens', enableSorting: false },
   { accessorKey: 'earliestDue', header: 'Vencimento' },
+  { accessorKey: 'overdueAmount', header: 'Em atraso' },
   { accessorKey: 'totalOwed', header: 'Total devido' },
   { id: 'status_col', header: 'Status' },
   { id: 'actions', header: '', enableSorting: false }
 ]
 
-const columns = computed(() => (viewMode.value === 'clients' ? clientColumns : orderColumns))
+// Em telas estreitas (360 px) "Itens" sai primeiro (decisao Q7); a contagem continua no detalhe.
+const isNarrow = useMediaQuery('(max-width: 639px)')
+const columns = computed(() => {
+  const base = viewMode.value === 'clients' ? clientColumns : orderColumns
+  return isNarrow.value ? base.filter(c => c.id !== 'pending_items') : base
+})
 
 function formatCurrency(v: number | string) {
   return parseFloat(String(v || 0)).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
@@ -233,7 +289,7 @@ function formatDate(v: string | null | undefined) {
 }
 
 function formatPhone(phone: string | null | undefined) {
-  if (!phone) return 'â€”'
+  if (!phone) return '—'
   const digits = phone.replace(/\D/g, '')
   if (digits.length === 10) return digits.replace(/(\d{2})(\d{4})(\d{4})/, '($1) $2-$3')
   if (digits.length === 11) return digits.replace(/(\d{2})(\d{5})(\d{4})/, '($1) $2-$3')
@@ -311,6 +367,8 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
         <ReportsDebtorsSummary
           :totals="totals"
           :counts="counts"
+          :summary="summary"
+          :loading="status === 'pending' && page === 1"
         />
 
         <AppDataTableInfinite
@@ -328,12 +386,44 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
           show-search
           search-placeholder="Buscar por nome, telefone ou e-mail..."
           empty-icon="i-lucide-badge-alert"
-          empty-title="Nenhum devedor encontrado"
-          empty-description="Ótimo! Não há pendências para os filtros selecionados."
+          :empty-title="hasActiveFilters ? 'Nenhuma pendência encontrada' : 'Nenhum devedor encontrado'"
+          :empty-description="hasActiveFilters ? 'Nenhuma pendência para os filtros selecionados.' : 'Não há pendências em aberto.'"
           @load-more="loadMore"
         >
+          <template v-if="error" #empty>
+            <div class="p-4">
+              <UAlert
+                color="error"
+                variant="subtle"
+                icon="i-lucide-circle-alert"
+                title="Erro ao carregar"
+                :description="errorMessage"
+                :actions="[{ label: 'Tentar novamente', icon: 'i-lucide-refresh-cw', color: 'neutral', variant: 'outline', onClick: () => refresh() }]"
+              />
+            </div>
+          </template>
+          <template v-else-if="hasTagFilters" #empty>
+            <div class="flex min-h-48 flex-col items-center justify-center gap-3 p-10 text-center">
+              <UIcon name="i-lucide-badge-alert" class="size-6 text-primary" />
+              <p class="text-sm font-semibold text-highlighted">
+                Nenhuma pendência encontrada
+              </p>
+              <p class="text-sm text-muted">
+                Nenhuma pendência para os filtros selecionados.
+              </p>
+              <UButton
+                color="neutral"
+                variant="outline"
+                size="sm"
+                icon="i-lucide-x"
+                label="Limpar filtros"
+                @click="clearTagFilters"
+              />
+            </div>
+          </template>
+
           <template #toolbar-right>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <ReportsDebtorsSelectionSummaryPopover
                 v-if="selectedCount > 0"
                 :count="selectedCount"
@@ -342,25 +432,27 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
                 :current="selectionSummary.current"
               />
 
-              <div class="inline-flex">
-                <UTooltip :text="`Visualização por cliente (${counts.clients ?? 0})`">
-                  <UButton
-                    icon="i-lucide-user-round"
-                    color="neutral"
-                    class="rounded-r-none"
-                    :variant="viewMode === 'clients' ? 'solid' : 'outline'"
-                    @click="viewMode = 'clients'"
-                  />
-                </UTooltip>
-                <UTooltip :text="`Visualização por OS (${counts.orders ?? 0})`">
-                  <UButton
-                    icon="i-lucide-file-text"
-                    color="neutral"
-                    class="-ml-px rounded-l-none"
-                    :variant="viewMode === 'orders' ? 'solid' : 'outline'"
-                    @click="viewMode = 'orders'"
-                  />
-                </UTooltip>
+              <div class="inline-flex" role="group" aria-label="Modo de visualização">
+                <UButton
+                  icon="i-lucide-user-round"
+                  color="neutral"
+                  size="md"
+                  class="min-h-11 rounded-r-none"
+                  :variant="viewMode === 'clients' ? 'solid' : 'outline'"
+                  :aria-pressed="viewMode === 'clients'"
+                  :label="`Clientes (${counts.clients ?? 0})`"
+                  @click="viewMode = 'clients'"
+                />
+                <UButton
+                  icon="i-lucide-file-text"
+                  color="neutral"
+                  size="md"
+                  class="-ml-px min-h-11 rounded-l-none"
+                  :variant="viewMode === 'orders' ? 'solid' : 'outline'"
+                  :aria-pressed="viewMode === 'orders'"
+                  :label="`OS (${counts.orders ?? 0})`"
+                  @click="viewMode = 'orders'"
+                />
               </div>
             </div>
           </template>
@@ -402,6 +494,16 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
             {{ formatDate(String(row.original.earliestDue ?? '')) }}
           </template>
 
+          <template #overdueAmount-cell="{ row }">
+            <span
+              v-if="Number(row.original.overdueAmount ?? 0) > 0"
+              class="font-medium text-error"
+            >
+              {{ formatCurrency(Number(row.original.overdueAmount)) }}
+            </span>
+            <span v-else class="text-muted">—</span>
+          </template>
+
           <template #totalOwed-cell="{ row }">
             <span class="font-medium">{{ formatCurrency(Number(row.original.totalOwed ?? 0)) }}</span>
           </template>
@@ -415,7 +517,7 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
                 size="xs"
               />
               <span v-if="Number(row.original.daysOverdue ?? 0) > 0" class="text-xs text-muted">
-                {{ row.original.daysOverdue }} dia(s)
+                {{ formatDaysOverdue(Number(row.original.daysOverdue)) }}
               </span>
             </div>
           </template>
@@ -425,7 +527,9 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
               icon="i-lucide-eye"
               color="neutral"
               variant="ghost"
-              size="xs"
+              size="md"
+              class="min-h-11 min-w-11"
+              :aria-label="viewMode === 'clients' ? `Ver detalhes de ${row.original.clientName}` : `Ver detalhes da OS ${row.original.orderNumber ?? ''} de ${row.original.clientName}`"
               @click="handleOpenDetails(row.original as DebtorReportItem | DebtorOrderRow)"
             />
           </template>

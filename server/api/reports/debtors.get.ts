@@ -91,7 +91,7 @@ export default defineEventHandler(async (event) => {
   const query = getQuery(event)
 
   const viewMode = query.viewMode === 'orders' ? 'orders' : 'clients'
-  const sortBy = ['client_name', 'total_owed', 'days_overdue', 'earliest_due', 'status', 'order_number'].includes(query.sortBy as string) ? String(query.sortBy) : 'earliest_due'
+  const sortBy = ['client_name', 'total_owed', 'days_overdue', 'earliest_due', 'status', 'order_number', 'overdue_amount'].includes(query.sortBy as string) ? String(query.sortBy) : 'earliest_due'
   const sortOrder: 'asc' | 'desc' = query.sortOrder === 'asc' ? 'asc' : 'desc'
   const page = Math.max(1, Math.floor(toNumber(query.page, 1)))
   const pageSize = Math.min(100, Math.max(1, Math.floor(toNumber(query.pageSize, 10))))
@@ -307,6 +307,7 @@ export default defineEventHandler(async (event) => {
   debtors.sort((a, b) => {
     if (sortBy === 'total_owed') return (a.totalOwed - b.totalOwed) * factor
     if (sortBy === 'days_overdue') return (a.daysOverdue - b.daysOverdue) * factor
+    if (sortBy === 'overdue_amount') return (a.overdueAmount - b.overdueAmount) * factor
     if (sortBy === 'earliest_due') return String(a.earliestDue || '').localeCompare(String(b.earliestDue || '')) * factor
     if (sortBy === 'status') return String(a.status).localeCompare(String(b.status)) * factor
     return a.clientName.localeCompare(b.clientName, 'pt-BR', { sensitivity: 'base' }) * factor
@@ -359,6 +360,7 @@ export default defineEventHandler(async (event) => {
     if (sortBy === 'order_number') return String(a.orderNumber || '').localeCompare(String(b.orderNumber || ''), 'pt-BR', { sensitivity: 'base' }) * factor
     if (sortBy === 'total_owed') return (a.totalOwed - b.totalOwed) * factor
     if (sortBy === 'days_overdue') return (a.daysOverdue - b.daysOverdue) * factor
+    if (sortBy === 'overdue_amount') return ((a.overdueAmount ?? 0) - (b.overdueAmount ?? 0)) * factor
     if (sortBy === 'earliest_due') return String(a.earliestDue || '').localeCompare(String(b.earliestDue || '')) * factor
     if (sortBy === 'status') return String(a.status).localeCompare(String(b.status), 'pt-BR', { sensitivity: 'base' }) * factor
     return a.clientName.localeCompare(b.clientName, 'pt-BR', { sensitivity: 'base' }) * factor
@@ -379,6 +381,34 @@ export default defineEventHandler(async (event) => {
     cancelled: cancelledTotal
   }
 
+  // Resumo aditivo (não altera totals/counts). Mesmos itens de `totals`, então a soma das faixas
+  // bate com totals.overdue; qualquer diferença de centavo é absorvida na faixa 91+.
+  const allItems = debtors.flatMap(d => d.pendingItems)
+  const ageBuckets = {
+    d1_30: { amount: 0, count: 0 },
+    d31_60: { amount: 0, count: 0 },
+    d61_90: { amount: 0, count: 0 },
+    d90plus: { amount: 0, count: 0 }
+  }
+  let oldestOverdueDays = 0
+  for (const item of allItems) {
+    if (item.status !== 'overdue') continue
+    const days = item.daysOverdue
+    const bucket = days <= 30 ? ageBuckets.d1_30 : days <= 60 ? ageBuckets.d31_60 : days <= 90 ? ageBuckets.d61_90 : ageBuckets.d90plus
+    bucket.amount += item.amount
+    bucket.count += 1
+    if (days > oldestOverdueDays) oldestOverdueDays = days
+  }
+  for (const bucket of Object.values(ageBuckets)) bucket.amount = roundMoney(bucket.amount)
+  const bucketsSum = roundMoney(ageBuckets.d1_30.amount + ageBuckets.d31_60.amount + ageBuckets.d61_90.amount + ageBuckets.d90plus.amount)
+  if (bucketsSum !== overdueTotal) ageBuckets.d90plus.amount = roundMoney(ageBuckets.d90plus.amount + (overdueTotal - bucketsSum))
+
+  let topDebtor: { clientId: string, clientName: string, totalOwed: number } | null = null
+  for (const d of debtors) {
+    if (!topDebtor || d.totalOwed > topDebtor.totalOwed) topDebtor = { clientId: d.clientId, clientName: d.clientName, totalOwed: d.totalOwed }
+  }
+  const summary = { overdueByAge: ageBuckets, topDebtor, oldestOverdueDays }
+
   const sourceItems = viewMode === 'orders' ? orderRows : debtors
   const { data: paginatedItems, pagination } = paginate(sourceItems, page, pageSize)
 
@@ -389,6 +419,7 @@ export default defineEventHandler(async (event) => {
         items: viewMode === 'clients' ? (paginatedItems as DebtorClientRow[]) : [],
         orderItems: viewMode === 'orders' ? (paginatedItems as DebtorOrderRow[]) : [],
         totals,
+        summary,
         counts: { clients: debtors.length, orders: orderRows.length },
         pagination,
         sort: { sortBy, sortOrder }

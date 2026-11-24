@@ -96,6 +96,41 @@ describe('3.12 debtors', () => {
   })
 })
 
+describe('3.12 debtors: summary aditivo e sortBy=overdue_amount', () => {
+  it('summary.overdueByAge soma totals.overdue (150) e cai na faixa certa; oldestOverdueDays > 0', async () => {
+    const r = await debtors()
+    const b = r.summary.overdueByAge
+    const sum = Math.round((b.d1_30.amount + b.d31_60.amount + b.d61_90.amount + b.d90plus.amount) * 100) / 100
+    expect(sum).toBe(r.totals.overdue)
+    expect(b.d1_30.count + b.d31_60.count + b.d61_90.count + b.d90plus.count).toBeGreaterThan(0)
+    expect(r.summary.oldestOverdueDays).toBeGreaterThan(0)
+    // contrato antigo intacto
+    expect(r.totals).toMatchObject({ total: 1300, overdue: 150, current: 1150, cancelled: 100 })
+  })
+  it('topDebtor = maior totalOwed e respeita clientIds', async () => {
+    expect((await debtors()).summary.topDebtor).toMatchObject({ clientId: 'c1', totalOwed: 500 })
+    expect((await debtors({ clientIds: 'c3' })).summary.topDebtor).toMatchObject({ clientId: 'c3', totalOwed: 400 })
+  })
+  it('sem devedores: topDebtor null, faixas zeradas, oldestOverdueDays 0', async () => {
+    const r = await debtors({ searchTerm: 'zzz-inexistente' })
+    expect(r.summary.topDebtor).toBeNull()
+    expect(r.summary.overdueByAge).toEqual({
+      d1_30: { amount: 0, count: 0 }, d31_60: { amount: 0, count: 0 }, d61_90: { amount: 0, count: 0 }, d90plus: { amount: 0, count: 0 }
+    })
+    expect(r.summary.oldestOverdueDays).toBe(0)
+  })
+  it('sortBy=overdue_amount ordena por overdueAmount (clientes e OS); sortBy invalido cai em earliest_due', async () => {
+    const desc = (await debtors({ sortBy: 'overdue_amount', sortOrder: 'desc' }))
+    expect(desc.sort.sortBy).toBe('overdue_amount')
+    const vals = desc.items.map((i: any) => i.overdueAmount)
+    expect(vals).toEqual([...vals].sort((a: number, b: number) => b - a))
+    const asc = await debtors({ sortBy: 'overdue_amount', sortOrder: 'asc', viewMode: 'orders' })
+    const ov = asc.orderItems.map((i: any) => i.overdueAmount)
+    expect(ov).toEqual([...ov].sort((a: number, b: number) => a - b))
+    expect((await debtors({ sortBy: 'drop_table' })).sort.sortBy).toBe('earliest_due')
+  })
+})
+
 describe('F6 (onda 1): arredondamento monetário em devedores', () => {
   it('parcelas 33,33/33,33/33,34 com recebidos 0,10/0,20: total === overdue + current (arredondado), por item e agregado', async () => {
     const org = { organization_id: 'org-a', deleted_at: null }

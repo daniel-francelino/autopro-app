@@ -53,8 +53,7 @@ const orderStatusOptions: TagFilterOption[] = [
   'waiting_for_part',
   'completed',
   'invoiced',
-  'delivered',
-  'estimate'
+  'delivered'
 ].map(status => ({
   value: status,
   label: formatOrderStatusLabel(status),
@@ -74,6 +73,18 @@ const orderStatusOptions: TagFilterOption[] = [
               : 'i-lucide-check-circle-2'
 }))
 
+// Conta os 4 filtros de tag ativos (período e busca não entram).
+const activeCount = computed(() =>
+  [clientIds.value, statusFilters.value, paymentMethodFilters.value, orderStatusFilters.value].filter(v => v.length > 0).length
+)
+
+function clearFilters() {
+  clientIds.value = []
+  statusFilters.value = []
+  paymentMethodFilters.value = []
+  orderStatusFilters.value = []
+}
+
 const clientOptions = computed<TagFilterOption[]>(() =>
   [...props.clients]
     .sort((a, b) => a.label.localeCompare(b.label, 'pt-BR', { sensitivity: 'base' }))
@@ -88,15 +99,33 @@ const clientOptions = computed<TagFilterOption[]>(() =>
 
 <template>
   <UCard :ui="{ body: 'p-3' }">
-    <div class="space-y-3 grid grid-cols-2 gap-3">
-      <div class="col-span-2 flex items-center gap-2 text-muted">
-        <UIcon name="i-lucide-filter" class="size-4" />
+    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div class="flex min-h-9 items-center gap-2 text-muted sm:col-span-2 lg:col-span-3">
+        <UIcon name="i-lucide-filter" class="size-4 shrink-0" />
         <span class="text-sm font-medium">Filtros</span>
+        <UBadge
+          v-if="activeCount > 0"
+          color="primary"
+          variant="subtle"
+          size="sm"
+          :label="String(activeCount)"
+          :aria-label="`${activeCount} ${activeCount === 1 ? 'filtro ativo' : 'filtros ativos'}`"
+        />
+        <UButton
+          v-if="activeCount > 0"
+          class="ml-auto"
+          color="neutral"
+          variant="ghost"
+          size="sm"
+          icon="i-lucide-x"
+          label="Limpar filtros"
+          @click="clearFilters"
+        />
       </div>
 
-      <div>
+      <div class="min-w-0">
         <p class="mb-1 text-xs font-medium text-muted">
-          Período
+          Vencimento no período
         </p>
         <UiDateRangePicker
           v-model:from="dateFrom"
@@ -105,58 +134,52 @@ const clientOptions = computed<TagFilterOption[]>(() =>
         />
       </div>
 
-      <div />
-
-      <div class="col-span-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div>
-          <p class="mb-1 text-xs font-medium text-muted">
-            Clientes
-          </p>
-          <UiTagFilter
-            v-model="clientIds"
-            :options="clientOptions"
-            placeholder="Todos"
-            class="w-full"
-          />
-        </div>
-
-        <div>
-          <p class="mb-1 text-xs font-medium text-muted">
-            Status da pendência
-          </p>
-          <UiTagFilter
-            v-model="statusFilters"
-            :options="statusOptions"
-            placeholder="Todos"
-            class="w-full"
-          />
-        </div>
+      <div class="min-w-0">
+        <p class="mb-1 text-xs font-medium text-muted">
+          Clientes
+        </p>
+        <UiTagFilter
+          v-model="clientIds"
+          :options="clientOptions"
+          placeholder="Todos"
+          class="w-full"
+        />
       </div>
 
-      <div class="col-span-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div>
-          <p class="mb-1 text-xs font-medium text-muted">
-            Forma de pagamento
-          </p>
-          <UiTagFilter
-            v-model="paymentMethodFilters"
-            :options="paymentMethodOptions"
-            placeholder="Todas"
-            class="w-full"
-          />
-        </div>
+      <div class="min-w-0">
+        <p class="mb-1 text-xs font-medium text-muted">
+          Status da pendência
+        </p>
+        <UiTagFilter
+          v-model="statusFilters"
+          :options="statusOptions"
+          placeholder="Todos"
+          class="w-full"
+        />
+      </div>
 
-        <div>
-          <p class="mb-1 text-xs font-medium text-muted">
-            Status da OS
-          </p>
-          <UiTagFilter
-            v-model="orderStatusFilters"
-            :options="orderStatusOptions"
-            placeholder="Todos"
-            class="w-full"
-          />
-        </div>
+      <div class="min-w-0">
+        <p class="mb-1 text-xs font-medium text-muted">
+          Forma de pagamento
+        </p>
+        <UiTagFilter
+          v-model="paymentMethodFilters"
+          :options="paymentMethodOptions"
+          placeholder="Todas"
+          class="w-full"
+        />
+      </div>
+
+      <div class="min-w-0">
+        <p class="mb-1 text-xs font-medium text-muted">
+          Status da OS
+        </p>
+        <UiTagFilter
+          v-model="orderStatusFilters"
+          :options="orderStatusOptions"
+          placeholder="Todos"
+          class="w-full"
+        />
       </div>
     </div>
   </UCard>

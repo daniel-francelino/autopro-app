@@ -72,3 +72,15 @@ export function orderStatusColor(status: string): 'neutral' | 'info' | 'warning'
   if (value === 'cancelled') return 'error'
   return 'neutral'
 }
+
+export function formatDaysOverdue(days: number) {
+  const n = Math.max(0, Math.floor(Number(days) || 0))
+  return `${n} ${n === 1 ? 'dia' : 'dias'}`
+}
+
+// Percentual inteiro de `part` sobre `total`; 0 quando o total é 0 (evita NaN/Infinity).
+export function percentOf(part: number | undefined | null, total: number | undefined | null) {
+  const t = Number(total) || 0
+  if (t <= 0) return 0
+  return Math.round(((Number(part) || 0) / t) * 100)
+}
