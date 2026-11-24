@@ -156,19 +156,19 @@ describe('3.8 customers', () => {
 
 describe('3.9 sales-items', () => {
   const summary = async (q: Record<string, unknown> = {}) => (await getData('sales-items', { pageSize: 100, scope: 'custom', ...q })).salesItemsReport.summary
-  it('[ATUAL] sem filtro: 7 itens, 5 OS, qtd 8, custo 170, receita 1950 (total das OS; inclui D e E)', async () => {
-    expect(await summary()).toMatchObject({ itemCount: 7, orderCount: 5, totalQuantity: 8, totalCost: 170, totalRevenue: 1950 })
+  it('[ATUAL] sem filtro: 6 itens, 4 OS, custo 170, receita 1650 (total das OS; inclui D; orçamento E fora)', async () => {
+    expect(await summary()).toMatchObject({ itemCount: 6, orderCount: 4, totalCost: 170, totalRevenue: 1650 })
   })
   it('[ATUAL] statusFilters concluídas: 5 itens, 3 OS, qtd 6, custo 170, receita da lista 850 (total da OS rateado nos itens)', async () => {
     expect(await summary({ statusFilters: DONE })).toMatchObject({ itemCount: 5, orderCount: 3, totalQuantity: 6, totalCost: 170, totalRevenue: 850 })
   })
-  it('[ATUAL] costFilters: zeroCost 4 itens (D, E, Mão de obra, Serviço Y); withCost 3', async () => {
-    expect((await summary({ costFilters: 'zeroCost' })).itemCount).toBe(4)
+  it('[ATUAL] costFilters: zeroCost 3 itens (D, Mão de obra, Serviço Y); withCost 3', async () => {
+    expect((await summary({ costFilters: 'zeroCost' })).itemCount).toBe(3)
     expect((await summary({ costFilters: 'withCost' })).itemCount).toBe(3)
   })
-  it('[ATUAL] costSources: item 5, none 2 (itens de D e E), product 0', async () => {
+  it('[ATUAL] costSources: item 5, none 1 (item de D; E é orçamento e fica fora), product 0', async () => {
     expect((await summary({ costSources: 'item' })).itemCount).toBe(5)
-    expect((await summary({ costSources: 'none' })).itemCount).toBe(2)
+    expect((await summary({ costSources: 'none' })).itemCount).toBe(1)
     expect((await summary({ costSources: 'product' })).itemCount).toBe(0)
   })
   it('[CORRIGIDO] comissão lançada (r1/r2/r6, sem cancelados) aparece no resumo e fecha com o relatório de Comissões', async () => {
@@ -244,10 +244,19 @@ describe('sales-items: views (scope) completed x custom', () => {
   it('custom preserva o comportamento atual: entrada, status livre, sem seleção = todos', async () => {
     setOrder('K', { completion_date: '2026-04-10' })
     const all = await list({ scope: 'custom' })
-    expect(all.summary).toMatchObject({ itemCount: 7, orderCount: 5 })
-    expect(orderIdsOf(all)).toEqual(['D', 'E', 'I', 'J', 'K']) // data-base = entrada
+    expect(all.summary).toMatchObject({ itemCount: 6, orderCount: 4 }) // orçamento (E) nunca entra
+    expect(orderIdsOf(all)).toEqual(['D', 'I', 'J', 'K']) // data-base = entrada
     const cancelled = await list({ scope: 'custom', statusFilters: 'cancelled' })
     expect(orderIdsOf(cancelled)).toEqual(['D'])
+  })
+
+  it('Personalizado: lista de status é fixa (todos os status de OS) e nunca inclui orçamento', async () => {
+    const d = await getData('sales-items', { scope: 'custom', pageSize: 1 })
+    const values = d.salesItemsReport.filters.availableStatuses.map((status: { value: string }) => status.value)
+    expect(values).toEqual(['open', 'in_progress', 'waiting_for_part', 'completed', 'invoiced', 'delivered', 'cancelled'])
+    expect(values).not.toContain('estimate')
+    // Mesmo pedindo orçamento explicitamente, ele não entra.
+    expect(orderIdsOf(await list({ scope: 'custom', statusFilters: 'estimate' }))).toEqual([])
   })
 
   it('exportação coerente com a tela nas duas views', async () => {
@@ -258,6 +267,6 @@ describe('sales-items: views (scope) completed x custom', () => {
       expect(rows).toHaveLength(screen.summary.itemCount)
     }
     expect(await exportRows({ scope: 'completed' })).toHaveLength(3) // K saiu do mês (concluída em abril)
-    expect(await exportRows({ scope: 'custom' })).toHaveLength(7)
+    expect(await exportRows({ scope: 'custom' })).toHaveLength(6)
   })
 })

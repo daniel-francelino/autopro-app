@@ -30,10 +30,9 @@ export default defineEventHandler(async (event) => {
       toKey,
       sortBy: 'completion',
       sortOrder: 'desc',
-      limit: 0,
       filters: { employeeIds, orderStatuses: [], paymentStatusFilters: [], paymentMethods: [], launchState: 'all', searchTerm: '' }
     })
-    return { data: { estimate: data.summary.estimate, orders: data.summary.orders } }
+    return { data: { estimate: data.summary.estimate, orders: data.summary.orders, items: data.items, truncated: data.truncated } }
   } catch (err) {
     console.error('[sales-items-commission-estimate] falhou:', err instanceof Error ? err.message : err)
     throw createError({ statusCode: 500, statusMessage: 'Erro ao calcular a comissão estimada' })

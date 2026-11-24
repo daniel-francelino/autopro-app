@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { summarizeCommissionEstimate } from '../../../server/utils/commission-unlaunched-list'
-import { buildCommissionEstimateCard } from '../../../lib/utils/commission-estimate'
+import { buildCommissionEstimateCard, classifyCommissionEstimateRow, commissionEstimateDifference, type CommissionEstimateRow } from '../../../lib/utils/commission-estimate'
 import type { UnlaunchedRow } from '../../../server/utils/report-overview-commissions'
 
 const row = (o: Partial<UnlaunchedRow> & { entitled: number, launched: number }): UnlaunchedRow => {
@@ -58,5 +58,25 @@ describe('summarizeCommissionEstimate', () => {
       row({ entitled: 0, launched: 10, hasEntitlement: false })
     ])
     expect(e.difference).toBe(Math.round((e.overLaunched.total + e.noEntitlement.total - e.underLaunched.total) * 100) / 100)
+  })
+})
+
+describe('classifyCommissionEstimateRow', () => {
+  const base: CommissionEstimateRow = {
+    orderId: 'o', orderNumber: 'OS1', orderStatus: 'completed', completionDate: '2026-10-01',
+    employeeId: 'e', employeeName: 'Fulano', entitled: 100, launched: 100, remaining: 0, releasableNow: 0, noEntitlement: false
+  }
+
+  it('classifica cada situação', () => {
+    expect(classifyCommissionEstimateRow(base)).toBe('ok')
+    expect(classifyCommissionEstimateRow({ ...base, launched: 130 })).toBe('over')
+    expect(classifyCommissionEstimateRow({ ...base, launched: 40, remaining: 60, releasableNow: 20 })).toBe('to_launch')
+    expect(classifyCommissionEstimateRow({ ...base, launched: 40, remaining: 60, releasableNow: 0 })).toBe('awaiting')
+    expect(classifyCommissionEstimateRow({ ...base, entitled: 0, launched: 25, noEntitlement: true })).toBe('no_rule')
+  })
+
+  it('diferença em reais sem ruído de ponto flutuante', () => {
+    expect(commissionEstimateDifference({ entitled: 0.1 + 0.2, launched: 0.3 })).toBe(0)
+    expect(commissionEstimateDifference({ entitled: 100, launched: 130.5 })).toBe(30.5)
   })
 })

@@ -7,6 +7,24 @@ export type SalesItemsScope = 'completed' | 'custom'
 
 export const SALES_ITEMS_COMPLETED_STATUSES = ['completed', 'invoiced', 'delivered'] as const
 
+/**
+ * Status de OS selecionáveis em "Personalizado", em ordem de ciclo de vida. Orçamento (`estimate`) fica de fora:
+ * ainda não é venda e nunca entra nos itens vendidos, nem sem filtro de status.
+ */
+export const SALES_ITEMS_CUSTOM_STATUSES = [
+  'open',
+  'in_progress',
+  'waiting_for_part',
+  'completed',
+  'invoiced',
+  'delivered',
+  'cancelled'
+] as const
+
+export function isSalesItemsExcludedStatus(status: unknown): boolean {
+  return String(status || '') === 'estimate'
+}
+
 export function normalizeSalesItemsScope(value: unknown): SalesItemsScope {
   return value === 'custom' ? 'custom' : 'completed'
 }

@@ -116,6 +116,22 @@ const categoryIds = useReportQueryParam('categories', [] as string[])
 const costFilters = useReportQueryParam('costFilters', [] as string[])
 const costSources = useReportQueryParam('costSources', [] as string[])
 
+// Comissão estimada x lançada (só "Por OS concluída"): um fetch alimenta o card, a lista de diferenças e o detalhe da OS.
+const {
+  active: estimateActive,
+  estimate: commissionEstimate,
+  rows: commissionEstimateRows,
+  truncated: commissionEstimateTruncated,
+  loading: commissionEstimateLoading,
+  error: commissionEstimateError
+} = useSalesItemsCommissionEstimate({
+  dateFrom,
+  dateTo,
+  employeeIds: responsibleIds,
+  enabled: computed(() => scope.value !== 'custom')
+})
+const estimateListOpen = ref(false)
+
 const detailOpen = ref(false)
 const detailLoading = ref(false)
 const detailData = ref<SalesItemsDetailData | null>(null)
@@ -413,9 +429,11 @@ async function exportReport(format: 'csv' | 'pdf') {
           :view-mode="viewMode"
           :scope="scope"
           :loading="status === 'pending' && page === 1"
-          :date-from="dateFrom"
-          :date-to="dateTo"
-          :employee-ids="responsibleIds"
+          :estimate="commissionEstimate"
+          :estimate-enabled="estimateActive"
+          :estimate-loading="commissionEstimateLoading"
+          :estimate-error="Boolean(commissionEstimateError)"
+          @open-estimate="estimateListOpen = true"
         />
 
         <AppDataTableInfinite
@@ -573,6 +591,14 @@ async function exportReport(format: 'csv' | 'pdf') {
         :data="detailData"
         :date-label="dateLabel"
         @update:open="detailOpen = $event"
+      />
+
+      <ReportsSalesItemsCommissionEstimateSlideover
+        :open="estimateListOpen"
+        :rows="commissionEstimateRows"
+        :estimate="commissionEstimate"
+        :truncated="commissionEstimateTruncated"
+        @update:open="estimateListOpen = $event"
       />
     </template>
   </UDashboardPanel>

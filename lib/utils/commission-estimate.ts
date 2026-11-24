@@ -43,17 +43,73 @@ export function buildCommissionEstimateCard(e: CommissionEstimateData): Commissi
     { label: 'Lançado (pago + pendente)', value: brl(e.launched) },
     { label: 'Diferença (lançado − estimado)', value: signed(e.difference) },
     { label: `Estimado e ainda não lançado (${plural(e.underLaunched.rows, 'linha', 'linhas')})`, value: brl(e.underLaunched.total) },
-    { label: 'Liberável agora', value: brl(e.underLaunched.releasableNow), sub: true },
-    { label: 'Aguardando recebimento', value: brl(e.underLaunched.awaitingReceipt), sub: true },
     { label: `Lançado acima do estimado (${plural(e.overLaunched.rows, 'linha', 'linhas')})`, value: brl(e.overLaunched.total) },
     { label: `Lançado sem regra calculada (${plural(e.noEntitlement.rows, 'linha', 'linhas')})`, value: brl(e.noEntitlement.total) }
   ]
   return {
     label: 'Comissão estimada',
     value: brl(e.entitled),
-    description: `lançado ${brl(e.launched)} · ${signed(e.difference)}`,
+    description: e.difference === 0 ? 'bate com o lançado' : `diferença ${signed(e.difference)}`,
     tone: needsReview ? 'warn' : 'ok',
     hint: 'Cálculo de conferência: passa pelas OS concluídas do período, pelos itens e pelas regras de comissão vigentes, e compara com o que foi lançado. Diferença = lançado − estimado. O que ainda aguarda recebimento é esperado; lançado acima do estimado ou sem regra calculada merece conferência (regra alterada depois do lançamento, ajuste manual, funcionário inativo).',
     details
   }
+}
+
+// ─── Linhas (OS x funcionário) ────────────────────────────────────────────────
+
+export interface CommissionEstimateRow {
+  orderId: string
+  orderNumber: string | null
+  orderStatus: string
+  completionDate: string | null
+  employeeId: string
+  employeeName: string
+  entitled: number
+  launched: number
+  remaining: number
+  releasableNow: number
+  noEntitlement: boolean
+}
+
+export type CommissionEstimateRowKind = 'ok' | 'to_launch' | 'awaiting' | 'over' | 'no_rule'
+
+export const COMMISSION_ESTIMATE_KIND_LABEL: Record<CommissionEstimateRowKind, string> = {
+  ok: 'Conferido',
+  to_launch: 'Falta lançar',
+  awaiting: 'Aguardando recebimento',
+  over: 'Lançado a mais',
+  no_rule: 'Sem regra calculada'
+}
+
+export const COMMISSION_ESTIMATE_KIND_COLOR: Record<CommissionEstimateRowKind, 'success' | 'warning' | 'info' | 'error' | 'neutral'> = {
+  ok: 'success',
+  to_launch: 'warning',
+  awaiting: 'info',
+  over: 'error',
+  no_rule: 'neutral'
+}
+
+export const COMMISSION_ESTIMATE_KIND_ICON: Record<CommissionEstimateRowKind, string> = {
+  ok: 'i-lucide-circle-check',
+  to_launch: 'i-lucide-alert-triangle',
+  awaiting: 'i-lucide-clock',
+  over: 'i-lucide-trending-up',
+  no_rule: 'i-lucide-circle-help'
+}
+
+const cents = (v: number) => Math.round(Number(v || 0) * 100)
+
+/** lançado − estimado, em reais, sem ruído de ponto flutuante. */
+export function commissionEstimateDifference(row: Pick<CommissionEstimateRow, 'entitled' | 'launched'>): number {
+  return (cents(row.launched) - cents(row.entitled)) / 100
+}
+
+/** Mesma regra do resumo do servidor (summarizeCommissionEstimate), aplicada a uma linha. */
+export function classifyCommissionEstimateRow(row: CommissionEstimateRow): CommissionEstimateRowKind {
+  if (row.noEntitlement) return row.launched > 0 ? 'no_rule' : 'ok'
+  const diff = cents(row.launched) - cents(row.entitled)
+  if (diff > 0) return 'over'
+  if (diff < 0) return row.releasableNow > 0 ? 'to_launch' : 'awaiting'
+  return 'ok'
 }

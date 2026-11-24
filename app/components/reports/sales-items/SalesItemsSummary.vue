@@ -14,32 +14,16 @@ const props = defineProps<{
   viewMode: 'item' | 'os'
   scope?: 'completed' | 'custom'
   loading?: boolean
-  dateFrom?: string
-  dateTo?: string
-  employeeIds?: string[]
+  /** Estimado x lançado (visão "Por OS concluída"); null = indisponível/carregando. */
+  estimate?: CommissionEstimateData | null
+  estimateEnabled?: boolean
+  estimateLoading?: boolean
+  estimateError?: boolean
 }>()
 
-// Card "Comissão estimada": só na visão "Por OS concluída" (mesma base da tela de Comissões "Por conclusão da OS").
-const requestFetch = useRequestFetch()
-const requestHeaders = import.meta.server ? useRequestHeaders(['cookie']) : undefined
-const estimateEnabled = computed(() => props.scope !== 'custom' && !!props.dateFrom && !!props.dateTo)
-const { data: estimateData, status: estimateStatus, error: estimateError } = useAsyncData(
-  () => `sales-items-commission-estimate-${props.dateFrom}-${props.dateTo}-${(props.employeeIds ?? []).join(',')}-${estimateEnabled.value}`,
-  async () => {
-    if (!estimateEnabled.value) return null
-    const res = await requestFetch<{ data?: { estimate: CommissionEstimateData } }>('/api/reports/sales-items-commission-estimate', {
-      headers: requestHeaders,
-      query: {
-        dateFrom: props.dateFrom,
-        dateTo: props.dateTo,
-        employeeIds: props.employeeIds?.length ? props.employeeIds : undefined
-      }
-    })
-    return res.data?.estimate ?? null
-  },
-  { watch: [() => props.dateFrom, () => props.dateTo, () => props.employeeIds, estimateEnabled], default: () => null }
-)
-const estimateCard = computed(() => estimateData.value ? buildCommissionEstimateCard(estimateData.value) : null)
+const emit = defineEmits<{ 'open-estimate': [] }>()
+
+const estimateCard = computed(() => props.estimate ? buildCommissionEstimateCard(props.estimate) : null)
 
 function formatCurrency(v: number | string) {
   return Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
@@ -114,17 +98,18 @@ const sections = computed(() => [
         color: 'text-warning',
         hint: 'Comissão já lançada para os itens listados. Itens sem comissão lançada contam como R$ 0,00.'
       },
-      ...(estimateEnabled.value
+      ...(props.estimateEnabled
         ? [{
             key: 'estimate',
             label: estimateCard.value?.label ?? 'Comissão estimada',
-            sub: estimateCard.value?.description ?? (estimateError.value ? 'não foi possível calcular' : ''),
+            sub: estimateCard.value?.description ?? (props.estimateError ? 'não foi possível calcular' : ''),
             value: estimateCard.value?.value ?? '-',
             icon: 'i-lucide-scale',
             color: estimateCard.value?.tone === 'warn' ? 'text-amber-500' : 'text-success',
-            hint: estimateCard.value?.hint ?? 'Cálculo de conferência pelas regras de comissão sobre os itens das OS concluídas do período.',
+            hint: estimateCard.value ? `${estimateCard.value.hint} Clique para listar as OS com diferença.` : 'Cálculo de conferência pelas regras de comissão sobre os itens das OS concluídas do período.',
             details: estimateCard.value?.details ?? [],
-            loading: estimateStatus.value === 'pending'
+            loading: !!props.estimateLoading,
+            clickable: !!estimateCard.value
           }]
         : [])
     ]
@@ -152,9 +137,13 @@ const sections = computed(() => [
         >
           <UCard
             tabindex="0"
-            class="cursor-default"
-            :aria-label="loading ? `${card.label}: carregando` : `${card.label}: ${card.value}. ${card.hint}`"
+            :role="'clickable' in card && card.clickable ? 'button' : undefined"
+            :class="'clickable' in card && card.clickable ? 'cursor-pointer transition hover:bg-elevated/50' : 'cursor-default'"
+            :aria-label="loading ? `${card.label}: carregando` : `${card.label}: ${card.value}. ${card.hint}${'clickable' in card && card.clickable ? ' Clique para ver as OS com diferença.' : ''}`"
             :ui="{ body: 'p-3 sm:p-4' }"
+            @click="'clickable' in card && card.clickable ? emit('open-estimate') : undefined"
+            @keydown.enter.prevent="'clickable' in card && card.clickable ? emit('open-estimate') : undefined"
+            @keydown.space.prevent="'clickable' in card && card.clickable ? emit('open-estimate') : undefined"
           >
             <div class="flex items-center gap-3">
               <div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-elevated">

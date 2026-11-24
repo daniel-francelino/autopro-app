@@ -164,6 +164,12 @@ const stats = computed(() => {
   ]
 })
 
+// Dois grupos: 3 em cima (o que foi lançado) e 2 embaixo (contexto e conferência do estimado).
+const statGroups = computed(() => [
+  { key: 'launch', title: 'Lançamentos', icon: 'i-lucide-wallet', cards: stats.value.slice(0, 3) },
+  { key: 'check', title: 'Conferência', icon: 'i-lucide-scale', cards: stats.value.slice(3) }
+])
+
 // Card clicável: aplica o filtro "Situação da comissão" correspondente (clicar de novo limpa).
 function toggleStatFilter(filter?: CompletionLaunchStateValue) {
   if (!filter) return
@@ -425,68 +431,78 @@ async function exportReport(format: 'csv' | 'pdf') {
       :actions="[{ label: 'Tentar novamente', color: 'error', variant: 'outline', onClick: load }]"
     />
 
-    <div class="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-5" :class="isLoading ? 'opacity-60' : ''">
-      <UPopover
-        v-for="stat in stats"
-        :key="stat.label"
-        mode="hover"
-        :open-delay="150"
-        :content="{ side: 'bottom' }"
-        :ui="{ content: 'max-w-sm' }"
-      >
-        <UCard
-          tabindex="0"
-          :role="stat.filter ? 'button' : undefined"
-          :aria-pressed="stat.filter ? launchState === stat.filter : undefined"
-          :class="[
-            stat.filter ? 'cursor-pointer transition hover:bg-elevated/50' : 'cursor-help',
-            stat.filter && launchState === stat.filter ? 'ring-2 ring-primary' : ''
-          ]"
-          @click="toggleStatFilter(stat.filter)"
-          @keydown.enter.prevent="toggleStatFilter(stat.filter)"
-          @keydown.space.prevent="toggleStatFilter(stat.filter)"
-        >
-          <div class="flex items-center gap-3">
-            <div class="size-9 shrink-0 rounded-xl flex items-center justify-center bg-elevated">
-              <UIcon :name="stat.icon" class="size-5" :class="stat.color" />
-            </div>
-            <div class="min-w-0">
-              <p class="text-base font-bold leading-tight" :class="stat.color">
-                {{ stat.value }}
-              </p>
-              <p class="text-xs font-medium leading-tight">
-                {{ stat.label }}
-              </p>
-              <p class="line-clamp-2 text-[11px] leading-tight text-muted">
-                {{ stat.description }}
-              </p>
-            </div>
-          </div>
-        </UCard>
+    <div class="space-y-4" :class="isLoading ? 'opacity-60' : ''">
+      <section v-for="group in statGroups" :key="group.key" class="space-y-2">
+        <div class="flex items-center gap-2 text-muted">
+          <UIcon :name="group.icon" class="size-4 shrink-0" />
+          <h3 class="text-xs font-semibold uppercase tracking-wide">
+            {{ group.title }}
+          </h3>
+        </div>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <UPopover
+            v-for="stat in group.cards"
+            :key="stat.label"
+            mode="hover"
+            :open-delay="150"
+            :content="{ side: 'bottom' }"
+            :ui="{ content: 'max-w-sm' }"
+          >
+            <UCard
+              tabindex="0"
+              :role="stat.filter ? 'button' : undefined"
+              :aria-pressed="stat.filter ? launchState === stat.filter : undefined"
+              :class="[
+                stat.filter ? 'cursor-pointer transition hover:bg-elevated/50' : 'cursor-help',
+                stat.filter && launchState === stat.filter ? 'ring-2 ring-primary' : ''
+              ]"
+              @click="toggleStatFilter(stat.filter)"
+              @keydown.enter.prevent="toggleStatFilter(stat.filter)"
+              @keydown.space.prevent="toggleStatFilter(stat.filter)"
+            >
+              <div class="flex items-center gap-3">
+                <div class="size-9 shrink-0 rounded-xl flex items-center justify-center bg-elevated">
+                  <UIcon :name="stat.icon" class="size-5" :class="stat.color" />
+                </div>
+                <div class="min-w-0">
+                  <p class="text-base font-bold leading-tight" :class="stat.color">
+                    {{ stat.value }}
+                  </p>
+                  <p class="text-xs font-medium leading-tight">
+                    {{ stat.label }}
+                  </p>
+                  <p class="line-clamp-2 text-[11px] leading-tight text-muted">
+                    {{ stat.description }}
+                  </p>
+                </div>
+              </div>
+            </UCard>
 
-        <template #content>
-          <div class="space-y-2 p-3 text-sm">
-            <p class="font-semibold">
-              {{ stat.label }}
-              <span class="text-xs font-normal text-muted">· {{ stat.description }}</span>
-            </p>
-            <ul v-if="stat.details.length" class="divide-y divide-default">
-              <li
-                v-for="(d, idx) in stat.details"
-                :key="`${idx}-${d.label}`"
-                class="flex items-baseline justify-between gap-4 py-1"
-                :class="d.sub ? 'pl-4 text-xs text-muted' : ''"
-              >
-                <span>{{ d.label }}</span>
-                <span class="font-medium tabular-nums">{{ d.value }}</span>
-              </li>
-            </ul>
-            <p class="text-xs text-muted">
-              {{ stat.hint }}
-            </p>
-          </div>
-        </template>
-      </UPopover>
+            <template #content>
+              <div class="space-y-2 p-3 text-sm">
+                <p class="font-semibold">
+                  {{ stat.label }}
+                  <span class="text-xs font-normal text-muted">· {{ stat.description }}</span>
+                </p>
+                <ul v-if="stat.details.length" class="divide-y divide-default">
+                  <li
+                    v-for="(d, idx) in stat.details"
+                    :key="`${idx}-${d.label}`"
+                    class="flex items-baseline justify-between gap-4 py-1"
+                    :class="d.sub ? 'pl-4 text-xs text-muted' : ''"
+                  >
+                    <span>{{ d.label }}</span>
+                    <span class="font-medium tabular-nums">{{ d.value }}</span>
+                  </li>
+                </ul>
+                <p class="text-xs text-muted">
+                  {{ stat.hint }}
+                </p>
+              </div>
+            </template>
+          </UPopover>
+        </div>
+      </section>
     </div>
 
     <UAlert
@@ -505,11 +521,11 @@ async function exportReport(format: 'csv' | 'pdf') {
       :total="groups.length"
       :has-more="hasMore"
       :loading="isLoading"
-      @load-more="loadMore"
       :get-row-id="rowId"
       empty-icon="i-lucide-clipboard-check"
       empty-title="Nenhuma OS encontrada"
       empty-description="Não há OS concluídas com comissão a conferir para os filtros e o período selecionados."
+      @load-more="loadMore"
     >
       <template #toolbar-right>
         <UButton

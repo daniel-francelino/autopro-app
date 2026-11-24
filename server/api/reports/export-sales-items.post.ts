@@ -6,7 +6,7 @@ import { resolveOrganizationId } from '../../utils/organization'
 import { buildReportDownloadData, defineReportExportHandler } from '../../utils/report-export'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
 import { enforceReportAccess } from '../../utils/license'
-import { normalizeSalesItemsScope, salesItemsBaseDay, isSalesItemsCompletedStatus, allocateOrderTotalAcrossItems } from '../../utils/sales-items-scope'
+import { normalizeSalesItemsScope, salesItemsBaseDay, isSalesItemsCompletedStatus, isSalesItemsExcludedStatus, allocateOrderTotalAcrossItems } from '../../utils/sales-items-scope'
 import { isActiveCommissionRecord, buildCommissionRecordTotalsByOrder, reconcileItemCommissionsToRecords, type CommissionFinancialRecord } from '../../utils/sales-item-commissions'
 import { assertValidDateRange, toNumber, roundMoney, formatCurrency, formatOptionalDate, normalizeReportStatus } from '../../utils/report-helpers'
 
@@ -391,6 +391,7 @@ export default defineReportExportHandler('export-sales-items', async (event) => 
     if (dateFrom && orderEntryDate < dateFrom) continue
     if (dateTo && orderEntryDate > dateTo) continue
     if (!isCustomScope && !isSalesItemsCompletedStatus(order?.status)) continue
+    if (isSalesItemsExcludedStatus(order?.status)) continue
     if (statusFiltersSet.size > 0 && !statusFiltersSet.has(String(order?.status || ''))) continue
     if (paymentStatusFiltersSet.size > 0 && !paymentStatusFiltersSet.has(normalizeReportStatus(order?.payment_status))) continue
     if (paymentMethodsSet.size > 0) {

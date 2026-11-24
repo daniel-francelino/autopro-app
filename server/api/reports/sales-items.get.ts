@@ -7,7 +7,7 @@ import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
 import type { SupabaseClientLike } from '../../utils/supabase-pagination'
 import { assertValidDateRange, toNumber, roundMoney, paginate, sortFactor, normalizeReportStatus, formatStatusLabel, normalizeId } from '../../utils/report-helpers'
 import { enforceReportAccess } from '../../utils/license'
-import { normalizeSalesItemsScope, salesItemsBaseDay, isSalesItemsCompletedStatus, allocateOrderTotalAcrossItems } from '../../utils/sales-items-scope'
+import { normalizeSalesItemsScope, salesItemsBaseDay, isSalesItemsCompletedStatus, isSalesItemsExcludedStatus, allocateOrderTotalAcrossItems, SALES_ITEMS_CUSTOM_STATUSES } from '../../utils/sales-items-scope'
 import type { ClientNameRecord, EmployeeNameRecord, SalesItemsOrderRecord } from '../../types/reports'
 import {
   normalizeNumber,
@@ -261,6 +261,7 @@ export default defineEventHandler(async (event) => {
 
   let filteredOrders = orders.filter((order) => {
     if (!isCustomScope && !isSalesItemsCompletedStatus(order?.status)) return false
+    if (isSalesItemsExcludedStatus(order?.status)) return false
     if (statusFiltersSet.size > 0 && !statusFiltersSet.has(String(order?.status || ''))) return false
     if (paymentStatusFiltersSet.size > 0 && !paymentStatusFiltersSet.has(normalizeReportStatus(order?.payment_status))) return false
     if (paymentMethodFiltersSet.size > 0 && !paymentMethodFiltersSet.has(String(order?.payment_method || 'no_payment'))) return false
@@ -618,9 +619,8 @@ export default defineEventHandler(async (event) => {
           availableResponsibles: employees
             .map(employee => ({ value: employee.id, label: employee.name || 'Sem nome' }))
             .sort((employeeA, employeeB) => employeeA.label.localeCompare(employeeB.label, 'pt-BR', { sensitivity: 'base' })),
-          availableStatuses: Array.from(new Set(orders.map(order => String(order?.status || '')).filter(Boolean)))
-            .sort((statusA, statusB) => statusA.localeCompare(statusB, 'pt-BR', { sensitivity: 'base' }))
-            .map(status => ({ value: status, label: formatStatusLabel(status) })),
+          // Lista fixa (todos os status de OS exceto orçamento), não só os que aparecem nos dados.
+          availableStatuses: SALES_ITEMS_CUSTOM_STATUSES.map(status => ({ value: status, label: formatStatusLabel(status) })),
           availableCategories: categories
             .map(category => ({ value: category.id, label: category.name || 'Sem categoria' }))
             .sort((categoryA, categoryB) => categoryA.label.localeCompare(categoryB.label, 'pt-BR', { sensitivity: 'base' }))
