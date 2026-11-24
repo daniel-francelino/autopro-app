@@ -93,16 +93,36 @@ useSeoMeta({ title: 'Relatório de Devedores' })
 const requestFetch = useRequestFetch()
 const requestHeaders = import.meta.server ? useRequestHeaders(['cookie']) : undefined
 
-const { dateFrom, dateTo, orderStatusFilters, paymentMethodFilters, clientIds } = useReportDateRange()
+const { dateFrom: orderDateFrom, dateTo: orderDateTo, orderStatusFilters, paymentMethodFilters, clientIds } = useReportDateRange()
 const search = useReportQueryParam('q', '')
 const debouncedSearch = refDebounced(search, 400)
 const pageSize = 20
 const viewMode = useReportQueryParam('debtorsView', 'clients' as 'clients' | 'orders')
 
+// Por pagamento: vencimento, sem período por padrão (dívida antiga continua aparecendo). Por OS: conclusão da OS, com o período padrão dos relatórios.
+const debtorFrom = useReportQueryParam('debtorFrom', '')
+const debtorTo = useReportQueryParam('debtorTo', '')
+const dateFrom = computed<string | undefined>({
+  get: () => (viewMode.value === 'orders' ? orderDateFrom.value : debtorFrom.value) || undefined,
+  set: (v) => {
+    const target = viewMode.value === 'orders' ? orderDateFrom : debtorFrom
+    target.value = v ?? ''
+  }
+})
+const dateTo = computed<string | undefined>({
+  get: () => (viewMode.value === 'orders' ? orderDateTo.value : debtorTo.value) || undefined,
+  set: (v) => {
+    const target = viewMode.value === 'orders' ? orderDateTo : debtorTo
+    target.value = v ?? ''
+  }
+})
+
 const page = ref(1)
 const accumulatedItems = ref<Array<DebtorReportItem | DebtorOrderRow>>([])
 const totalFromServer = ref(0)
 const statusFilters = useReportQueryParam('debtorStatus', [] as string[])
+// Foco vindo dos cards de resumo: '' | d1_30 | d31_60 | over60 | oldest.
+const focus = useReportQueryParam('debtorFocus', '')
 const detailOpen = ref(false)
 const detailData = ref<DebtorDetailData | null>(null)
 
@@ -155,7 +175,7 @@ const sortByMap: Record<string, string> = {
 const sortBy = computed(() => sortByMap[sortByParam.value] ?? 'earliest_due')
 const sortOrder = computed(() => sortOrderParam.value)
 
-watch([dateFrom, dateTo, debouncedSearch, clientIds, statusFilters, paymentMethodFilters, orderStatusFilters, viewMode, sortBy, sortOrder], () => {
+watch([dateFrom, dateTo, focus, debouncedSearch, clientIds, statusFilters, paymentMethodFilters, orderStatusFilters, viewMode, sortBy, sortOrder], () => {
   accumulatedItems.value = []
   page.value = 1
   rowSelection.value = {}
@@ -167,7 +187,7 @@ const orderFilters = computed(() => viewMode.value === 'orders'
   : { statusFilters: [] as string[], paymentMethodFilters: [] as string[], orderStatusFilters: [] as string[] })
 
 const queryKey = computed(() =>
-  `report-debtors-${viewMode.value}-${page.value}-${debouncedSearch.value}-${dateFrom.value}-${dateTo.value}-${clientIds.value.join(',')}-${orderFilters.value.statusFilters.join(',')}-${orderFilters.value.paymentMethodFilters.join(',')}-${orderFilters.value.orderStatusFilters.join(',')}-${sortBy.value}-${sortOrder.value}`
+  `report-debtors-${viewMode.value}-${page.value}-${debouncedSearch.value}-${dateFrom.value}-${dateTo.value}-${clientIds.value.join(',')}-${orderFilters.value.statusFilters.join(',')}-${orderFilters.value.paymentMethodFilters.join(',')}-${orderFilters.value.orderStatusFilters.join(',')}-${sortBy.value}-${sortOrder.value}-${focus.value}`
 )
 
 const { data, status, error, refresh } = await useAsyncData(
@@ -185,6 +205,7 @@ const { data, status, error, refresh } = await useAsyncData(
       statusFilters: orderFilters.value.statusFilters.length ? orderFilters.value.statusFilters : undefined,
       paymentMethodFilters: orderFilters.value.paymentMethodFilters.length ? orderFilters.value.paymentMethodFilters : undefined,
       orderStatusFilters: orderFilters.value.orderStatusFilters.length ? orderFilters.value.orderStatusFilters : undefined,
+      focus: focus.value || undefined,
       sortBy: sortBy.value,
       sortOrder: sortOrder.value
     }
@@ -210,6 +231,7 @@ const errorMessage = computed(() => {
 
 const hasTagFilters = computed(() =>
   clientIds.value.length > 0
+  || Boolean(focus.value)
   || orderFilters.value.statusFilters.length > 0
   || orderFilters.value.paymentMethodFilters.length > 0
   || orderFilters.value.orderStatusFilters.length > 0
@@ -219,6 +241,7 @@ const hasActiveFilters = computed(() => hasTagFilters.value || Boolean(debounced
 // Só os 4 filtros de tag; período e busca ficam (uma única requisição, pois o watch agrupa).
 function clearTagFilters() {
   clientIds.value = []
+  focus.value = ''
   if (viewMode.value !== 'orders') return
   statusFilters.value = []
   paymentMethodFilters.value = []
@@ -257,11 +280,9 @@ function loadMore() {
 
 const clientColumns = [
   { accessorKey: 'clientName', header: 'Cliente' },
-  { id: 'pending_items', header: 'Itens', enableSorting: false },
-  { accessorKey: 'earliestDue', header: 'Vencimento' },
-  { accessorKey: 'overdueAmount', header: 'Em atraso' },
-  { accessorKey: 'totalOwed', header: 'Total devido' },
-  { id: 'status_col', header: 'Status' },
+  { id: 'pending_items', header: 'Parcelas', enableSorting: false },
+  { accessorKey: 'earliestDue', header: 'Vencimento mais antigo' },
+  { accessorKey: 'totalOwed', header: 'Total em atraso' },
   { accessorKey: 'daysOverdue', header: 'Dias em atraso' },
   { id: 'actions', header: '', enableSorting: false }
 ]
@@ -346,9 +367,26 @@ function openOrderDetails(row: DebtorOrderRow) {
 }
 
 const viewItems = [
-  { label: 'Clientes', value: 'clients' as const, icon: 'i-lucide-user-round' },
-  { label: 'OS', value: 'orders' as const, icon: 'i-lucide-file-text' }
+  { label: 'Por pagamento', value: 'clients' as const, icon: 'i-lucide-credit-card' },
+  { label: 'Por OS', value: 'orders' as const, icon: 'i-lucide-file-text' }
 ]
+
+// Clique nos cards de resumo: filtra a lista (clicar de novo no mesmo card remove o filtro).
+function onSummarySelect(key: string) {
+  if (key === 'total') {
+    focus.value = ''
+    clientIds.value = []
+    return
+  }
+  if (key === 'topDebtor') {
+    const id = summary.value?.topDebtor?.clientId
+    if (!id) return
+    const same = clientIds.value.length === 1 && clientIds.value[0] === id
+    clientIds.value = same ? [] : [id]
+    return
+  }
+  focus.value = focus.value === key ? '' : key
+}
 
 function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
   if (viewMode.value === 'clients') {
@@ -390,7 +428,11 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
           :totals="totals"
           :counts="counts"
           :summary="summary"
+          :view-mode="viewMode"
+          :active-focus="focus || null"
+          :active-client-ids="clientIds"
           :loading="status === 'pending' && page === 1"
+          @select="onSummarySelect"
         />
 
         <AppDataTableInfinite

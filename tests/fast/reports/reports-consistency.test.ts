@@ -122,7 +122,8 @@ describe('R7–R12: cash (by entry date)', () => {
 
 describe('R13–R20: delinquency (debtors)', () => {
   it('R13: debtor = pending installment of B (400) + pending upfront OS of C (500)', async () => {
-    const { debtorsReport } = await get('debtors', { orderStatusFilters: ['completed'] })
+    // visão OS (ampla): a visão clients só traria parcelas já vencidas
+    const { debtorsReport } = await get('debtors', { orderStatusFilters: ['completed'], viewMode: 'orders' })
     expect(debtorsReport.totals.total).toBe(900)
     expect(debtorsReport.counts.clients).toBe(2)
   })
@@ -134,19 +135,20 @@ describe('R13–R20: delinquency (debtors)', () => {
   it('R15: partially received installment owes only the remainder', async () => {
     fake.tables.service_order_installments!.find(i => i.id === 'iB2')!.status = 'partial'
     fake.tables.financial_transactions!.push({ id: 'tp', ...base, type: 'income', status: 'paid', amount: 150, due_date: '2026-03-20', service_order_id: 'B', service_order_installment_id: 'iB2' })
-    const { debtorsReport } = await get('debtors', { orderStatusFilters: ['completed'] })
-    const b = debtorsReport.items.find((c: any) => c.clientId === 'c2')
+    const { debtorsReport } = await get('debtors', { orderStatusFilters: ['completed'], viewMode: 'orders' })
+    const b = debtorsReport.orderItems.find((c: any) => c.clientId === 'c2')
     expect(b.totalOwed).toBe(250)
   })
   it('R16: totals "vencido + a vencer" = total', async () => {
-    const { debtorsReport } = await get('debtors', { orderStatusFilters: ['completed'] })
+    const { debtorsReport } = await get('debtors', { orderStatusFilters: ['completed'], viewMode: 'orders' })
     expect(debtorsReport.totals.overdue + debtorsReport.totals.current).toBe(debtorsReport.totals.total)
   })
   it('R17: per-OS view and per-client view sum the same total', async () => {
     const byClient = (await get('debtors', { viewMode: 'clients', orderStatusFilters: ['completed'], pageSize: 100 })).debtorsReport
     const byOrder = (await get('debtors', { viewMode: 'orders', orderStatusFilters: ['completed'], pageSize: 100 })).debtorsReport
     const sumOrders = byOrder.orderItems.reduce((s: number, o: any) => s + o.totalOwed, 0)
-    expect(sumOrders).toBe(byClient.totals.total)
+    expect(sumOrders).toBe(byOrder.totals.total)
+    expect(byClient.totals.total).toBe(byOrder.totals.overdue) // visão clients = só o vencido da visão OS
   })
   it('R18: overdue uses the day (today 25/03): installment of 27/03 is "a vencer", OS of C (25/03) is not yet overdue', async () => {
     const { debtorsReport } = await get('debtors', { orderStatusFilters: ['completed'] })
@@ -213,7 +215,7 @@ describe('R21–R28: commissions in the report', () => {
 describe('Known report loose ends (KF-34 to KF-35)', () => {
   // KF-34 (CORRIGIDO): OS ABERTA com sinal pago e is_installment=false entra em "devedores" só pelo saldo, descontando o sinal.
   it('KF-34 [fixed]: debtors deduct the down payment already received from an OS without a plan yet', async () => {
-    const { debtorsReport } = await get('debtors', { orderStatusFilters: ['in_progress'] })
+    const { debtorsReport } = await get('debtors', { orderStatusFilters: ['in_progress'], viewMode: 'orders' })
     expect(debtorsReport.totals.total).toBe(300) // 400 da OS − 100 de sinal
   })
   // KF-35: dashboard mostra o mês corrente; o relatório "visão geral" nunca avisa quando o intervalo
@@ -239,7 +241,7 @@ describe('R33: golden dataset — March/2026 checked by hand (guards against sil
     expect(profitReport.currentData).toMatchObject({ revenue: 1300, costs: 210, profit: 1090 })
   })
   it('open position: debtors', async () => {
-    const { debtorsReport } = await get('debtors', { orderStatusFilters: ['completed'] })
+    const { debtorsReport } = await get('debtors', { orderStatusFilters: ['completed'], viewMode: 'orders' })
     expect(debtorsReport.totals).toMatchObject({ total: 900, overdue: 0, current: 900 })
   })
   it('commissions: paid 100, pending 30, bonus outside the total', async () => {

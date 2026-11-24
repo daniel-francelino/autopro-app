@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { useMediaQuery } from '@vueuse/core'
 import { formatDaysOverdue, percentOf } from '~/utils/report-debtors'
 
 interface Bucket { amount: number, count: number }
 interface Detail { label: string, value: string }
+
+const emit = defineEmits<{ select: [key: string] }>()
 
 const props = defineProps<{
   totals: {
@@ -16,6 +17,10 @@ const props = defineProps<{
     clients?: number
     orders?: number
   }
+  viewMode?: 'clients' | 'orders'
+  /** Card de foco ativo na lista (d1_30, d31_60, over60, oldest) e cliente filtrado (maior valor em atraso). */
+  activeFocus?: string | null
+  activeClientIds?: string[]
   summary?: {
     overdueByAge?: { d1_30?: Bucket, d31_60?: Bucket, d61_90?: Bucket, d90plus?: Bucket }
     topDebtor?: { clientId: string, clientName: string, totalOwed: number, overdueAmount: number } | null
@@ -24,8 +29,13 @@ const props = defineProps<{
   loading?: boolean
 }>()
 
-// Com mouse o detalhe abre ao passar o cursor; em tela de toque, ao tocar no card.
-const canHover = useMediaQuery('(hover: hover)')
+function isActive(key: string) {
+  const topId = props.summary?.topDebtor?.clientId
+  const clientFiltered = (props.activeClientIds?.length ?? 0) > 0
+  if (key === 'total') return !props.activeFocus && !clientFiltered
+  if (key === 'topDebtor') return Boolean(topId) && props.activeClientIds?.length === 1 && props.activeClientIds[0] === topId
+  return props.activeFocus === key
+}
 
 function formatCurrency(v: number | string) {
   return parseFloat(String(v || 0)).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
@@ -52,20 +62,31 @@ const sections = computed(() => {
       title: 'Pendências a receber',
       icon: 'i-lucide-badge-dollar-sign',
       cards: [
-        {
-          key: 'total',
-          label: 'Total a receber',
-          sub: `${plural(clients, 'cliente', 'clientes')} · ${orders} OS`,
-          value: formatCurrency(total.value),
-          icon: 'i-lucide-badge-dollar-sign',
-          color: 'text-primary',
-          details: [
-            { label: 'Em atraso', note: `${percentOf(overdue.value, total.value)}% do total`, value: formatCurrency(overdue.value) },
-            { label: 'Em dia', note: `${percentOf(current.value, total.value)}% do total`, value: formatCurrency(current.value) },
-            { label: 'Total', value: formatCurrency(total.value) }
-          ],
-          hint: 'Soma de tudo que está pendente nas parcelas e nas OS sem parcela, dentro do período e dos filtros (por cliente, o período é o vencimento; por OS, a data de conclusão da OS). Parcelas parcialmente pagas contam só o que falta. Em atraso são parcelas com vencimento anterior a hoje (classificadas por parcela, não pelo pior item do cliente); em dia vencem hoje ou depois.'
-        }
+        props.viewMode === 'orders'
+          ? {
+              key: 'total',
+              label: 'Total a receber',
+              sub: `${plural(clients, 'cliente', 'clientes')} · ${orders} OS`,
+              value: formatCurrency(total.value),
+              icon: 'i-lucide-badge-dollar-sign',
+              color: 'text-primary',
+              details: [
+                { label: 'Em atraso', note: `${percentOf(overdue.value, total.value)}% do total`, value: formatCurrency(overdue.value) },
+                { label: 'Em dia', note: `${percentOf(current.value, total.value)}% do total`, value: formatCurrency(current.value) },
+                { label: 'Total', value: formatCurrency(total.value) }
+              ] as Detail[],
+              hint: 'Tudo que está pendente nas OS (parcelas e OS sem parcela), com o período pela data de conclusão da OS. Parcelas parcialmente pagas contam só o que falta.'
+            }
+          : {
+              key: 'total',
+              label: 'Total em atraso',
+              sub: `${plural(clients, 'cliente', 'clientes')} · ${plural(orders, 'OS', 'OS')}`,
+              value: formatCurrency(overdue.value),
+              icon: 'i-lucide-triangle-alert',
+              color: 'text-error',
+              details: [] as Detail[],
+              hint: 'Parcelas lançadas que já venceram e ainda não foram pagas, no período de vencimento escolhido (sem período, todas). Parcelas parcialmente pagas contam só o que falta.'
+            }
       ]
     }
   ]
@@ -143,12 +164,22 @@ const sections = computed(() => {
         <UPopover
           v-for="card in section.cards"
           :key="card.key"
-          :mode="canHover ? 'hover' : 'click'"
+          mode="hover"
           :open-delay="150"
           :content="{ side: 'bottom' }"
           :ui="{ content: 'max-w-sm' }"
         >
-          <UCard tabindex="0" class="cursor-help" :ui="{ body: 'p-3 sm:p-4' }">
+          <UCard
+            role="button"
+            tabindex="0"
+            :aria-pressed="isActive(card.key)"
+            class="cursor-pointer transition-shadow hover:shadow-md"
+            :class="isActive(card.key) ? 'ring-2 ring-primary' : ''"
+            :ui="{ body: 'p-3 sm:p-4' }"
+            @click="emit('select', card.key)"
+            @keydown.enter.prevent="emit('select', card.key)"
+            @keydown.space.prevent="emit('select', card.key)"
+          >
             <div class="flex items-center gap-3">
               <div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-elevated">
                 <UIcon :name="card.icon" class="size-5" :class="card.color" />
@@ -185,6 +216,9 @@ const sections = computed(() => {
               </ul>
               <p class="text-xs text-muted">
                 {{ card.hint }}
+              </p>
+              <p class="text-xs font-medium text-primary">
+                Clique para filtrar a lista por este card.
               </p>
             </div>
           </template>

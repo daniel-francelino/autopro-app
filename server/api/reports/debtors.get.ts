@@ -101,6 +101,10 @@ export default defineEventHandler(async (event) => {
   const statusFilters = qArr(query.statusFilters as string | string[] | undefined)
   const paymentMethodFilters = qArr(query.paymentMethodFilters as string | string[] | undefined)
   const clientIds = qArr(query.clientIds as string | string[] | undefined)
+  // Foco vindo dos cards de resumo (faixa de atraso ou "mais antigo"): só afeta a LISTA;
+  // totais e resumo continuam sobre todas as parcelas em atraso.
+  const focusRaw = String(query.focus || '')
+  const focus = ['d1_30', 'd31_60', 'over60', 'oldest'].includes(focusRaw) ? focusRaw : null
   const orderStatusFilters = qArr(query.orderStatusFilters as string | string[] | undefined)
   const allowedOrderStatuses = orderStatusFilters.length > 0 ? orderStatusFilters : null
   // BL-23: data invalida ou "de" > "ate" => 400.
@@ -220,8 +224,13 @@ export default defineEventHandler(async (event) => {
     installmentLinesByOrderId.set(key, (installmentLinesByOrderId.get(key) || 0) + toNumber(line?.amount, 0))
   }
 
+  // Visão "Por pagamento" (clients): só parcelas lançadas e já vencidas. OS sem parcela (residual) e parcelas a vencer
+  // não entram; elas ficam na visão "Por OS".
+  const overdueInstallmentsOnly = viewMode === 'clients'
+
   // From service orders (unpaid; with a plan, only the residual not covered by its lines)
   for (const order of orders) {
+    if (overdueInstallmentsOnly) break
     if (order?.status === 'cancelled' || order?.status === 'estimate') continue
     if (normalizeReportStatus(order?.payment_status) !== 'pending') continue
     if (allowedOrderStatuses && !allowedOrderStatuses.includes(String(order?.status || ''))) continue
@@ -263,6 +272,7 @@ export default defineEventHandler(async (event) => {
     const dueDate = installment?.due_date || null
     const dueInfo = getEligibleDueInfo(dueDate, order)
     if (!dueInfo) continue
+    if (overdueInstallmentsOnly && dueInfo.status !== 'overdue') continue
 
     const received = installment.id ? (receivedByInstallmentId.get(String(installment.id)) || 0) : 0
     const amount = toNumber(installment?.amount, 0) - received
@@ -332,6 +342,32 @@ export default defineEventHandler(async (event) => {
     )
   }
 
+  // Totais, faixas e resumo usam todos os devedores filtrados (antes do foco dos cards).
+  const summaryDebtors = debtors
+  const oldestDays = summaryDebtors.reduce((m, d) => Math.max(m, ...d.pendingItems.filter(i => i.status === 'overdue').map(i => i.daysOverdue), 0), 0)
+  const ordersCountAll = new Set(summaryDebtors.flatMap(d => d.pendingItems.map(i => i.orderId || `${d.clientId}-${i.number}`))).size
+
+  const inFocus = (item: PendingItem) => {
+    if (!focus) return true
+    if (item.status !== 'overdue') return false
+    const days = item.daysOverdue
+    if (focus === 'd1_30') return days >= 1 && days <= 30
+    if (focus === 'd31_60') return days >= 31 && days <= 60
+    if (focus === 'over60') return days > 60
+    return days === oldestDays
+  }
+  if (focus) {
+    debtors = debtors.flatMap((d) => {
+      const items = d.pendingItems.filter(inFocus)
+      if (items.length === 0) return []
+      const overdueAmount = roundMoney(items.filter(i => i.status === 'overdue').reduce((sum, i) => sum + i.amount, 0))
+      const currentAmount = roundMoney(items.filter(i => i.status === 'current').reduce((sum, i) => sum + i.amount, 0))
+      const daysOverdue = Math.max(...items.map(i => i.daysOverdue))
+      const dues = items.map(i => i.dueDate).filter((x): x is string => Boolean(x)).sort()
+      return [{ ...d, pendingItems: items, totalOwed: roundMoney(overdueAmount + currentAmount), overdueAmount, currentAmount, daysOverdue, earliestDue: dues[0] ?? null, status: daysOverdue > 0 ? 'overdue' as const : 'current' as const }]
+    })
+  }
+
   const factor = sortFactor(sortOrder)
   debtors.sort((a, b) => {
     if (sortBy === 'total_owed') return (a.totalOwed - b.totalOwed) * factor
@@ -396,7 +432,7 @@ export default defineEventHandler(async (event) => {
   })
 
   // BL-12: vencido/em dia por PARCELA (item), não pelo pior item do cliente.
-  const sumByStatus = (status: 'overdue' | 'current') => debtors
+  const sumByStatus = (status: 'overdue' | 'current') => summaryDebtors
     .flatMap(d => d.pendingItems)
     .filter(item => item.status === status)
     .reduce((s, item) => s + item.amount, 0)
@@ -412,7 +448,7 @@ export default defineEventHandler(async (event) => {
 
   // Resumo aditivo (não altera totals/counts). Mesmos itens de `totals`, então a soma das faixas
   // bate com totals.overdue; qualquer diferença de centavo é absorvida na faixa 91+.
-  const allItems = debtors.flatMap(d => d.pendingItems)
+  const allItems = summaryDebtors.flatMap(d => d.pendingItems)
   const ageBuckets = {
     d1_30: { amount: 0, count: 0 },
     d31_60: { amount: 0, count: 0 },
@@ -434,7 +470,7 @@ export default defineEventHandler(async (event) => {
 
   // Maior devedor = cliente com o maior valor EM ATRASO (sem atraso => null). totalOwed segue no contrato.
   let topDebtor: { clientId: string, clientName: string, totalOwed: number, overdueAmount: number } | null = null
-  for (const d of debtors) {
+  for (const d of summaryDebtors) {
     if (d.overdueAmount <= 0) continue
     if (!topDebtor || d.overdueAmount > topDebtor.overdueAmount) topDebtor = { clientId: d.clientId, clientName: d.clientName, totalOwed: d.totalOwed, overdueAmount: d.overdueAmount }
   }
@@ -451,7 +487,7 @@ export default defineEventHandler(async (event) => {
         orderItems: viewMode === 'orders' ? (paginatedItems as DebtorOrderRow[]) : [],
         totals,
         summary,
-        counts: { clients: debtors.length, orders: orderRows.length },
+        counts: { clients: summaryDebtors.length, orders: ordersCountAll },
         pagination,
         sort: { sortBy, sortOrder }
       }

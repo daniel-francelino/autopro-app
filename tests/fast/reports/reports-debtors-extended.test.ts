@@ -24,25 +24,30 @@ beforeEach(() => {
 })
 
 describe('3.12 debtors', () => {
-  it('[ATUAL] por cliente: c2 400 (parcela a vencer), c1 500 (C não vencida), c3 400; total 1300 em 3 clientes', async () => {
+  // Visão "clients" (Por pagamento): só parcelas lançadas JÁ VENCIDAS. c2 (parcela a vencer) e c1 (OS sem parcela) saem.
+  it('[ATUAL] por cliente: só c3 (150 vencida); c2 (a vencer) e c1 (OS sem parcela) fora; total 150 em 1 cliente', async () => {
     const r = await debtors()
     const byClient = Object.fromEntries(r.items.map((i: any) => [i.clientId, i.totalOwed]))
-    expect(byClient).toEqual({ c2: 400, c1: 500, c3: 400 })
-    expect(r.totals.total).toBe(1300)
-    expect(r.counts.clients).toBe(3)
+    expect(byClient).toEqual({ c3: 150 })
+    expect(r.totals.total).toBe(150)
+    expect(r.counts.clients).toBe(1)
   })
-  it('[ATUAL] parcela cancelada (100) não conta; I tem 150 vencida + 250 a vencer', async () => {
+  it('[ATUAL] parcela cancelada (100) não conta; visão cliente traz só a vencida (150) de I; a vencer (250) fica na visão OS', async () => {
     const c3 = (await debtors()).items.find((i: any) => i.clientId === 'c3')
-    expect(c3.pendingItems.map((p: any) => [p.amount, p.status]).sort()).toEqual([[150, 'overdue'], [250, 'current']])
+    expect(c3.pendingItems.map((p: any) => [p.amount, p.status])).toEqual([[150, 'overdue']])
+    const o = (await debtors({ viewMode: 'orders' })).orderItems.find((i: any) => i.clientId === 'c3')
+    expect(o).toMatchObject({ totalOwed: 400, overdueAmount: 150, currentAmount: 250 })
   })
   it('BL-17/D5 A: parcela cancelada (100) vira total "cancelado" a parte (cliente c3, OS, resumo), sem somar na divida', async () => {
     const r = await debtors()
     expect(r.totals.cancelled).toBe(100)
-    expect(r.totals.total).toBe(1300)
+    expect(r.totals.total).toBe(150) // visão cliente: só vencido
     const c3 = r.items.find((i: any) => i.clientId === 'c3')
-    expect(c3).toMatchObject({ totalOwed: 400, cancelledAmount: 100 })
+    expect(c3).toMatchObject({ totalOwed: 150, cancelledAmount: 100 })
     expect(r.items.filter((i: any) => i.clientId !== 'c3').every((i: any) => i.cancelledAmount === 0)).toBe(true)
-    const orders = (await debtors({ viewMode: 'orders' })).orderItems
+    const ordersR = await debtors({ viewMode: 'orders' })
+    expect(ordersR.totals.total).toBe(1300) // visão OS: ampla (com a vencer e OS sem parcela)
+    const orders = ordersR.orderItems
     expect(orders.reduce((s: number, o: any) => s + o.cancelledAmount, 0)).toBe(100)
     expect(orders.filter((o: any) => o.cancelledAmount > 0).map((o: any) => o.clientId)).toEqual(['c3'])
   })
@@ -61,19 +66,22 @@ describe('3.12 debtors', () => {
   // BL-12: substitui a caracterização antiga (c3 inteiro 400 em atraso, pela pior parcela).
   it('BL-12: cliente c3 tem 150 vencido + 250 em dia (por parcela), nas visões cliente e OS', async () => {
     const c3 = (await debtors()).items.find((i: any) => i.clientId === 'c3')
-    expect(c3).toMatchObject({ totalOwed: 400, overdueAmount: 150, currentAmount: 250 })
+    expect(c3).toMatchObject({ totalOwed: 150, overdueAmount: 150, currentAmount: 0 }) // visão cliente: só vencido
     const orders = (await debtors({ viewMode: 'orders' })).orderItems
+    expect(orders.find((o: any) => o.clientId === 'c3')).toMatchObject({ totalOwed: 400, overdueAmount: 150, currentAmount: 250 })
     expect(orders.reduce((s: number, o: any) => s + o.overdueAmount, 0)).toBe(150)
     expect(orders.reduce((s: number, o: any) => s + o.currentAmount, 0)).toBe(1150)
   })
-  it('[ATUAL] vencido + a vencer = total (visão cliente e OS somam o mesmo total)', async () => {
+  it('[ATUAL] vencido + a vencer = total; visão cliente = só o vencido; visão OS soma o total amplo', async () => {
     const byClient = await debtors({ viewMode: 'clients' })
     const byOrder = await debtors({ viewMode: 'orders' })
     expect(byClient.totals.overdue + byClient.totals.current).toBe(byClient.totals.total)
-    expect(byOrder.orderItems.reduce((s: number, o: any) => s + o.totalOwed, 0)).toBe(byClient.totals.total)
+    expect(byOrder.totals.overdue + byOrder.totals.current).toBe(byOrder.totals.total)
+    expect(byOrder.orderItems.reduce((s: number, o: any) => s + o.totalOwed, 0)).toBe(byOrder.totals.total)
+    expect(byClient.totals.total).toBe(byOrder.totals.overdue) // clients = exatamente o vencido da visão OS
   })
-  it('[BL-12] classificação por parcela: vencido 150, em dia 1150', async () => {
-    expect((await debtors()).totals).toMatchObject({ overdue: 150, current: 1150 })
+  it('[BL-12] classificação por parcela (visão OS, ampla): vencido 150, em dia 1150', async () => {
+    expect((await debtors({ viewMode: 'orders' })).totals).toMatchObject({ overdue: 150, current: 1150 })
   })
   it('[ATUAL] org B (OS X 123456 pendente) e starter (403)', async () => {
     expect(JSON.stringify(await debtors())).not.toMatch(/123456|Cliente B/)
@@ -91,27 +99,98 @@ describe('3.12 debtors', () => {
       { id: 'z1', ...org, service_order_id: 'Z1', kind: 'installment', installment_number: 1, amount: 100, status: 'pending', due_date: '2026-03-24' },
       { id: 'z2', ...org, service_order_id: 'Z1', kind: 'installment', installment_number: 2, amount: 200, status: 'pending', due_date: '2026-03-25' }
     )
-    const c9 = (await debtors({ clientIds: ['c9'] })).items[0]
-    expect(c9).toMatchObject({ overdueAmount: 100, currentAmount: 200 })
+    // visão OS (ampla) enxerga as duas parcelas; visão cliente só a vencida (03-24)
+    const o9 = (await debtors({ clientIds: ['c9'], viewMode: 'orders' })).orderItems[0]
+    expect(o9).toMatchObject({ overdueAmount: 100, currentAmount: 200 })
+    expect((await debtors({ clientIds: ['c9'] })).items[0]).toMatchObject({ totalOwed: 100, overdueAmount: 100, currentAmount: 0 })
   })
 })
 
 describe('3.12 debtors: base do período por visão', () => {
-  it('cliente = vigência (vencimento); OS = data de conclusão. Mesma OS, mesmo período (março)', async () => {
+  it('cliente = vigência (vencimento); OS = data de conclusão. Mesma OS vencida, períodos distintos', async () => {
     const org = { organization_id: 'org-a', deleted_at: null }
     fake.tables.clients!.push({ id: 'c8', ...org, name: 'Periodo', created_at: '2026-03-02T10:00:00Z' })
-    fake.tables.service_orders!.push({ id: 'P1', ...org, client_id: 'c8', number: '80', status: 'completed', entry_date: '2026-02-20', completion_date: '2026-03-10', total_amount: 100, total_cost_amount: 0, commission_amount: 0, payment_status: 'pending', payment_method: 'pix', is_installment: true, items: [] })
+    // concluída em fevereiro, parcela vencida em 03-20 (já vencida hoje, 03-25)
+    fake.tables.service_orders!.push({ id: 'P1', ...org, client_id: 'c8', number: '80', status: 'completed', entry_date: '2026-02-05', completion_date: '2026-02-10', total_amount: 100, total_cost_amount: 0, commission_amount: 0, payment_status: 'pending', payment_method: 'pix', is_installment: true, items: [] })
     fake.tables.service_order_installments!.push(
-      { id: 'p1', ...org, service_order_id: 'P1', kind: 'installment', installment_number: 1, amount: 100, status: 'pending', due_date: '2026-04-20' }
+      { id: 'p1', ...org, service_order_id: 'P1', kind: 'installment', installment_number: 1, amount: 100, status: 'pending', due_date: '2026-03-20' }
     )
-    const period = { clientIds: ['c8'], dateFrom: '2026-03-01', dateTo: '2026-03-31' }
-    expect((await debtors({ ...period, viewMode: 'clients' })).items).toHaveLength(0) // vence em abril: fora
-    const orders = (await debtors({ ...period, viewMode: 'orders' })).orderItems
-    expect(orders).toHaveLength(1) // concluída em março: dentro
-    expect(orders[0]).toMatchObject({ orderNumber: '80', totalOwed: 100, status: 'current' }) // status segue o vencimento
-    const out = { clientIds: ['c8'], dateFrom: '2026-04-01', dateTo: '2026-04-30' }
-    expect((await debtors({ ...out, viewMode: 'clients' })).items).toHaveLength(1)
-    expect((await debtors({ ...out, viewMode: 'orders' })).orderItems).toHaveLength(0)
+    const march = { clientIds: ['c8'], dateFrom: '2026-03-01', dateTo: '2026-03-31' }
+    expect((await debtors({ ...march, viewMode: 'clients' })).items).toHaveLength(1) // vence em março: dentro
+    expect((await debtors({ ...march, viewMode: 'orders' })).orderItems).toHaveLength(0) // concluída em fevereiro: fora
+    const feb = { clientIds: ['c8'], dateFrom: '2026-02-01', dateTo: '2026-02-28' }
+    expect((await debtors({ ...feb, viewMode: 'clients' })).items).toHaveLength(0)
+    const orders = (await debtors({ ...feb, viewMode: 'orders' })).orderItems
+    expect(orders).toHaveLength(1)
+    expect(orders[0]).toMatchObject({ orderNumber: '80', totalOwed: 100, status: 'overdue' }) // status segue o vencimento
+  })
+})
+
+describe('3.12 debtors: regra da visão clients (somente parcelas vencidas)', () => {
+  const org = { organization_id: 'org-a', deleted_at: null }
+  // Q1: parcela vencida parcial (100, recebido 30 => saldo 70) + parcela a vencer (200). Q2: OS sem parcela (residual 500).
+  const seedScenario = () => {
+    const t = fake.tables
+    t.clients!.push({ id: 'c7', ...org, name: 'Regra', created_at: '2026-03-02T10:00:00Z' })
+    t.service_orders!.push(
+      { id: 'Q1', ...org, client_id: 'c7', number: '70', status: 'completed', entry_date: '2026-03-01', completion_date: '2026-03-01', total_amount: 300, total_cost_amount: 0, commission_amount: 0, payment_status: 'partial', payment_method: 'pix', is_installment: true, items: [] },
+      { id: 'Q2', ...org, client_id: 'c7', number: '71', status: 'completed', entry_date: '2026-03-02', completion_date: '2026-03-02', total_amount: 500, total_cost_amount: 0, commission_amount: 0, payment_status: 'pending', payment_method: 'pix', is_installment: false, items: [] }
+    )
+    t.service_order_installments!.push(
+      { id: 'q1', ...org, service_order_id: 'Q1', kind: 'installment', installment_number: 1, amount: 100, status: 'partial', due_date: '2026-03-10' },
+      { id: 'q2', ...org, service_order_id: 'Q1', kind: 'installment', installment_number: 2, amount: 200, status: 'pending', due_date: '2026-04-10' }
+    )
+    t.financial_transactions!.push({ id: 'tq1', ...org, type: 'income', status: 'paid', amount: 30, due_date: '2026-03-10', service_order_id: 'Q1', service_order_installment_id: 'q1' })
+  }
+  it('visão clients exclui parcela a vencer e OS sem parcela; inclui vencida parcial só pelo saldo', async () => {
+    seedScenario()
+    const r = await debtors({ clientIds: ['c7'], viewMode: 'clients' })
+    expect(r.items).toHaveLength(1)
+    expect(r.items[0].pendingItems.map((p: any) => [p.orderNumber, p.amount, p.status])).toEqual([['70', 70, 'overdue']])
+    expect(r.items[0]).toMatchObject({ totalOwed: 70, overdueAmount: 70, currentAmount: 0 })
+    expect(r.totals).toMatchObject({ total: 70, overdue: 70, current: 0 })
+  })
+  it('mesmo cenário na visão orders inclui a parcela a vencer e a OS sem parcela', async () => {
+    seedScenario()
+    const r = await debtors({ clientIds: ['c7'], viewMode: 'orders' })
+    const byNum = Object.fromEntries(r.orderItems.map((o: any) => [o.orderNumber, o]))
+    expect(byNum['70']).toMatchObject({ totalOwed: 270, overdueAmount: 70, currentAmount: 200 })
+    expect(byNum['71']).toMatchObject({ totalOwed: 500 })
+    expect(r.totals.total).toBe(770)
+  })
+  it('sem dateFrom/dateTo, dívida vencida antiga aparece na visão clients', async () => {
+    const t = fake.tables
+    t.clients!.push({ id: 'c6', ...org, name: 'Antigo', created_at: '2025-01-02T10:00:00Z' })
+    t.service_orders!.push({ id: 'Q3', ...org, client_id: 'c6', number: '60', status: 'completed', entry_date: '2025-01-05', completion_date: '2025-01-05', total_amount: 80, total_cost_amount: 0, commission_amount: 0, payment_status: 'pending', payment_method: 'pix', is_installment: true, items: [] })
+    t.service_order_installments!.push({ id: 'q3', ...org, service_order_id: 'Q3', kind: 'installment', installment_number: 1, amount: 80, status: 'overdue', due_date: '2025-01-20' })
+    // withRange=false: sem dateFrom/dateTo, sem corte de período
+    const r = (await getData('debtors', { orderStatusFilters: DONE, pageSize: 100, clientIds: ['c6'], viewMode: 'clients' }, false)).debtorsReport
+    expect(r.items).toHaveLength(1)
+    expect(r.items[0]).toMatchObject({ totalOwed: 80, overdueAmount: 80 })
+    expect(r.summary.oldestOverdueDays).toBeGreaterThan(365)
+  })
+})
+
+describe('3.12 debtors: foco dos cards (focus)', () => {
+  it('focus filtra só a lista; totais, faixas e contagens ficam sobre todas as parcelas em atraso', async () => {
+    const base = await debtors()
+    const buckets = base.summary.overdueByAge as Record<string, { count: number }>
+    const withData = (['d1_30', 'd31_60'] as const).find(k => buckets[k]!.count > 0)!
+    const empty = (['d1_30', 'd31_60'] as const).find(k => buckets[k]!.count === 0)
+    const focused = await debtors({ focus: withData })
+    expect(focused.items.length).toBeGreaterThan(0)
+    expect(focused.totals).toEqual(base.totals)
+    expect(focused.summary.overdueByAge).toEqual(base.summary.overdueByAge)
+    expect(focused.counts).toEqual(base.counts)
+    if (empty) {
+      const none = await debtors({ focus: empty })
+      expect(none.items).toHaveLength(0)
+      expect(none.totals).toEqual(base.totals)
+    }
+    const oldest = await debtors({ focus: 'oldest' })
+    expect(oldest.items.every((i: { daysOverdue: number }) => i.daysOverdue === base.summary.oldestOverdueDays)).toBe(true)
+    // foco inválido é ignorado
+    expect((await debtors({ focus: 'xyz' })).items).toHaveLength(base.items.length)
   })
 })
 
@@ -124,10 +203,10 @@ describe('3.12 debtors: summary aditivo e sortBy=overdue_amount', () => {
     expect(b.d1_30.count + b.d31_60.count + b.d61_90.count + b.d90plus.count).toBeGreaterThan(0)
     expect(r.summary.oldestOverdueDays).toBeGreaterThan(0)
     // contrato antigo intacto
-    expect(r.totals).toMatchObject({ total: 1300, overdue: 150, current: 1150, cancelled: 100 })
+    expect(r.totals).toMatchObject({ total: 150, overdue: 150, current: 0, cancelled: 100 }) // visão cliente: só vencido
   })
   it('topDebtor = cliente com maior valor EM ATRASO (não o maior total) e respeita clientIds', async () => {
-    expect((await debtors()).summary.topDebtor).toMatchObject({ clientId: 'c3', totalOwed: 400, overdueAmount: 150 })
+    expect((await debtors()).summary.topDebtor).toMatchObject({ clientId: 'c3', totalOwed: 150, overdueAmount: 150 })
     expect((await debtors({ clientIds: 'c3' })).summary.topDebtor).toMatchObject({ clientId: 'c3', overdueAmount: 150 })
     expect((await debtors({ clientIds: 'c1' })).summary.topDebtor).toBeNull() // c1 deve 500, nada vencido
   })
@@ -168,9 +247,10 @@ describe('F6 (onda 1): arredondamento monetário em devedores', () => {
     )
     const r = await debtors({ clientIds: ['c9'] })
     const c = r.items[0]
-    expect(c.pendingItems.map((p: any) => p.amount)).toEqual([33.23, 33.13, 33.34])
-    expect(c).toMatchObject({ totalOwed: 99.7, overdueAmount: 66.36, currentAmount: 33.34 })
-    expect(r.totals).toEqual({ total: 99.7, overdue: 66.36, current: 33.34, cancelled: 0 })
+    // visão cliente: só as vencidas (33,33-0,10 e 33,33-0,20); a 3ª (03-30) ainda não venceu
+    expect(c.pendingItems.map((p: any) => p.amount)).toEqual([33.23, 33.13])
+    expect(c).toMatchObject({ totalOwed: 66.36, overdueAmount: 66.36, currentAmount: 0 })
+    expect(r.totals).toEqual({ total: 66.36, overdue: 66.36, current: 0, cancelled: 0 })
     expect(r.totals.total).toBe(Math.round((r.totals.overdue + r.totals.current) * 100) / 100)
     const o = (await debtors({ clientIds: ['c9'], viewMode: 'orders' })).orderItems[0]
     expect(o).toMatchObject({ totalOwed: 99.7, overdueAmount: 66.36, currentAmount: 33.34 })
