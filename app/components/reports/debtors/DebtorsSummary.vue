@@ -17,7 +17,7 @@ const props = defineProps<{
     clients?: number
     orders?: number
   }
-  viewMode?: 'clients' | 'orders'
+  viewMode?: 'clients' | 'orders' | 'custom'
   /** Card de foco ativo na lista (d1_30, d31_60, over60, oldest) e cliente filtrado (maior valor em atraso). */
   activeFocus?: string | null
   activeClientIds?: string[]
@@ -26,7 +26,7 @@ const props = defineProps<{
     topDebtor?: { clientId: string, clientName: string, totalOwed: number, overdueAmount: number } | null
     oldestOverdueDays?: number
     received?: { amount: number, count: number, orders: number }
-    byKind?: { launched?: Bucket, notLaunched?: Bucket, planResidual?: Bucket }
+    byKind?: Record<'launched' | 'notLaunched' | 'planResidual', (Bucket & { overdue?: number, current?: number }) | undefined>
   } | null
   loading?: boolean
 }>()
@@ -47,10 +47,64 @@ function formatCurrency(v: number | string) {
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 const roundCents = (v: number) => Math.round(v * 100) / 100
-const total = computed(() => props.totals.total ?? 0)
 const overdue = computed(() => props.totals.overdue ?? 0)
 
+// Detalhe do card: quanto do valor está em dia e quanto está em atraso.
+function kindDetails(kind?: (Bucket & { overdue?: number, current?: number }) | null): Detail[] {
+  const amount = kind?.amount ?? 0
+  return [
+    { label: 'Em dia', note: `${percentOf(kind?.current ?? 0, amount)}%`, value: formatCurrency(kind?.current ?? 0) },
+    { label: 'Em atraso', note: `${percentOf(kind?.overdue ?? 0, amount)}%`, value: formatCurrency(kind?.overdue ?? 0) }
+  ]
+}
+
+// Aba Personalizado: só Total a receber, Em atraso e Em dia (sem faixas de atraso nem prioridade de cobrança).
+const customSections = computed(() => {
+  const total = props.totals.total ?? 0
+  const current = props.totals.current ?? 0
+  const clients = props.counts.clients ?? 0
+  const orders = props.counts.orders ?? 0
+  return [{
+    key: 'receivable',
+    title: 'Pendências a receber',
+    icon: 'i-lucide-badge-dollar-sign',
+    cards: [
+      {
+        key: 'total',
+        label: 'Total a receber',
+        sub: `${plural(clients, 'cliente', 'clientes')} · ${plural(orders, 'OS', 'OS')}`,
+        value: formatCurrency(total),
+        icon: 'i-lucide-wallet',
+        color: 'text-primary',
+        details: [] as Detail[],
+        hint: 'Soma das parcelas lançadas pendentes (vencidas e a vencer) e das OS sem parcela, dentro dos filtros atuais. Parcelas parcialmente pagas contam só o que falta.'
+      },
+      {
+        key: 'overdue',
+        label: 'Em atraso',
+        sub: `${percentOf(overdue.value, total)}% do total`,
+        value: formatCurrency(overdue.value),
+        icon: 'i-lucide-triangle-alert',
+        color: 'text-error',
+        details: [] as Detail[],
+        hint: 'Parte do total cujo vencimento já passou.'
+      },
+      {
+        key: 'current',
+        label: 'Em dia',
+        sub: `${percentOf(current, total)}% do total`,
+        value: formatCurrency(current),
+        icon: 'i-lucide-calendar-check-2',
+        color: 'text-success',
+        details: [] as Detail[],
+        hint: 'Parte do total que ainda não venceu (vence hoje ou depois).'
+      }
+    ]
+  }]
+})
+
 const sections = computed(() => {
+  if (props.viewMode === 'custom') return customSections.value
   const clients = props.counts.clients ?? 0
   const orders = props.counts.orders ?? 0
   const result: Array<{
@@ -83,7 +137,7 @@ const sections = computed(() => {
                 value: formatCurrency(props.summary?.byKind?.launched?.amount ?? 0),
                 icon: 'i-lucide-receipt-text',
                 color: 'text-primary',
-                details: [] as Detail[],
+                details: kindDetails(props.summary?.byKind?.launched),
                 hint: 'Parcelas já lançadas das OS concluídas no período e ainda não pagas (em dia + em atraso). Parcelas parcialmente pagas contam só o que falta.'
               },
               {
@@ -93,18 +147,8 @@ const sections = computed(() => {
                 value: formatCurrency(props.summary?.byKind?.notLaunched?.amount ?? 0),
                 icon: 'i-lucide-file-question',
                 color: 'text-warning',
-                details: [] as Detail[],
+                details: kindDetails(props.summary?.byKind?.notLaunched),
                 hint: 'OS concluídas no período que não têm nenhuma parcela lançada. Vencimento pelo prazo de pagamento da OS, ou pela entrada se não houver.'
-              },
-              {
-                key: 'overdue',
-                label: 'Em atraso',
-                sub: `${percentOf(overdue.value, total.value)}% do pendente`,
-                value: formatCurrency(overdue.value),
-                icon: 'i-lucide-triangle-alert',
-                color: 'text-error',
-                details: [] as Detail[],
-                hint: 'Pendente dessas OS com vencimento anterior a hoje. A classificação é por parcela.'
               }
             ]
           : [

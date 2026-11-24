@@ -16,6 +16,7 @@ export interface DebtorPendingItem {
   type: string
   id: string
   orderId?: string | null
+  orderNumber?: string | null
   number: string
   installmentLabel?: string | null
   amount: number

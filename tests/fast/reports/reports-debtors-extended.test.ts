@@ -195,6 +195,7 @@ describe('3.12 debtors: lançado x não lançado (visão por conclusão da OS)',
     const { launched, notLaunched, planResidual } = r.summary.byKind
     expect(Math.round((launched.amount + notLaunched.amount + planResidual.amount) * 100) / 100).toBe(r.totals.total)
     expect(launched.count + notLaunched.count).toBeGreaterThan(0)
+    for (const k of [launched, notLaunched, planResidual]) expect(Math.round((k.overdue + k.current) * 100) / 100).toBe(k.amount) // em dia + em atraso = valor do card
     const onlyLaunched = (await getData('debtors', { orderStatusFilters: DONE, pageSize: 100, viewMode: 'orders', focus: 'launched' })).debtorsReport
     expect(onlyLaunched.orderItems.every((o: { pendingItems: Array<{ type: string }> }) => o.pendingItems.every(i => i.type === 'installment'))).toBe(true)
     const onlyNot = (await getData('debtors', { orderStatusFilters: DONE, pageSize: 100, viewMode: 'orders', focus: 'notLaunched' })).debtorsReport
@@ -220,6 +221,19 @@ describe('3.12 debtors: recebido das OS concluídas (visão por conclusão)', ()
     const r = (await getData('debtors', { orderStatusFilters: DONE, pageSize: 100, ...q })).debtorsReport
     expect(r.summary.received).toMatchObject({ amount: 300, count: 1, orders: 1 }) // R1 (concluída em março), qualquer data de pagamento; R2 fora do período
     expect(r.totals.total).toBe(0) // quitada: sem pendência, mas entra no recebido
+    // Mesma regra do "Já recebido" da Visão geral: via parcela, OS 'paid' sem transação (legado) conta o total, e nunca passa do total da OS.
+    fake.tables.service_orders!.push(
+      { id: 'R3', ...org, client_id: 'c6r', number: '62', status: 'completed', entry_date: '2026-03-02', completion_date: '2026-03-15', total_amount: 400, total_cost_amount: 0, commission_amount: 0, payment_status: 'partial', payment_method: 'pix', is_installment: true, items: [] },
+      { id: 'R4', ...org, client_id: 'c6r', number: '63', status: 'completed', entry_date: '2026-03-03', completion_date: '2026-03-16', total_amount: 250, total_cost_amount: 0, commission_amount: 0, payment_status: 'paid', payment_method: 'cash', is_installment: false, items: [] },
+      { id: 'R5', ...org, client_id: 'c6r', number: '64', status: 'completed', entry_date: '2026-03-04', completion_date: '2026-03-17', total_amount: 100, total_cost_amount: 0, commission_amount: 0, payment_status: 'pending', payment_method: 'pix', is_installment: false, items: [] }
+    )
+    fake.tables.service_order_installments!.push({ id: 'ri1', ...org, service_order_id: 'R3', kind: 'installment', installment_number: 1, amount: 400, status: 'partial', due_date: '2026-04-10' })
+    fake.tables.financial_transactions!.push(
+      { id: 'rt4', ...org, type: 'income', status: 'paid', amount: 150, service_order_installment_id: 'ri1', payment_date: '2026-03-20' }, // só pela parcela
+      { id: 'rt5', ...org, type: 'income', status: 'paid', amount: 500, service_order_id: 'R5', payment_date: '2026-03-20' } // acima do total (100): limita
+    )
+    const r2 = (await getData('debtors', { orderStatusFilters: DONE, pageSize: 100, ...q })).debtorsReport
+    expect(r2.summary.received).toMatchObject({ amount: 300 + 150 + 250 + 100, count: 4, orders: 4 })
     const clients = (await getData('debtors', { orderStatusFilters: DONE, pageSize: 100, ...q, viewMode: 'clients' })).debtorsReport
     expect(clients.summary.received).toMatchObject({ amount: 0, count: 0 }) // só na visão por conclusão
   })
@@ -308,5 +322,66 @@ describe('F6 (onda 1): arredondamento monetário em devedores', () => {
     expect(r.totals.total).toBe(Math.round((r.totals.overdue + r.totals.current) * 100) / 100)
     const o = (await debtors({ clientIds: ['c9'], viewMode: 'orders' })).orderItems[0]
     expect(o).toMatchObject({ totalOwed: 99.7, overdueAmount: 66.36, currentAmount: 33.34 })
+  })
+})
+
+describe('3.12 debtors: visão custom (Personalizado)', () => {
+  const custom = (q: Record<string, unknown> = {}) => debtors({ viewMode: 'custom', orderStatusFilters: [], ...q })
+  const orders = (q: Record<string, unknown> = {}) => debtors({ viewMode: 'orders', ...q })
+
+  it('lista por cliente (items), inclui parcela a vencer e OS sem parcela; orderItems vazio', async () => {
+    const r = await custom({ orderStatusFilters: DONE })
+    expect(r.orderItems).toEqual([])
+    const ids = r.items.map((i: any) => i.clientId)
+    expect(ids).toEqual(expect.arrayContaining(['c1', 'c2', 'c3']))
+    const kinds = r.items.flatMap((i: any) => i.pendingItems.map((p: any) => p.type))
+    expect(kinds).toEqual(expect.arrayContaining(['order', 'installment']))
+    const c3 = r.items.find((i: any) => i.clientId === 'c3')
+    expect(c3).toMatchObject({ totalOwed: 400, overdueAmount: 150, currentAmount: 250 })
+  })
+  it('com status da OS concluídas, bate com a visão por OS; totals.total = overdue + current', async () => {
+    const r = await custom({ orderStatusFilters: DONE })
+    const o = await orders()
+    expect(r.totals).toMatchObject({ total: o.totals.total, overdue: o.totals.overdue, current: o.totals.current })
+    expect(Math.round((r.totals.overdue + r.totals.current) * 100) / 100).toBe(r.totals.total)
+  })
+  it('status da OS livre: sem filtro inclui OS em andamento (F 400); filtro in_progress restringe a ela', async () => {
+    const all = await custom()
+    const done = await custom({ orderStatusFilters: DONE })
+    expect(all.totals.total).toBeGreaterThan(done.totals.total)
+    const only = await custom({ orderStatusFilters: ['in_progress'] })
+    const statuses = new Set(only.items.flatMap((i: any) => i.pendingItems.map((p: any) => p.orderStatus)))
+    expect([...statuses]).toEqual(['in_progress'])
+    expect(only.totals.total).toBeCloseTo(all.totals.total - done.totals.total, 2)
+  })
+  it('período pelo vencimento (não pela conclusão); sem período = sem corte', async () => {
+    const org = { organization_id: 'org-a', deleted_at: null }
+    fake.tables.clients!.push({ id: 'c8', ...org, name: 'Periodo', created_at: '2026-03-02T10:00:00Z' })
+    fake.tables.service_orders!.push({ id: 'P1', ...org, client_id: 'c8', number: '80', status: 'completed', entry_date: '2026-02-05', completion_date: '2026-02-10', total_amount: 100, total_cost_amount: 0, commission_amount: 0, payment_status: 'pending', payment_method: 'pix', is_installment: true, items: [] })
+    fake.tables.service_order_installments!.push({ id: 'p1', ...org, service_order_id: 'P1', kind: 'installment', installment_number: 1, amount: 100, status: 'pending', due_date: '2026-03-20' })
+    expect((await custom({ clientIds: ['c8'] })).items).toHaveLength(1)
+    expect((await custom({ clientIds: ['c8'], dateFrom: '2026-03-01', dateTo: '2026-03-31' })).items).toHaveLength(1)
+    expect((await custom({ clientIds: ['c8'], dateFrom: '2026-02-01', dateTo: '2026-02-28' })).items).toHaveLength(0)
+  })
+  it('statusFilters, paymentMethodFilters e clientIds', async () => {
+    const base = await custom({ orderStatusFilters: DONE })
+    const overdueOnly = await custom({ orderStatusFilters: DONE, statusFilters: ['overdue'] })
+    expect(overdueOnly.totals).toMatchObject({ total: base.totals.overdue, overdue: base.totals.overdue, current: 0 })
+    const currentOnly = await custom({ orderStatusFilters: DONE, statusFilters: ['current'] })
+    expect(currentOnly.totals).toMatchObject({ total: base.totals.current, overdue: 0 })
+    const pix = await custom({ orderStatusFilters: DONE, paymentMethodFilters: ['pix'] })
+    expect(pix.items.flatMap((i: any) => i.pendingItems).every((p: any) => p.paymentMethod === 'pix')).toBe(true)
+    const c3 = await custom({ orderStatusFilters: DONE, clientIds: ['c3'] })
+    expect(c3.items.map((i: any) => i.clientId)).toEqual(['c3'])
+    expect(c3.totals.total).toBe(400)
+  })
+  it('focus overdue/current filtra a lista; totais seguem sobre tudo', async () => {
+    const base = await custom({ orderStatusFilters: DONE })
+    const ov = await custom({ orderStatusFilters: DONE, focus: 'overdue' })
+    expect(ov.items.flatMap((i: any) => i.pendingItems).every((p: any) => p.status === 'overdue')).toBe(true)
+    expect(ov.totals).toEqual(base.totals)
+    const cur = await custom({ orderStatusFilters: DONE, focus: 'current' })
+    expect(cur.items.flatMap((i: any) => i.pendingItems).every((p: any) => p.status === 'current')).toBe(true)
+    expect(cur.items.find((i: any) => i.clientId === 'c3')).toMatchObject({ totalOwed: 250, overdueAmount: 0 })
   })
 })

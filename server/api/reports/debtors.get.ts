@@ -95,7 +95,8 @@ export default defineEventHandler(async (event) => {
 
   const query = getQuery(event)
 
-  const viewMode = query.viewMode === 'orders' ? 'orders' : 'clients'
+  // 'custom' = visão por cliente ampla (vencidas e a vencer, OS sem parcela, status da OS livre); 'clients' = só parcelas vencidas.
+  const viewMode: 'orders' | 'clients' | 'custom' = query.viewMode === 'orders' ? 'orders' : query.viewMode === 'custom' ? 'custom' : 'clients'
   const sortBy = ['client_name', 'total_owed', 'days_overdue', 'earliest_due', 'status', 'order_number', 'overdue_amount'].includes(query.sortBy as string) ? String(query.sortBy) : 'earliest_due'
   const sortOrder: 'asc' | 'desc' = query.sortOrder === 'asc' ? 'asc' : 'desc'
   const page = Math.max(1, Math.floor(toNumber(query.page, 1)))
@@ -486,35 +487,48 @@ export default defineEventHandler(async (event) => {
     if (!topDebtor || d.overdueAmount > topDebtor.overdueAmount) topDebtor = { clientId: d.clientId, clientName: d.clientName, totalOwed: d.totalOwed, overdueAmount: d.overdueAmount }
   }
   // Lançado = parcelas já lançadas (service_order_installments); não lançado = OS concluída SEM parcela.
+  const emptyKind = () => ({ amount: 0, count: 0, overdue: 0, current: 0 })
   const byKind = {
-    launched: { amount: 0, count: 0 },
-    notLaunched: { amount: 0, count: 0 },
+    launched: emptyKind(),
+    notLaunched: emptyKind(),
     // Saldo de OS que tem parcelas mas não cobrem o total: segue nos totais, fora dos dois cards.
-    planResidual: { amount: 0, count: 0 }
+    planResidual: emptyKind()
   }
   for (const item of allItems) {
     const kind = item.type === 'installment' ? byKind.launched : item.planResidual ? byKind.planResidual : byKind.notLaunched
     kind.amount += item.amount
     kind.count += 1
+    if (item.status === 'overdue') kind.overdue += item.amount
+    else kind.current += item.amount
   }
-  byKind.launched.amount = roundMoney(byKind.launched.amount)
-  byKind.notLaunched.amount = roundMoney(byKind.notLaunched.amount)
-  byKind.planResidual.amount = roundMoney(byKind.planResidual.amount)
-  // Recebido das OS concluídas no período (visão por conclusão): receitas pagas ligadas a essas OS,
-  // tenham ou não pendência hoje. Respeita cliente, busca e status da OS; a forma de pagamento não se aplica.
+  for (const kind of Object.values(byKind)) {
+    kind.amount = roundMoney(kind.amount)
+    kind.overdue = roundMoney(kind.overdue)
+    kind.current = roundMoney(kind.current)
+  }
+
+  // Recebido das OS concluídas no período (visão por conclusão), com a MESMA regra do "Já recebido" da Visão geral
+  // (RPC report_overview_payments): recebimentos ligados à OS direto ou pela parcela; OS com payment_status 'paid'
+  // conta o total (legado sem transação); nunca acima do total da OS. Tenham ou não pendência hoje.
+  // Respeita cliente, busca e status da OS; a forma de pagamento não se aplica. Sem filtro de cliente/busca, OS sem cliente entram (como na Visão geral).
   const received = { amount: 0, count: 0, orders: 0 }
   if (viewMode === 'orders') {
+    const orderIdByInstallmentId = new Map<string, string>()
+    for (const line of installments) {
+      if (line.id && line.service_order_id) orderIdByInstallmentId.set(String(line.id), String(line.service_order_id))
+    }
     const receivedByOrderId = new Map<string, number>()
     for (const tx of receivedTransactions) {
-      if (!tx.service_order_id) continue
-      const key = String(tx.service_order_id)
-      receivedByOrderId.set(key, (receivedByOrderId.get(key) || 0) + toNumber(tx.amount, 0))
+      const orderId = tx.service_order_id
+        ? String(tx.service_order_id)
+        : (tx.service_order_installment_id ? orderIdByInstallmentId.get(String(tx.service_order_installment_id)) : undefined)
+      if (!orderId) continue
+      receivedByOrderId.set(orderId, (receivedByOrderId.get(orderId) || 0) + toNumber(tx.amount, 0))
     }
     for (const order of orders) {
       if (order?.status === 'cancelled' || order?.status === 'estimate') continue
       if (allowedOrderStatuses && !allowedOrderStatuses.includes(String(order?.status || ''))) continue
       const clientId = String(order?.client_id || '')
-      if (!clientId) continue
       if (clientIds.length > 0 && !clientIds.includes(clientId)) continue
       const periodKey = dayKeyBRT(order?.completion_date || order?.entry_date)
       if (!periodKey) continue
@@ -528,7 +542,9 @@ export default defineEventHandler(async (event) => {
         if (!hit) continue
       }
       received.orders += 1
-      const value = receivedByOrderId.get(String(order.id)) || 0
+      const orderTotal = toNumber(order?.total_amount, 0)
+      const isPaidOrder = String(order?.payment_status || '').trim().toLowerCase() === 'paid'
+      const value = isPaidOrder ? orderTotal : Math.min(orderTotal, receivedByOrderId.get(String(order.id)) || 0)
       if (value > 0) {
         received.amount += value
         received.count += 1
@@ -545,7 +561,7 @@ export default defineEventHandler(async (event) => {
     data: {
       debtorsReport: {
         filters: { availableClients },
-        items: viewMode === 'clients' ? (paginatedItems as DebtorClientRow[]) : [],
+        items: viewMode !== 'orders' ? (paginatedItems as DebtorClientRow[]) : [],
         orderItems: viewMode === 'orders' ? (paginatedItems as DebtorOrderRow[]) : [],
         totals,
         summary,

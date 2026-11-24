@@ -7,7 +7,13 @@ import {
   debtorStatusColor,
   debtorStatusIcon,
   formatDaysOverdue,
-  formatDebtorStatusLabel
+  formatDebtorStatusLabel,
+  formatOrderStatusLabel,
+  formatPaymentMethodLabel,
+  orderStatusColor,
+  orderStatusIcon,
+  paymentMethodColor,
+  paymentMethodIcon
 } from '~/utils/report-debtors'
 
 interface DebtorClient {
@@ -58,7 +64,7 @@ interface DebtorsSummaryData {
   overdueByAge?: Record<'d1_30' | 'd31_60' | 'd61_90' | 'd90plus', { amount: number, count: number }>
   topDebtor?: { clientId: string, clientName: string, totalOwed: number, overdueAmount: number } | null
   oldestOverdueDays?: number
-  byKind?: Record<'launched' | 'notLaunched' | 'planResidual', { amount: number, count: number }>
+  byKind?: Record<'launched' | 'notLaunched' | 'planResidual', { amount: number, count: number, overdue: number, current: number }>
   received?: { amount: number, count: number, orders: number }
 }
 
@@ -95,26 +101,31 @@ useSeoMeta({ title: 'Relatório de Devedores' })
 const requestFetch = useRequestFetch()
 const requestHeaders = import.meta.server ? useRequestHeaders(['cookie']) : undefined
 
-const { dateFrom: orderDateFrom, dateTo: orderDateTo, orderStatusFilters, paymentMethodFilters, clientIds } = useReportDateRange()
+const { dateFrom: orderDateFrom, dateTo: orderDateTo, paymentMethodFilters, clientIds } = useReportDateRange()
 const search = useReportQueryParam('q', '')
 const debouncedSearch = refDebounced(search, 400)
 const pageSize = 20
-const viewMode = useReportQueryParam('debtorsView', 'orders' as 'clients' | 'orders')
+const viewMode = useReportQueryParam('debtorsView', 'orders' as 'clients' | 'orders' | 'custom')
 
 // Por pagamento: vencimento, sem período por padrão (dívida antiga continua aparecendo). Por OS: conclusão da OS, com o período padrão dos relatórios.
 const debtorFrom = useReportQueryParam('debtorFrom', '')
 const debtorTo = useReportQueryParam('debtorTo', '')
+// Personalizado: vencimento com período próprio (padrão vazio = sem corte), independente de "Por pagamento".
+const customFrom = useReportQueryParam('customFrom', '')
+const customTo = useReportQueryParam('customTo', '')
+// Status da OS livre, só da aba Personalizado (chave própria para não vazar o 'orderStatus' de outros relatórios).
+const customOrderStatus = useReportQueryParam('debtorOrderStatus', [] as string[])
 const dateFrom = computed<string | undefined>({
-  get: () => (viewMode.value === 'orders' ? orderDateFrom.value : debtorFrom.value) || undefined,
+  get: () => (viewMode.value === 'orders' ? orderDateFrom.value : viewMode.value === 'custom' ? customFrom.value : debtorFrom.value) || undefined,
   set: (v) => {
-    const target = viewMode.value === 'orders' ? orderDateFrom : debtorFrom
+    const target = viewMode.value === 'orders' ? orderDateFrom : viewMode.value === 'custom' ? customFrom : debtorFrom
     target.value = v ?? ''
   }
 })
 const dateTo = computed<string | undefined>({
-  get: () => (viewMode.value === 'orders' ? orderDateTo.value : debtorTo.value) || undefined,
+  get: () => (viewMode.value === 'orders' ? orderDateTo.value : viewMode.value === 'custom' ? customTo.value : debtorTo.value) || undefined,
   set: (v) => {
-    const target = viewMode.value === 'orders' ? orderDateTo : debtorTo
+    const target = viewMode.value === 'orders' ? orderDateTo : viewMode.value === 'custom' ? customTo : debtorTo
     target.value = v ?? ''
   }
 })
@@ -132,6 +143,44 @@ const rowSelection = ref<RowSelectionState>({})
 function getRowId(row: Record<string, unknown>) {
   return String(viewMode.value === 'clients' ? row.clientId : row.rowId)
 }
+
+// Personalizado: árvore por cliente (linha-pai = cliente; filhas = itens pendentes). Mesmo padrão de CommissionsCompletionView.
+type CustomRow = DebtorReportItem & {
+  rowId: string
+  rowKind: 'client' | 'item'
+  expanded: boolean
+  isLast: boolean
+  item?: DebtorPendingItem
+}
+const expandedClients = ref(new Set<string>())
+function toggleClient(clientId: string) {
+  const next = new Set(expandedClients.value)
+  if (!next.delete(clientId)) next.add(clientId)
+  expandedClients.value = next
+}
+const customClients = computed(() => (viewMode.value === 'custom' ? accumulatedItems.value as DebtorReportItem[] : []))
+const allExpanded = computed(() => customClients.value.length > 0 && customClients.value.every(c => expandedClients.value.has(c.clientId)))
+function toggleAll() {
+  expandedClients.value = allExpanded.value ? new Set() : new Set(customClients.value.map(c => c.clientId))
+}
+const customRows = computed<CustomRow[]>(() => {
+  const out: CustomRow[] = []
+  for (const c of customClients.value) {
+    const expanded = expandedClients.value.has(c.clientId)
+    out.push({ ...c, rowId: `c:${c.clientId}`, rowKind: 'client', expanded, isLast: false })
+    if (!expanded) continue
+    const items = [...c.pendingItems].sort((a, b) => String(a.dueDate || '').localeCompare(String(b.dueDate || '')))
+    items.forEach((item, i) => {
+      out.push({ ...c, rowId: `c:${c.clientId}:${item.type}:${item.id}:${i}`, rowKind: 'item', expanded: false, isLast: i === items.length - 1, item })
+    })
+  }
+  return out
+})
+const tableData = computed(() => (viewMode.value === 'custom' ? customRows.value : accumulatedItems.value) as unknown as Record<string, unknown>[])
+function cr(row: { original: unknown }) {
+  return row.original as CustomRow
+}
+const isItemRow = (row: { original: unknown }) => cr(row).rowKind === 'item'
 const selectedIds = computed(() =>
   Object.entries(rowSelection.value).filter(([, v]) => v).map(([id]) => id)
 )
@@ -177,16 +226,28 @@ const sortByMap: Record<string, string> = {
 const sortBy = computed(() => sortByMap[sortByParam.value] ?? 'earliest_due')
 const sortOrder = computed(() => sortOrderParam.value)
 
-watch([dateFrom, dateTo, focus, debouncedSearch, clientIds, statusFilters, paymentMethodFilters, orderStatusFilters, viewMode, sortBy, sortOrder], () => {
+watch([dateFrom, dateTo, focus, debouncedSearch, clientIds, statusFilters, paymentMethodFilters, customOrderStatus, viewMode, sortBy, sortOrder], () => {
   accumulatedItems.value = []
   page.value = 1
   rowSelection.value = {}
+  expandedClients.value = new Set()
 })
 
-// Na visão por cliente só valem período e clientes; os demais filtros (visíveis só na visão por OS) não são enviados.
-const orderFilters = computed(() => viewMode.value === 'orders'
-  ? { statusFilters: statusFilters.value, paymentMethodFilters: paymentMethodFilters.value, orderStatusFilters: orderStatusFilters.value }
-  : { statusFilters: [] as string[], paymentMethodFilters: [] as string[], orderStatusFilters: [] as string[] })
+// O foco dos cards (ex.: "Em atraso") não vale entre abas: evita um filtro oculto ao trocar de aba.
+watch(viewMode, () => {
+  focus.value = ''
+})
+
+// "Por pagamento" só usa período e clientes; status/forma valem em "Por conclusão da OS" e "Personalizado";
+// o status da OS só no "Personalizado". Valores de uma aba não são enviados às outras.
+const orderFilters = computed(() => {
+  const withExtra = viewMode.value === 'orders' || viewMode.value === 'custom'
+  return {
+    statusFilters: withExtra ? statusFilters.value : [] as string[],
+    paymentMethodFilters: withExtra ? paymentMethodFilters.value : [] as string[],
+    orderStatusFilters: viewMode.value === 'custom' ? customOrderStatus.value : [] as string[]
+  }
+})
 
 const queryKey = computed(() =>
   `report-debtors-${viewMode.value}-${page.value}-${debouncedSearch.value}-${dateFrom.value}-${dateTo.value}-${clientIds.value.join(',')}-${orderFilters.value.statusFilters.join(',')}-${orderFilters.value.paymentMethodFilters.join(',')}-${orderFilters.value.orderStatusFilters.join(',')}-${sortBy.value}-${sortOrder.value}-${focus.value}`
@@ -244,17 +305,17 @@ const hasActiveFilters = computed(() => hasTagFilters.value || Boolean(debounced
 function clearTagFilters() {
   clientIds.value = []
   focus.value = ''
-  if (viewMode.value !== 'orders') return
+  if (viewMode.value === 'clients') return
   statusFilters.value = []
   paymentMethodFilters.value = []
-  orderStatusFilters.value = []
+  if (viewMode.value === 'custom') customOrderStatus.value = []
 }
 
 watch(data, (newData) => {
   const r = newData?.data?.debtorsReport
-  const newItems = (viewMode.value === 'clients'
-    ? (r?.items ?? [])
-    : (r?.orderItems ?? [])) as Array<DebtorReportItem | DebtorOrderRow>
+  const newItems = (viewMode.value === 'orders'
+    ? (r?.orderItems ?? [])
+    : (r?.items ?? [])) as Array<DebtorReportItem | DebtorOrderRow>
   totalFromServer.value = r?.pagination?.totalItems ?? 0
   if (page.value === 1) {
     accumulatedItems.value = newItems
@@ -289,6 +350,16 @@ const clientColumns = [
   { id: 'actions', header: '', enableSorting: false }
 ]
 
+const customColumns = [
+  { accessorKey: 'clientName', header: 'Cliente' },
+  { id: 'pending_items', header: 'Itens', enableSorting: false },
+  { accessorKey: 'earliestDue', header: 'Vencimento mais antigo' },
+  { accessorKey: 'overdueAmount', header: 'Em atraso' },
+  { accessorKey: 'totalOwed', header: 'Total devido' },
+  { accessorKey: 'daysOverdue', header: 'Dias em atraso' },
+  { id: 'actions', header: '', enableSorting: false }
+]
+
 const orderColumns = [
   { accessorKey: 'orderNumber', header: 'OS' },
   { accessorKey: 'clientName', header: 'Cliente' },
@@ -304,7 +375,7 @@ const orderColumns = [
 // Em telas estreitas (360 px) "Itens" sai primeiro (decisao Q7); a contagem continua no detalhe.
 const isNarrow = useMediaQuery('(max-width: 639px)')
 const columns = computed(() => {
-  const base = viewMode.value === 'clients' ? clientColumns : orderColumns
+  const base = viewMode.value === 'clients' ? clientColumns : viewMode.value === 'custom' ? customColumns : orderColumns
   return isNarrow.value ? base.filter(c => c.id !== 'pending_items') : base
 })
 
@@ -370,7 +441,8 @@ function openOrderDetails(row: DebtorOrderRow) {
 
 const viewItems = [
   { label: 'Por conclusão da OS', value: 'orders' as const, icon: 'i-lucide-file-text' },
-  { label: 'Por pagamento', value: 'clients' as const, icon: 'i-lucide-credit-card' }
+  { label: 'Por pagamento', value: 'clients' as const, icon: 'i-lucide-credit-card' },
+  { label: 'Personalizado', value: 'custom' as const, icon: 'i-lucide-sliders-horizontal' }
 ]
 
 // Clique nos cards de resumo: filtra a lista (clicar de novo no mesmo card remove o filtro).
@@ -392,7 +464,7 @@ function onSummarySelect(key: string) {
 }
 
 function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
-  if (viewMode.value === 'clients') {
+  if (viewMode.value !== 'orders') {
     openClientDetails(row as DebtorReportItem)
   } else {
     openOrderDetails(row as DebtorOrderRow)
@@ -422,7 +494,7 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
           v-model:client-ids="clientIds"
           v-model:status-filters="statusFilters"
           v-model:payment-method-filters="paymentMethodFilters"
-          v-model:order-status-filters="orderStatusFilters"
+          v-model:order-status-filters="customOrderStatus"
           :clients="availableClients"
           :view-mode="viewMode"
         />
@@ -443,12 +515,12 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
           v-model:search-term="search"
           v-model:row-selection="rowSelection"
           :columns="columns"
-          :data="accumulatedItems as Record<string, unknown>[]"
+          :data="tableData"
           :loading="status === 'pending' && page === 1"
           :loading-more="loadingMore"
           :has-more="hasMore"
           :total="totalFromServer"
-          :selectable="true"
+          :selectable="viewMode !== 'custom'"
           :get-row-id="getRowId"
           show-search
           search-placeholder="Buscar por nome, telefone ou e-mail..."
@@ -491,6 +563,16 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
 
           <template #toolbar-right>
             <div class="flex flex-wrap items-center gap-2">
+              <UButton
+                v-if="viewMode === 'custom'"
+                :icon="allExpanded ? 'i-lucide-chevrons-down-up' : 'i-lucide-chevrons-up-down'"
+                :label="allExpanded ? 'Recolher tudo' : 'Expandir tudo'"
+                color="neutral"
+                variant="outline"
+                size="sm"
+                :disabled="customClients.length === 0"
+                @click="toggleAll"
+              />
               <ReportsDebtorsSelectionSummaryPopover
                 v-if="selectedCount > 0"
                 :count="selectedCount"
@@ -502,7 +584,51 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
           </template>
 
           <template #clientName-cell="{ row }">
-            <div class="flex items-center gap-2">
+            <div v-if="viewMode === 'custom' && isItemRow(row)" class="relative -my-3.5 flex min-h-12 items-center py-2 pl-9">
+              <span
+                class="absolute left-3 top-0 border-l border-accented"
+                :class="cr(row).isLast ? 'h-1/2 rounded-bl-md' : 'bottom-0'"
+                aria-hidden="true"
+              />
+              <span class="absolute left-3 top-1/2 w-5 border-t border-accented" aria-hidden="true" />
+              <div class="flex flex-wrap items-center gap-2 pl-3">
+                <span class="font-mono text-sm text-highlighted">#{{ cr(row).item?.orderNumber || '—' }}</span>
+                <UBadge
+                  :color="cr(row).item?.type === 'installment' ? 'info' : 'neutral'"
+                  variant="subtle"
+                  :label="cr(row).item?.installmentLabel || (cr(row).item?.type === 'installment' ? 'Parcela' : 'OS')"
+                  :leading-icon="cr(row).item?.type === 'installment' ? 'i-lucide-layers' : 'i-lucide-file-text'"
+                  size="sm"
+                  class="px-2.5 py-1"
+                />
+                <UBadge
+                  v-if="cr(row).item?.orderStatus"
+                  :color="orderStatusColor(cr(row).item!.orderStatus!)"
+                  variant="subtle"
+                  :label="formatOrderStatusLabel(cr(row).item!.orderStatus!)"
+                  :leading-icon="orderStatusIcon(cr(row).item!.orderStatus!)"
+                  size="sm"
+                  class="px-2.5 py-1"
+                />
+              </div>
+            </div>
+            <div v-else class="relative flex items-center gap-2" :class="viewMode === 'custom' ? '-my-3.5 py-3.5' : ''">
+              <span
+                v-if="viewMode === 'custom' && cr(row).expanded"
+                class="absolute bottom-0 left-3 top-10 border-l border-accented"
+                aria-hidden="true"
+              />
+              <UButton
+                v-if="viewMode === 'custom'"
+                :icon="cr(row).expanded ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
+                :aria-label="cr(row).expanded ? 'Recolher itens' : 'Expandir itens'"
+                :aria-expanded="cr(row).expanded"
+                color="neutral"
+                variant="ghost"
+                size="xs"
+                square
+                @click="toggleClient(cr(row).clientId)"
+              />
               <div class="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10">
                 <span class="text-xs font-bold text-primary">
                   {{ getInitials(String(row.original.clientName ?? '')) }}
@@ -526,18 +652,41 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
           </template>
 
           <template #pending_items-cell="{ row }">
-            <span class="tabular-nums">
+            <UBadge
+              v-if="viewMode === 'custom' && isItemRow(row)"
+              :color="paymentMethodColor(String(cr(row).item?.paymentMethod || 'no_payment'))"
+              variant="subtle"
+              :label="formatPaymentMethodLabel(String(cr(row).item?.paymentMethod || 'no_payment'))"
+              :leading-icon="paymentMethodIcon(String(cr(row).item?.paymentMethod || 'no_payment'))"
+              size="sm"
+              class="px-2.5 py-1"
+            />
+            <span v-else class="tabular-nums">
               {{ (row.original.pendingItems as unknown[] | undefined)?.length ?? 0 }}
             </span>
           </template>
 
           <template #earliestDue-cell="{ row }">
-            {{ formatDate(String(row.original.earliestDue ?? '')) }}
+            <template v-if="viewMode === 'custom' && isItemRow(row)">
+              {{ formatDate(cr(row).item?.dueDate) }}
+            </template>
+            <template v-else>
+              {{ formatDate(String(row.original.earliestDue ?? '')) }}
+            </template>
           </template>
 
           <template #overdueAmount-cell="{ row }">
+            <UBadge
+              v-if="viewMode === 'custom' && isItemRow(row)"
+              :color="debtorStatusColor(String(cr(row).item?.status ?? ''))"
+              variant="subtle"
+              :label="formatDebtorStatusLabel(String(cr(row).item?.status ?? ''))"
+              :leading-icon="debtorStatusIcon(String(cr(row).item?.status ?? ''))"
+              size="sm"
+              class="px-2.5 py-1"
+            />
             <span
-              v-if="Number(row.original.overdueAmount ?? 0) > 0"
+              v-else-if="Number(row.original.overdueAmount ?? 0) > 0"
               class="font-medium text-error"
             >
               {{ formatCurrency(Number(row.original.overdueAmount)) }}
@@ -546,7 +695,8 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
           </template>
 
           <template #totalOwed-cell="{ row }">
-            <span class="font-medium">{{ formatCurrency(Number(row.original.totalOwed ?? 0)) }}</span>
+            <span v-if="viewMode === 'custom' && isItemRow(row)" class="tabular-nums">{{ formatCurrency(Number(cr(row).item?.amount ?? 0)) }}</span>
+            <span v-else class="font-medium">{{ formatCurrency(Number(row.original.totalOwed ?? 0)) }}</span>
           </template>
 
           <template #status_col-cell="{ row }">
@@ -561,7 +711,10 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
           </template>
 
           <template #daysOverdue-cell="{ row }">
-            <span v-if="Number(row.original.daysOverdue ?? 0) > 0" class="tabular-nums text-muted">
+            <span v-if="viewMode === 'custom' && isItemRow(row)" class="tabular-nums text-muted">
+              {{ Number(cr(row).item?.daysOverdue ?? 0) > 0 ? formatDaysOverdue(Number(cr(row).item?.daysOverdue)) : '—' }}
+            </span>
+            <span v-else-if="Number(row.original.daysOverdue ?? 0) > 0" class="tabular-nums text-muted">
               {{ formatDaysOverdue(Number(row.original.daysOverdue)) }}
             </span>
             <span v-else class="text-muted">—</span>
@@ -569,11 +722,12 @@ function handleOpenDetails(row: DebtorReportItem | DebtorOrderRow) {
 
           <template #actions-cell="{ row }">
             <UButton
+              v-if="!(viewMode === 'custom' && isItemRow(row))"
               icon="i-lucide-eye"
               color="neutral"
               variant="ghost"
               size="sm"
-              :aria-label="viewMode === 'clients' ? `Ver detalhes de ${row.original.clientName}` : `Ver detalhes da OS ${row.original.orderNumber ?? ''} de ${row.original.clientName}`"
+              :aria-label="viewMode !== 'orders' ? `Ver detalhes de ${row.original.clientName}` : `Ver detalhes da OS ${row.original.orderNumber ?? ''} de ${row.original.clientName}`"
               @click="handleOpenDetails(row.original as DebtorReportItem | DebtorOrderRow)"
             />
           </template>
