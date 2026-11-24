@@ -12,7 +12,6 @@ export interface ReportAccessItem {
 
 export const reportAccessItems: ReportAccessItem[] = [
   { label: 'Visão geral', icon: 'i-lucide-layout-dashboard', to: '/app/reports', permission: ActionCode.REPORTS_VIEW },
-  { label: 'Acompanhamento anual', icon: 'i-lucide-calendar-range', to: '/app/reports/annual', permission: ActionCode.REPORTS_VIEW },
   { label: 'Clientes', icon: 'i-lucide-users', to: '/app/reports/customers', permission: ActionCode.REPORTS_CUSTOMERS, requiresPlan: PlanKey.Pro },
   { label: 'Comissões', icon: 'i-lucide-hand-coins', to: '/app/reports/commissions', permission: ActionCode.REPORTS_COMMISSIONS },
   { label: 'Funcionários', icon: 'i-lucide-user-round', to: '/app/reports/employees', permission: ActionCode.REPORTS_EMPLOYEES },

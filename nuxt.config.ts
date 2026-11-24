@@ -120,6 +120,7 @@ export default defineNuxtConfig({
     '/perguntas-frequentes': { prerender: true },
     '/llms.txt': { prerender: true },
     ...Object.fromEntries(contentSlugs.map(slug => [`/${slug}`, { prerender: true }])),
+    '/app/reports/annual': { redirect: { to: '/app/reports/profit?mode=annual', statusCode: 302 } },
     '/app': { prerender: false, robots: false },
     '/app/**': { prerender: false, robots: false },
     '/checkout/**': { prerender: false, robots: false },

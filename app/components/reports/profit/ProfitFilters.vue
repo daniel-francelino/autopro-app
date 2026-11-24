@@ -22,7 +22,7 @@ const dateFrom = defineModel<string>('dateFrom')
 const dateTo = defineModel<string>('dateTo')
 const statusFilters = defineModel<string[]>('statusFilters', { default: () => ['paid'] })
 const compareMode = defineModel<string>('compareMode', { default: 'no_compare' })
-const mode = defineModel<'cash_flow' | 'by_order'>('mode', { default: 'cash_flow' })
+const mode = defineModel<'cash_flow' | 'by_order' | 'annual'>('mode', { default: 'cash_flow' })
 const orderStatusFilters = defineModel<string[]>('orderStatusFilters', { default: () => ['completed', 'invoiced', 'delivered'] })
 const orderPaymentStatusFilters = defineModel<string[]>('orderPaymentStatusFilters', { default: () => [] })
 
@@ -55,7 +55,7 @@ const modeItems = [
   { label: 'Pelas OS', value: 'by_order' as const, slot: 'by_order' as const, icon: 'i-lucide-wrench' }
 ]
 
-const modeDescription: Record<'cash_flow' | 'by_order', string> = {
+const modeDescription: Record<'cash_flow' | 'by_order' | 'annual', string> = {
   cash_flow: 'Dinheiro que já entrou/saiu (ou está prestes a) — tenho dinheiro no caixa?',
   by_order: 'Receita de cada OS menos o custo de peças da própria OS — o preço do serviço cobre o custo da peça?'
 }
@@ -81,7 +81,7 @@ const modeDescription: Record<'cash_flow' | 'by_order', string> = {
         </p>
       </div>
 
-      <div class="grid grid-cols-2 gap-3 space-y-3">
+      <div v-if="mode !== 'annual'" class="grid grid-cols-2 gap-3 space-y-3">
         <div>
           <p class="mb-1 text-xs font-medium text-muted">
             {{ props.dateLabel }}

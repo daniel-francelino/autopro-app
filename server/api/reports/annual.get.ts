@@ -21,11 +21,11 @@ const EXCLUDED_EXPENSE_GROUPS: string[] = EXPENSE_GROUPS.filter(g => !g.inResult
 
 /**
  * GET /api/reports/annual?year=YYYY — "Acompanhamento anual": espelho mês a mês da Visão Geral.
- * Cadeia: requireAuthUser, reports.view, resolveOrganizationId, enforceReportAccess (spec D-12).
+ * Cadeia: requireAuthUser, reports.profit (aba "Anual" do Lucro), resolveOrganizationId, enforceReportAccess (spec D-12).
  */
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
-  await requireOrgPermission(authUser.id, 'reports.view', event)
+  await requireOrgPermission(authUser.id, 'reports.profit', event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
   await enforceReportAccess(organizationId, 'annual')

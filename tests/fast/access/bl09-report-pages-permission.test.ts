@@ -7,7 +7,6 @@ import { describe, expect, it } from 'vitest'
 const dir = join(process.cwd(), 'app/pages/app/reports')
 const EXPECTED: Record<string, string> = {
   'index': 'REPORTS_VIEW',
-  'annual': 'REPORTS_VIEW',
   'customers': 'REPORTS_CUSTOMERS',
   'commissions': 'REPORTS_COMMISSIONS',
   'employees': 'REPORTS_EMPLOYEES',

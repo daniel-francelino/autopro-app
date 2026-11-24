@@ -256,7 +256,7 @@ describe('permissão e tenant (US-09)', () => {
     const r = await callHandler(GET('annual'), fakeEvent({ cookies: {}, query: { year: 2025 } }))
     expect(r.status).toBe(401)
   })
-  it('sem reports.view => 403 e nenhum dado', async () => {
+  it('sem reports.profit => 403 e nenhum dado', async () => {
     fake.tables.role_actions = []
     const r = await callGet('annual', { year: 2025 })
     expect(r.status).toBe(403)
