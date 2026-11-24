@@ -289,9 +289,9 @@ export function commissionRemovedPayload(record: CommissionRecordLike, employeeN
   }
 }
 
-export type EntryLink =
-  | { kind: 'commission', serviceOrderId: string, recordId: string, employeeName: string | null, recordPaid: boolean }
-  | { kind: 'entry', serviceOrderId: string }
+export type EntryLink
+  = | { kind: 'commission', serviceOrderId: string, recordId: string, employeeName: string | null, recordPaid: boolean }
+    | { kind: 'entry', serviceOrderId: string }
 
 /**
  * Descobre se um lançamento financeiro está ligado a uma OS: registro de comissão (=> commission.*)

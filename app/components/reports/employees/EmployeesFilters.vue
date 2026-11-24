@@ -11,27 +11,27 @@ export interface EmployeesFiltersProps {
   dateLabel?: string
   employeeLabel?: string
   commissionStatusLabel?: string
-  recordTypeLabel?: string
   orderStatusLabel?: string
   paymentStatusLabel?: string
   paymentMethodLabel?: string
+  /** 'completed' esconde o filtro de status da OS (base fixa em OS finalizadas). */
+  viewMode?: 'completed' | 'custom'
 }
 
 const props = withDefaults(defineProps<EmployeesFiltersProps>(), {
   dateLabel: 'Período',
   employeeLabel: 'Funcionários',
   commissionStatusLabel: 'Status comissão',
-  recordTypeLabel: 'Tipo',
   orderStatusLabel: 'Status da OS',
   paymentStatusLabel: 'Pagamento da OS',
-  paymentMethodLabel: 'Forma de pagamento'
+  paymentMethodLabel: 'Forma de pagamento',
+  viewMode: 'completed'
 })
 
 const dateFrom = defineModel<string>('dateFrom')
 const dateTo = defineModel<string>('dateTo')
 const employeeIds = defineModel<string[]>('employeeIds', { default: () => [] })
 const commissionStatus = defineModel<string[]>('commissionStatus', { default: () => [] })
-const recordType = defineModel<string[]>('recordType', { default: () => [] })
 const orderStatusFilters = defineModel<string[]>('orderStatusFilters', { default: () => [] })
 const paymentStatusFilters = defineModel<string[]>('paymentStatusFilters', { default: () => [] })
 const paymentMethods = defineModel<string[]>('paymentMethods', { default: () => [] })
@@ -62,16 +62,16 @@ const commissionStatusOptions: TagFilterOption[] = [
   { value: 'pending', label: 'Pendentes', color: 'warning', icon: 'i-lucide-clock' }
 ]
 
-const recordTypeOptions: TagFilterOption[] = [
-  { value: 'commission', label: 'Comissões', color: 'primary', icon: 'i-lucide-badge-percent' },
-  { value: 'bonus', label: 'Bônus', color: 'info', icon: 'i-lucide-gift' }
-]
-
-// Só OS finalizadas entram no relatório (igual à Visão geral); sem seleção = as três.
+// Só aparece na view "Personalizado": status livre; sem seleção = todos. Em "Por OS concluída" a base é fixa.
 const orderStatusOptions: TagFilterOption[] = [
+  { value: 'open', label: 'Aberta', color: 'neutral', icon: 'i-lucide-circle-dot' },
+  { value: 'in_progress', label: 'Em andamento', color: 'info', icon: 'i-lucide-wrench' },
+  { value: 'waiting_for_part', label: 'Aguardando peça', color: 'warning', icon: 'i-lucide-package-search' },
   { value: 'completed', label: 'Concluída', color: 'success', icon: 'i-lucide-circle-check' },
   { value: 'invoiced', label: 'Faturada', color: 'primary', icon: 'i-lucide-file-badge' },
-  { value: 'delivered', label: 'Entregue', color: 'success', icon: 'i-lucide-truck' }
+  { value: 'delivered', label: 'Entregue', color: 'success', icon: 'i-lucide-truck' },
+  { value: 'cancelled', label: 'Cancelada', color: 'error', icon: 'i-lucide-x-circle' },
+  { value: 'estimate', label: 'Orçamento', color: 'neutral', icon: 'i-lucide-file-text' }
 ]
 
 const paymentStatusOptions: TagFilterOption[] = [
@@ -122,8 +122,8 @@ const paymentMethodOptions: TagFilterOption[] = [
         />
       </div>
 
-      <!-- Row 2: commission status + record type -->
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 col-span-2">
+      <!-- Row 2: commission status -->
+      <div class="grid grid-cols-1 gap-3 col-span-2">
         <div>
           <p class="mb-1 text-xs font-medium text-muted">
             {{ props.commissionStatusLabel }}
@@ -135,29 +135,18 @@ const paymentMethodOptions: TagFilterOption[] = [
             class="w-full"
           />
         </div>
-        <div>
-          <p class="mb-1 text-xs font-medium text-muted">
-            {{ props.recordTypeLabel }}
-          </p>
-          <UiTagFilter
-            v-model="recordType"
-            :options="recordTypeOptions"
-            placeholder="Todos"
-            class="w-full"
-          />
-        </div>
       </div>
 
-      <!-- Row 3: OS status + payment status + payment method -->
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-3 col-span-2">
-        <div>
+      <!-- Row 3 (status da OS só no Personalizado): OS status + payment status + payment method -->
+      <div class="grid grid-cols-1 gap-3 col-span-2" :class="props.viewMode === 'custom' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'">
+        <div v-if="props.viewMode === 'custom'">
           <p class="mb-1 text-xs font-medium text-muted">
             {{ props.orderStatusLabel }}
           </p>
           <UiTagFilter
             v-model="orderStatusFilters"
             :options="orderStatusOptions"
-            placeholder="Concluídas, faturadas e entregues"
+            placeholder="Todos os status"
             class="w-full"
           />
         </div>

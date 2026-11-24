@@ -6,8 +6,7 @@ import { resolveOrganizationId } from '../../utils/organization'
 import type { SupabaseClientLike } from '../../utils/supabase-pagination'
 import { buildReportDownloadData, defineReportExportHandler } from '../../utils/report-export'
 import { assertValidDateRange, formatCurrency, formatOptionalDate, formatStatusLabel } from '../../utils/report-helpers'
-import { getEmployeeReport } from '../../utils/employee-report'
-import { applyCommissionsByDue, type SupabaseRpcClient } from '../../utils/employee-commissions-by-due'
+import { getEmployeeReport, normalizeEmployeeViewMode } from '../../utils/employee-report'
 import { BUSINESS_TIME_ZONE } from '../../../lib/utils/brazil-time'
 
 function formatDateTime(value: Date) {
@@ -41,20 +40,14 @@ export default defineReportExportHandler('export-employees', async (event) => {
     dateFrom: body?.dateFrom,
     dateTo: body?.dateTo,
     employeeId: body?.employeeId,
+    viewMode: normalizeEmployeeViewMode(body?.viewMode),
     orderStatusFilters: toStringArray(body?.orderStatusFilters),
     paymentStatusFilters: toStringArray(body?.paymentStatusFilters),
     paymentMethods: toStringArray(body?.paymentMethods),
     commissionStatus: toStringArray(body?.commissionStatus),
     recordType: toStringArray(body?.recordType)
   })
-  // Comissões pela vigência (mesma base dos cards e da tabela da tela).
-  await applyCommissionsByDue(supabase as unknown as SupabaseRpcClient, organizationId, report, {
-    dateFrom: body?.dateFrom,
-    dateTo: body?.dateTo,
-    recordType: toStringArray(body?.recordType),
-    commissionStatus: toStringArray(body?.commissionStatus)
-  })
-
+  const dateHeader = normalizeEmployeeViewMode(body?.viewMode) === 'custom' ? 'ENTRADA' : 'CONCLUSÃO'
   const employeeName = report.employee?.name || 'Funcionário'
   const subtitle = `${employeeName} · Período: ${body?.dateFrom ? formatOptionalDate(body.dateFrom) : '-'} a ${body?.dateTo ? formatOptionalDate(body.dateTo) : '-'}`
   const generatedAt = formatDateTime(new Date())
@@ -88,14 +81,14 @@ export default defineReportExportHandler('export-employees', async (event) => {
     ])
     footerRows = [
       { label: 'Total de Linhas', value: String(report.commissionsView.length) },
-      { label: 'Total de Comissões', value: formatCurrency(report.summary?.commissionByDue?.total ?? report.summary?.totalCommissions ?? 0) }
+      { label: 'Total de Comissões', value: formatCurrency(report.summary?.totalCommissions ?? 0) }
     ]
   } else if (view === 'items') {
     title = 'Relatório de Funcionários — Itens vendidos'
     fileNameBase = 'relatorio_funcionario_itens'
     columns = [
       { header: 'OS', widthRatio: 0.07 },
-      { header: 'CONCLUSÃO', widthRatio: 0.09 },
+      { header: dateHeader, widthRatio: 0.09 },
       { header: 'ITEM', widthRatio: 0.3 },
       { header: 'CATEGORIA', widthRatio: 0.12 },
       { header: 'QTD', widthRatio: 0.06, align: 'right' },
@@ -122,7 +115,7 @@ export default defineReportExportHandler('export-employees', async (event) => {
     fileNameBase = 'relatorio_funcionario_os'
     columns = [
       { header: 'OS', widthRatio: 0.06 },
-      { header: 'CONCLUSÃO', widthRatio: 0.09 },
+      { header: dateHeader, widthRatio: 0.09 },
       { header: 'CLIENTE', widthRatio: 0.2 },
       { header: 'STATUS', widthRatio: 0.09 },
       { header: 'PAGAMENTO', widthRatio: 0.09 },

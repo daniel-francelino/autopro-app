@@ -29,6 +29,14 @@ interface CategoryRecord {
 // igual à Visão geral e à Visão 2 de Comissões. Cancelada, orçamento e em andamento ficam fora.
 export const EMPLOYEE_REPORT_STATUSES = ['completed', 'invoiced', 'delivered'] as const
 
+// Views do relatório: 'completed' = base pela conclusão da OS, só finalizadas (padrão);
+// 'custom' = base pela entrada da OS, status livre (sem filtro = todos), como antes de 2026-11-24.
+export type EmployeeReportViewMode = 'completed' | 'custom'
+
+export function normalizeEmployeeViewMode(value: unknown): EmployeeReportViewMode {
+  return value === 'custom' ? 'custom' : 'completed'
+}
+
 type OrderPaymentStatus = 'paid' | 'pending' | 'partial' | 'cancelled'
 
 // Q9: "Parcial" é status próprio (antes normalizeReportStatus o fundia em "pendente" e o filtro nunca casava).
@@ -48,10 +56,14 @@ interface EmployeeFinancialRecord {
   amount?: number | string | null
   status?: string | null
   reference_date?: string | null
+  due_date?: string | null
+  payment_date?: string | null
   description?: string | null
 }
 
 export interface EmployeeReportFilters {
+  /** Inválido/ausente = 'completed'. */
+  viewMode?: EmployeeReportViewMode | string
   dateFrom?: string
   dateTo?: string
   employeeId?: string
@@ -69,7 +81,7 @@ export interface EmployeeOrderRow {
   clientName: string
   status: string | null
   paymentStatus: OrderPaymentStatus | null
-  /** Data-base do relatório: conclusão (fallback entrada). */
+  /** Data-base do relatório: conclusão (fallback entrada) na view 'completed'; entrada na 'custom'. */
   baseDate: string | null
   /** Nº de responsáveis da OS (crédito integral a cada um, Q3). */
   responsibleCount: number
@@ -126,18 +138,10 @@ export interface EmployeeReportSummary {
   orderCount: number
   /** Venda bruta / nº de OS (0 sem OS). */
   averageTicket: number
-  /**
-   * Comissões do funcionário pela VIGÊNCIA (prazo de pagamento) no período: mesma base e mesma RPC da tela de
-   * Comissões ("Por pagamento"). null = RPC indisponível; a tela cai nos campos pela conclusão da OS.
-   */
-  commissionByDue?: {
-    total: number
-    paid: number
-    pending: number
-    paidCount: number
-    pendingCount: number
-    pendingOverdue: { count: number, total: number }
-  } | null
+  /** OS concluídas do período ainda sem comissão lançada (estimativa). null = não se aplica à view/filtros. */
+  unlaunched?: { total: number, orders: number, releasableNow: number, awaitingReceipt: number } | null
+  /** true quando o cálculo se aplicava mas falhou (o card aparece como indisponível). */
+  unlaunchedUnavailable?: boolean
 }
 
 export interface EmployeeReportResult {
@@ -160,9 +164,16 @@ export async function getEmployeeReport(
   const dateTo = String(filters.dateTo || '').trim() || dateFrom
   const employeeId = String(filters.employeeId || '').trim()
   const { paymentStatusFilters, paymentMethods, commissionStatus, recordType } = filters
-  // Filtro de status só aceita os finalizados; valores antigos (URL salva) são ignorados.
-  const requestedStatuses = filters.orderStatusFilters.filter(status => (EMPLOYEE_REPORT_STATUSES as readonly string[]).includes(status))
-  const orderStatusFilters: string[] = requestedStatuses.length > 0 ? requestedStatuses : [...EMPLOYEE_REPORT_STATUSES]
+  const viewMode = normalizeEmployeeViewMode(filters.viewMode)
+  const isCustomView = viewMode === 'custom'
+  // completed: filtro de status só aceita os finalizados; valores antigos (URL salva) são ignorados.
+  // custom: status livre; sem seleção = todos os status.
+  const requestedStatuses = isCustomView
+    ? filters.orderStatusFilters
+    : filters.orderStatusFilters.filter(status => (EMPLOYEE_REPORT_STATUSES as readonly string[]).includes(status))
+  const orderStatusFilters: string[] = requestedStatuses.length > 0
+    ? requestedStatuses
+    : (isCustomView ? [] : [...EMPLOYEE_REPORT_STATUSES])
 
   const [orders, employees, clients, categories, financialRecords] = await Promise.all([
     fetchAllOrganizationRows<EmployeeReportOrderRecord>(supabase, {
@@ -219,6 +230,7 @@ export async function getEmployeeReport(
   const selectedEmployee = employeesMap.get(employeeId) ?? null
 
   function orderBaseDay(order: EmployeeReportOrderRecord): string | null {
+    if (isCustomView) return dayKeyBRT(order?.entry_date)
     return dayKeyBRT(order?.completion_date) ?? dayKeyBRT(order?.entry_date)
   }
 
@@ -230,7 +242,7 @@ export async function getEmployeeReport(
   }
 
   function orderPassesFilters(order: EmployeeReportOrderRecord): boolean {
-    if (!orderStatusFilters.includes(String(order?.status || ''))) return false
+    if (orderStatusFilters.length > 0 && !orderStatusFilters.includes(String(order?.status || ''))) return false
     if (!inPeriod(orderBaseDay(order))) return false
     if (paymentStatusFilters.length > 0 && !paymentStatusFilters.includes(normalizeOrderPaymentStatus(order?.payment_status))) return false
     if (paymentMethods.length > 0 && !matchesPaymentMethodFilter(paymentMethods, order?.payment_method)) return false
@@ -504,6 +516,10 @@ export async function getEmployeeReport(
       return {
         id: String(record.id),
         referenceDate: record.reference_date || null,
+        // Vigência efetiva (prazo de pagamento); sem vigência gravada cai na referência.
+        dueDate: record.due_date || record.reference_date || null,
+        dueDateIsStored: Boolean(record.due_date),
+        paymentDate: record.payment_date || null,
         description: record.description || null,
         orderId,
         orderNumber: order?.number != null ? String(order.number) : null,

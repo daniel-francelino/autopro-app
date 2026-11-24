@@ -22,11 +22,23 @@ useSeoMeta({ title: 'Relatório de Funcionários' })
 const requestFetch = useRequestFetch()
 const requestHeaders = import.meta.server ? useRequestHeaders(['cookie']) : undefined
 
-const { dateFrom, dateTo, orderStatusFilters, paymentStatusFilters, paymentMethodFilters, selectedEmployees } = useReportDateRange()
+const { dateFrom, dateTo, paymentStatusFilters, paymentMethodFilters, selectedEmployees } = useReportDateRange()
 const paymentMethods = paymentMethodFilters
 
 const commissionStatus = useReportQueryParam('commissionStatus', [] as string[])
-const recordType = useReportQueryParam('recordType', [] as string[])
+
+// Views: 'completed' (Por OS concluída, padrão) e 'custom' (Personalizado). O status da OS do Personalizado
+// tem param próprio para não vazar do 'orderStatus' compartilhado nem da outra view.
+const viewMode = useReportQueryParam('employeesView', 'completed' as 'completed' | 'custom')
+const customOrderStatus = useReportQueryParam('employeesOrderStatus', [] as string[])
+const effectiveViewMode = computed<'completed' | 'custom'>(() => viewMode.value === 'custom' ? 'custom' : 'completed')
+// Na view concluída o status é fixo no servidor (concluída/faturada/entregue); não envia filtro.
+const effectiveOrderStatus = computed(() => effectiveViewMode.value === 'custom' ? customOrderStatus.value : [])
+
+const viewItems = [
+  { label: 'Por OS concluída', value: 'completed' as const, icon: 'i-lucide-circle-check' },
+  { label: 'Personalizado', value: 'custom' as const, icon: 'i-lucide-sliders-horizontal' }
+]
 
 // Lightweight, filter-independent lookup just to populate the employee
 // picker — deliberately not the (much heavier) /api/reports/employees
@@ -73,16 +85,24 @@ const selectedEmployeeObjects = computed(() =>
 
     <template #body>
       <div class="space-y-4 p-4">
+        <UTabs
+          v-model="viewMode"
+          :items="viewItems"
+          :content="false"
+          variant="link"
+          class="min-w-0"
+        />
+
         <ReportsEmployeesFilters
           v-model:date-from="dateFrom"
           v-model:date-to="dateTo"
           v-model:employee-ids="selectedEmployees"
           v-model:commission-status="commissionStatus"
-          v-model:record-type="recordType"
-          v-model:order-status-filters="orderStatusFilters"
+          v-model:order-status-filters="customOrderStatus"
           v-model:payment-status-filters="paymentStatusFilters"
           v-model:payment-methods="paymentMethods"
           :employees="employeeOptions"
+          :view-mode="effectiveViewMode"
         />
 
         <UCard v-if="selectedEmployees.length === 0" :ui="{ body: 'p-8' }">
@@ -99,14 +119,15 @@ const selectedEmployeeObjects = computed(() =>
 
         <ReportsEmployeesAccordion
           v-else
+          :key="effectiveViewMode"
           :employees="selectedEmployeeObjects"
           :date-from="dateFrom"
           :date-to="dateTo"
-          :order-status-filters="orderStatusFilters"
+          :order-status-filters="effectiveOrderStatus"
           :payment-status-filters="paymentStatusFilters"
           :payment-methods="paymentMethods"
           :commission-status="commissionStatus"
-          :record-type="recordType"
+          :view-mode="effectiveViewMode"
         />
       </div>
     </template>

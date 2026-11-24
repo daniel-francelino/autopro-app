@@ -13,28 +13,141 @@ const props = defineProps<{
     pendingCommissions?: number
     orderCount?: number
     averageTicket?: number
-    commissionByDue?: {
-      total: number
-      paid: number
-      pending: number
-      paidCount: number
-      pendingCount: number
-      pendingOverdue: { count: number, total: number }
-    } | null
+    unlaunched?: { total: number, orders: number, releasableNow: number, awaitingReceipt: number } | null
+    unlaunchedUnavailable?: boolean
   } | null
   loading?: boolean
+  /** 'completed' = OS finalizadas pela conclusão; 'custom' = OS pela data de entrada. */
+  viewMode?: 'completed' | 'custom'
 }>()
-
-interface Detail { label: string, value: string, note?: string }
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 function formatCurrency(v: number | string) {
   return parseFloat(String(v || 0)).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 }
 
+type SummaryProp = NonNullable<typeof props.summary>
+
+interface Detail { label: string, value: string }
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+// "Sem comissão lançada": OS concluídas do período com comissão ainda não lançada (estimativa, mesma base da tela de Comissões).
+function unlaunchedCards(s: SummaryProp | null) {
+  if (s?.unlaunchedUnavailable) {
+    return [{
+      key: 'unlaunched',
+      label: 'Sem comissão lançada',
+      sub: 'indisponível no momento',
+      value: '—',
+      icon: 'i-lucide-alert-triangle',
+      color: 'text-amber-500',
+      details: [] as Detail[],
+      hint: 'Não foi possível calcular agora a comissão ainda não lançada das OS concluídas. Tente novamente.'
+    }]
+  }
+  const u = s?.unlaunched
+  if (!u) return []
+  return [{
+    key: 'unlaunched',
+    label: 'Sem comissão lançada',
+    sub: `${plural(u.orders, 'OS concluída', 'OS concluídas')} com restante a lançar`,
+    value: formatCurrency(u.total),
+    icon: 'i-lucide-alert-triangle',
+    color: 'text-amber-500',
+    details: [
+      { label: 'Liberável agora', value: formatCurrency(u.releasableNow) },
+      { label: 'Aguardando recebimento', value: formatCurrency(u.awaitingReceipt) }
+    ] as Detail[],
+    hint: 'OS concluídas no período com comissão deste funcionário ainda a lançar. O valor é estimado: o direito calculado pelas regras vigentes menos o já lançado; muda se a OS ou o plano mudar. Liberável agora é o que o modo da OS já permite lançar.'
+  }]
+}
+
+// View "Personalizado": base = OS com entrada no período, nos status escolhidos (sem filtro = todos).
+function buildCustomSections(s: SummaryProp | null, orderCount: number) {
+  return [
+    {
+      key: 'sales',
+      title: 'Vendas (OS com entrada no período)',
+      icon: 'i-lucide-banknote',
+      cards: [
+        {
+          key: 'orders',
+          label: 'OS no período',
+          sub: 'entrada no período · status filtrados',
+          value: String(orderCount),
+          icon: 'i-lucide-clipboard-list',
+          color: 'text-primary',
+          hint: 'Quantidade de OS em que este funcionário é responsável, pela data de entrada da OS e pelos status selecionados (sem filtro de status, todas, inclusive abertas, canceladas e orçamentos). Uma OS com mais de um responsável aparece em cada um deles.'
+        },
+        {
+          key: 'gross',
+          label: 'Venda bruta',
+          sub: 'itens vendidos · crédito integral',
+          value: formatCurrency(s?.grossSales ?? 0),
+          icon: 'i-lucide-banknote',
+          color: 'text-primary',
+          hint: 'Soma do valor dos itens atribuídos a este funcionário nas OS com entrada no período (sem desconto da OS). Uma OS com N responsáveis aparece inteira em cada um: não some os funcionários entre si.'
+        },
+        {
+          key: 'ticket',
+          label: 'Ticket médio',
+          sub: 'venda bruta ÷ OS',
+          value: formatCurrency(s?.averageTicket ?? 0),
+          icon: 'i-lucide-receipt',
+          color: 'text-primary',
+          hint: 'Venda bruta dividida pelo número de OS do período. Sem OS, mostra R$ 0,00.'
+        },
+        {
+          key: 'expenses',
+          label: 'Despesas',
+          sub: 'custo de peças',
+          value: formatCurrency(s?.osExpenses ?? 0),
+          icon: 'i-lucide-wallet-cards',
+          color: 'text-error',
+          hint: 'Soma do custo das peças dos mesmos itens atribuídos a este funcionário no período.'
+        }
+      ]
+    },
+    {
+      key: 'commission',
+      title: 'Comissões (OS com entrada no período)',
+      icon: 'i-lucide-hand-coins',
+      cards: [
+        {
+          key: 'commission',
+          label: 'Total das comissões',
+          sub: 'pagas + pendentes',
+          value: formatCurrency(s?.totalCommissions ?? 0),
+          icon: 'i-lucide-wallet',
+          color: 'text-primary',
+          hint: 'Comissões pagas mais pendentes das OS com entrada no período e nos status escolhidos (canceladas ficam fora; bônus não entra). A base é a entrada da OS, não a vigência nem a conclusão.'
+        },
+        {
+          key: 'paid',
+          label: 'Pagas',
+          sub: 'das OS do período',
+          value: formatCurrency(s?.paidCommissions ?? 0),
+          icon: 'i-lucide-circle-check',
+          color: 'text-green-600',
+          hint: 'Comissão já paga ao funcionário, entre as OS com entrada no período (a base é a entrada da OS, não a data do pagamento).'
+        },
+        {
+          key: 'pending',
+          label: 'Pendentes a pagar',
+          sub: 'das OS do período',
+          value: formatCurrency(s?.pendingCommissions ?? 0),
+          icon: 'i-lucide-clock',
+          color: 'text-amber-500',
+          hint: 'Comissão ainda pendente, entre as OS com entrada no período (a base é a entrada da OS, não o vencimento).'
+        }
+      ]
+    }
+  ]
+}
+
 const sections = computed(() => {
   const s = props.summary
   const orderCount = s?.orderCount ?? 0
+  if (props.viewMode === 'custom') return buildCustomSections(s, orderCount)
   return [
     {
       key: 'sales',
@@ -81,65 +194,41 @@ const sections = computed(() => {
     },
     {
       key: 'commission',
-      title: 'Comissões (por pagamento)',
+      title: 'Comissões (OS concluídas no período)',
       icon: 'i-lucide-hand-coins',
-      cards: commissionCards(s)
+      cards: [
+        {
+          key: 'commission',
+          label: 'Total das comissões',
+          sub: 'pagas + pendentes',
+          value: formatCurrency(s?.totalCommissions ?? 0),
+          icon: 'i-lucide-wallet',
+          color: 'text-primary',
+          hint: 'Comissões pagas mais pendentes das OS concluídas no período (canceladas ficam fora; bônus não entra). A base é a conclusão da OS; na tela de Comissões "Por pagamento" o período é a vigência.'
+        },
+        {
+          key: 'paid',
+          label: 'Pagas',
+          sub: 'das OS concluídas no período',
+          value: formatCurrency(s?.paidCommissions ?? 0),
+          icon: 'i-lucide-circle-check',
+          color: 'text-green-600',
+          hint: 'Comissão já paga ao funcionário, entre as OS concluídas no período (a base é a conclusão da OS, não a data do pagamento).'
+        },
+        {
+          key: 'pending',
+          label: 'Pendentes a pagar',
+          sub: 'lançadas e ainda não pagas',
+          value: formatCurrency(s?.pendingCommissions ?? 0),
+          icon: 'i-lucide-clock',
+          color: 'text-amber-500',
+          hint: 'Comissão já lançada e ainda não paga, entre as OS concluídas no período (a base é a conclusão da OS, não o vencimento). Não inclui a comissão ainda não lançada (card ao lado).'
+        },
+        ...unlaunchedCards(s)
+      ]
     }
   ]
 })
-
-// Mesma base e mesmos rótulos da tela de Comissões "Por pagamento": período pela vigência (prazo de pagamento).
-function commissionCards(s: typeof props.summary) {
-  const c = s?.commissionByDue
-  if (!c) {
-    // RPC indisponível: cai nos valores pela conclusão da OS, avisando a base.
-    return [
-      { key: 'commission', label: 'Total das comissões', sub: 'pagas + pendentes', value: formatCurrency(s?.totalCommissions ?? 0), icon: 'i-lucide-wallet', color: 'text-primary', details: [] as Detail[], hint: 'Comissões pagas mais pendentes das OS concluídas no período (indisponível pela vigência no momento; canceladas ficam fora; bônus não entra).' },
-      { key: 'paid', label: 'Pagas no período', sub: 'das OS concluídas no período', value: formatCurrency(s?.paidCommissions ?? 0), icon: 'i-lucide-circle-check', color: 'text-green-600', details: [] as Detail[], hint: 'Comissões já pagas das OS concluídas no período.' },
-      { key: 'pending', label: 'Pendentes a pagar', sub: 'das OS concluídas no período', value: formatCurrency(s?.pendingCommissions ?? 0), icon: 'i-lucide-clock', color: 'text-amber-500', details: [] as Detail[], hint: 'Comissões ainda pendentes das OS concluídas no período.' }
-    ]
-  }
-  const toExpire = Math.max(0, c.pending - c.pendingOverdue.total)
-  return [
-    {
-      key: 'commission',
-      label: 'Total das comissões',
-      sub: plural(c.paidCount + c.pendingCount, 'comissão', 'comissões'),
-      value: formatCurrency(c.total),
-      icon: 'i-lucide-wallet',
-      color: 'text-primary',
-      details: [
-        { label: 'Pagas', note: plural(c.paidCount, 'comissão', 'comissões'), value: formatCurrency(c.paid) },
-        { label: 'Pendentes', note: plural(c.pendingCount, 'comissão', 'comissões'), value: formatCurrency(c.pending) }
-      ] as Detail[],
-      hint: 'Soma das comissões pagas e pendentes com vigência (prazo de pagamento) dentro do período filtrado (sem bônus; canceladas ficam fora). Mesma base da tela de Comissões, por pagamento.'
-    },
-    {
-      key: 'paid',
-      label: 'Pagas no período',
-      sub: plural(c.paidCount, 'comissão', 'comissões'),
-      value: formatCurrency(c.paid),
-      icon: 'i-lucide-circle-check',
-      color: 'text-green-600',
-      details: [{ label: 'Quantidade', value: String(c.paidCount) }] as Detail[],
-      hint: 'Comissões já pagas cuja vigência (prazo de pagamento) está dentro do período filtrado (sem bônus; canceladas ficam fora).'
-    },
-    {
-      key: 'pending',
-      label: 'Pendentes a pagar',
-      sub: plural(c.pendingCount, 'comissão', 'comissões'),
-      value: formatCurrency(c.pending),
-      icon: 'i-lucide-clock',
-      color: 'text-amber-500',
-      details: [
-        { label: 'Quantidade', value: String(c.pendingCount) },
-        { label: 'Vencidas', note: plural(c.pendingOverdue.count, 'comissão', 'comissões'), value: formatCurrency(c.pendingOverdue.total) },
-        { label: 'A vencer', value: formatCurrency(toExpire) }
-      ] as Detail[],
-      hint: 'Comissões já lançadas e ainda não pagas, com vigência (prazo de pagamento) dentro do período filtrado.'
-    }
-  ]
-}
 </script>
 
 <template>
@@ -196,10 +285,7 @@ function commissionCards(s: typeof props.summary) {
                   :key="`${idx}-${d.label}`"
                   class="flex items-baseline justify-between gap-4 py-1"
                 >
-                  <span>
-                    {{ d.label }}
-                    <span v-if="d.note" class="text-xs text-muted">· {{ d.note }}</span>
-                  </span>
+                  <span>{{ d.label }}</span>
                   <span class="font-medium tabular-nums">{{ d.value }}</span>
                 </li>
               </ul>

@@ -151,14 +151,12 @@ export function calcCash(entries: CashEntryLike[], range: DayRange): CashResult 
       if (usedFallback) basis.dueDateFallback++
       else basis.paymentDate++
       included.push(e)
-      if (type === 'income') { income += num(e.amount); incomeCount++ }
-      else { expense += num(e.amount); expenseCount++ }
+      if (type === 'income') { income += num(e.amount); incomeCount++ } else { expense += num(e.amount); expenseCount++ }
     } else if (status === 'pending') {
       // pendentes: por vencimento no periodo, a parte do Caixa
       const due = dayKeyBRT(e.due_date ?? null)
       if (!due || !inRange(due, range)) continue
-      if (type === 'income') { pendingIncome += num(e.amount); pendingIncomeCount++ }
-      else { pendingExpense += num(e.amount); pendingExpenseCount++ }
+      if (type === 'income') { pendingIncome += num(e.amount); pendingIncomeCount++ } else { pendingExpense += num(e.amount); pendingExpenseCount++ }
     }
   }
   return {

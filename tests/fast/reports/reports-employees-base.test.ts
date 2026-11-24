@@ -27,29 +27,6 @@ const sum = (rows: any[], key: string) => Math.round(rows.reduce((s, r) => s + r
 const addOrder = (id: string, o: Record<string, unknown>) =>
   fake.tables.service_orders!.push(order(id, { employee_responsible_id: 'e1', total_amount: 100, items: [{ description: id, quantity: 1, unit_price: 100, total_amount: 100, cost_amount: 10 }], ...o }))
 
-describe('Comissões do funcionário pela vigência (mesma base da tela de Comissões "Por pagamento")', () => {
-  it('summary.commissionByDue = total pago + pendente e bate com a tela de Comissões (dateField due) para o mesmo funcionário e período', async () => {
-    const r = await emp({ employeeId: 'e1' })
-    const c = r.summary.commissionByDue
-    expect(c).not.toBeNull()
-    expect(Math.round((c.paid + c.pending) * 100) / 100).toBe(c.total)
-    const com = (await getData('commissions', { employeeIds: ['e1'], dateField: 'due', recordType: 'commission', dateFrom: '2026-03-01', dateTo: '2026-03-31' })).summary
-    expect(c.paid).toBe(com.totalPaid)
-    expect(c.pending).toBe(com.totalPending)
-    expect(c.paidCount).toBe(com.paidCount)
-    expect(c.pendingCount).toBe(com.pendingCount)
-  })
-
-  it('tabela Comissões = mesmos registros dos cards (vigência): linhas pendentes batem com pendingCount e trazem dueDate', async () => {
-    const r = await emp({ employeeId: 'e1', recordType: 'commission' })
-    const rows = r.commissionsView
-    const c = r.summary.commissionByDue
-    expect(rows.filter((x: any) => x.status === 'pending')).toHaveLength(c.pendingCount)
-    expect(rows.filter((x: any) => x.status === 'paid')).toHaveLength(c.paidCount)
-    expect(rows.every((x: any) => x.dueDate)).toBe(true)
-  })
-})
-
 describe('Passo 2: base por conclusão e status (Q1, Q2)', () => {
   it('entrada em fevereiro e conclusão em março entra em março e não em fevereiro', async () => {
     addOrder('Z1', { number: '101', status: 'completed', entry_date: '2026-02-20', completion_date: '2026-03-03' })
@@ -201,5 +178,91 @@ describe('Tenant', () => {
   it('dateFrom inválido continua 400 (erro, não lista vazia)', async () => {
     const r = await callGet('employees', { employeeId: 'e1', dateFrom: '2026-13-40' })
     expect(r.status).toBe(400)
+  })
+})
+
+describe('Comissões do funcionário (OS concluídas no período)', () => {
+  it('a tabela Comissões é consistente com os cards: pendentes e pagas listadas somam pendingCommissions e paidCommissions; vigência presente', async () => {
+    const r = await emp({ employeeId: 'e1', recordType: 'commission' })
+    const sumBy = (st: string) => Math.round(r.commissionsView.filter((x: any) => x.status === st).reduce((s: number, x: any) => s + x.amount, 0) * 100) / 100
+    expect(sumBy('pending')).toBe(r.summary.pendingCommissions)
+    expect(sumBy('paid')).toBe(r.summary.paidCommissions)
+    expect(r.commissionsView.every((x: any) => x.dueDate)).toBe(true)
+  })
+})
+
+describe('View Personalizado (viewMode=custom): entrada da OS, status livre', () => {
+  const custom = (q: Record<string, unknown> = {}) => emp({ employeeId: 'e1', viewMode: 'custom', ...q })
+
+  it('completed explícito e viewMode inválido/ausente dão exatamente o mesmo resultado', async () => {
+    addOrder('V1', { number: '201', status: 'cancelled', entry_date: '2026-03-10' })
+    const base = await emp({ employeeId: 'e1' })
+    expect(await emp({ employeeId: 'e1', viewMode: 'completed' })).toEqual(base)
+    expect(await emp({ employeeId: 'e1', viewMode: 'banana' })).toEqual(base)
+    expect(numbers(base)).not.toContain('201')
+  })
+
+  it('usa a data de entrada (BRT), não a conclusão', async () => {
+    addOrder('V2', { number: '202', status: 'completed', entry_date: '2026-02-20', completion_date: '2026-03-03' })
+    expect(numbers(await custom())).not.toContain('202')
+    expect(numbers(await custom({ dateFrom: '2026-02-01', dateTo: '2026-02-28' }))).toContain('202')
+    const row = (await custom({ dateFrom: '2026-02-01', dateTo: '2026-02-28' })).ordersView.find((o: any) => o.number === '202')
+    expect(row.baseDate).toBe('2026-02-20')
+  })
+
+  it('sem filtro de status traz todos os status (cancelada, orçamento, em andamento, aberta)', async () => {
+    const before = await custom()
+    addOrder('V3', { number: '203', status: 'cancelled', entry_date: '2026-03-10' })
+    addOrder('V4', { number: '204', status: 'estimate', entry_date: '2026-03-10' })
+    addOrder('V5', { number: '205', status: 'in_progress', entry_date: '2026-03-10' })
+    addOrder('V6', { number: '206', status: 'open', entry_date: '2026-03-10' })
+    const after = await custom()
+    expect(numbers(after)).toEqual(expect.arrayContaining(['203', '204', '205', '206']))
+    expect(after.summary.orderCount).toBe(before.summary.orderCount + 4)
+  })
+
+  it('filtro de status é livre: cancelada e orçamento quando selecionados; os demais ficam fora', async () => {
+    addOrder('V7', { number: '207', status: 'cancelled', entry_date: '2026-03-10' })
+    addOrder('V8', { number: '208', status: 'estimate', entry_date: '2026-03-10' })
+    addOrder('V9', { number: '209', status: 'in_progress', entry_date: '2026-03-10' })
+    expect(numbers(await custom({ orderStatusFilters: ['cancelled', 'estimate'] }))).toEqual(['207', '208'])
+    expect(numbers(await custom({ orderStatusFilters: ['in_progress'] }))).toEqual(['209'])
+  })
+
+  it('comissão cancelada continua fora do total e do líquido em custom', async () => {
+    addOrder('V10', { number: '210', status: 'completed', entry_date: '2026-03-10', total_amount: 100 })
+    fake.tables.employee_financial_records!.push(
+      { id: 'rv1', organization_id: 'org-a', employee_id: 'e1', service_order_id: 'V10', record_type: 'commission', amount: 50, status: 'cancelled', reference_date: '2026-03-10' },
+      { id: 'rv2', organization_id: 'org-a', employee_id: 'e1', service_order_id: 'V10', record_type: 'commission', amount: 7, status: 'pending', reference_date: '2026-03-10' }
+    )
+    const d = await custom()
+    const row = d.ordersView.find((o: any) => o.number === '210')
+    expect(row.employeeCommission).toBe(7)
+    expect(row.netAmount).toBe(100 - 10 - 7)
+    expect(sum(d.ordersView, 'employeeCommission')).toBe(d.summary.totalCommissions)
+  })
+
+  it('tenant: funcionário da org B segue zerado em custom', async () => {
+    const d = await emp({ employeeId: 'e3', viewMode: 'custom' })
+    expect(JSON.stringify(d)).not.toMatch(/123456|5000|Carlos|777/)
+    expect(d.summary).toMatchObject({ orderCount: 0, grossSales: 0, totalCommissions: 0 })
+  })
+
+  it('export respeita a view: cabeçalho ENTRADA em custom, CONCLUSÃO em completed', async () => {
+    const csv = async (viewMode?: string) => decodeCsv(await callPost('export-employees', { format: 'csv', view: 'orders', employeeId: 'e1', viewMode })).text
+    expect(await csv('custom')).toContain('ENTRADA')
+    expect(await csv()).toContain('CONCLUSÃO')
+  })
+})
+
+describe('Sem comissão lançada do funcionário (view Por OS concluída)', () => {
+  it('summary.unlaunched bate com a tela de Comissões (mesma base) para o funcionário; some no Personalizado e com filtro que a descaracteriza', async () => {
+    const r = await emp({ employeeId: 'e1' })
+    expect(r.summary.unlaunchedUnavailable).toBe(false)
+    const com = (await getData('commissions', { employeeIds: ['e1'], dateField: 'completion', dateFrom: '2026-03-01', dateTo: '2026-03-31', recordType: 'commission' })).summary.unlaunched
+    expect(r.summary.unlaunched).toMatchObject({ total: com.completed.total, orders: com.completed.orders, releasableNow: com.completed.releasableNow, awaitingReceipt: com.completed.awaitingReceipt })
+    expect((await emp({ employeeId: 'e1', viewMode: 'custom' })).summary.unlaunched).toBeNull()
+    expect((await emp({ employeeId: 'e1', commissionStatus: 'paid' })).summary.unlaunched).toBeNull()
+    expect((await emp({ employeeId: 'e1', paymentMethods: 'pix' })).summary.unlaunched).toBeNull()
   })
 })

@@ -77,14 +77,11 @@ describe('3.11 employees', () => {
     expect(d.commissionsView).toHaveLength(2)
     expect(d.summary.totalCommissions).toBe(30)
   })
-  it('e1: card pela conclusão da OS = 140 (r1 + r6); a tabela passou a listar pela vigência, como a tela de Comissões "Por pagamento"', async () => {
+  it('[ATUAL] e1: comissão 140 (r1 + r6); comissões+bônus listadas somam 200; sem comissão de OS excluída', async () => {
     const d = await emp({ employeeId: 'e1' })
     expect(d.summary.totalCommissions).toBe(140)
-    // Mesmos registros da tela de Comissões (RPC report_commissions, dateField due): comissões r1 100 + r6 40 + r3 99 (OS
-    // excluída: a RPC mantém o registro, sem OS) e bônus r4 40 + r8 20 = 299. Os cards (sem bônus) vêm do mesmo conjunto.
-    expect(d.commissionsView.reduce((s: number, r: any) => s + r.amount, 0)).toBe(299)
-    expect(d.commissionsView.map((r: any) => r.id).sort()).toEqual(['r1', 'r3', 'r4', 'r6', 'r8'])
-    expect(d.summary.commissionByDue.total).toBe(239) // 100 + 40 + 99, sem bônus
+    expect(d.commissionsView.reduce((s: number, r: any) => s + r.amount, 0)).toBe(200)
+    expect(d.commissionsView.map((r: any) => r.id)).not.toContain('r3')
   })
   it('[ATUAL] isolamento: e3 (org B) => sem OS nem comissões', async () => {
     const d = await emp({ employeeId: 'e3' })

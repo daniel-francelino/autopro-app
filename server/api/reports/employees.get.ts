@@ -5,8 +5,9 @@ import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import type { SupabaseClientLike } from '../../utils/supabase-pagination'
 import { qArr, assertValidDateRange } from '../../utils/report-helpers'
-import { applyCommissionsByDue, type SupabaseRpcClient } from '../../utils/employee-commissions-by-due'
-import { getEmployeeReport } from '../../utils/employee-report'
+import { getEmployeeReport, normalizeEmployeeViewMode } from '../../utils/employee-report'
+import { applyEmployeeUnlaunched } from '../../utils/employee-unlaunched'
+import type { SupabaseClient } from '@supabase/supabase-js'
 
 /**
  * GET /api/reports/employees
@@ -26,24 +27,20 @@ export default defineEventHandler(async (event) => {
 
   assertValidDateRange(query.dateFrom, query.dateTo)
 
-  const result = await getEmployeeReport(supabase as unknown as SupabaseClientLike, organizationId, {
+  const filters = {
     dateFrom: query.dateFrom as string,
     dateTo: query.dateTo as string,
     employeeId: query.employeeId as string,
+    viewMode: normalizeEmployeeViewMode(query.viewMode),
     orderStatusFilters: qArr(query.orderStatusFilters as string | string[] | undefined),
     paymentStatusFilters: qArr(query.paymentStatusFilters as string | string[] | undefined),
     paymentMethods: qArr(query.paymentMethods as string | string[] | undefined),
     commissionStatus: qArr(query.commissionStatus as string | string[] | undefined),
     recordType: qArr(query.recordType as string | string[] | undefined)
-  })
-
-  // Comissões pela vigência (cards + tabela), mesma base da tela de Comissões "Por pagamento".
-  await applyCommissionsByDue(supabase as unknown as SupabaseRpcClient, organizationId, result, {
-    dateFrom: query.dateFrom as string,
-    dateTo: query.dateTo as string,
-    recordType: query.recordType,
-    commissionStatus: query.commissionStatus
-  })
+  }
+  const result = await getEmployeeReport(supabase as unknown as SupabaseClientLike, organizationId, filters)
+  // "Sem comissão lançada" (OS concluídas do período sem comissão lançada): mesma base da tela de Comissões.
+  await applyEmployeeUnlaunched(supabase as unknown as SupabaseClient, organizationId, result, filters)
 
   return { data: result }
 })
