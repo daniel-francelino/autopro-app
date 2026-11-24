@@ -258,7 +258,7 @@ export async function computeUnlaunchedCommissions(
   return foldUnlaunchedRows(await computeUnlaunchedRows(supabase, organizationId, input))
 }
 
-export interface CommissionBase {
+export interface OverviewCommissionBase {
   paid: number
   paidCount: number
   pending: number
@@ -275,7 +275,7 @@ export async function loadCommissionBase(
   fromKey: string,
   toKey: string,
   orderStatuses: string[] = []
-): Promise<CommissionBase> {
+): Promise<OverviewCommissionBase> {
   const { data, error } = await supabase.rpc('report_commission_base', {
     p_organization_id: organizationId,
     p_from: fromKey,

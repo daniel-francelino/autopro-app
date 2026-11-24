@@ -1,6 +1,7 @@
 import { createError } from 'h3'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { releaseServiceOrderCommissions, type CommissionRecordChange } from './service-order-commissions'
+import { releaseServiceOrderCommissions } from './service-order-commissions'
+import type { CommissionRecordChange } from './audit/commission-changes'
 import { recalculateServiceOrderPaymentStatus } from './service-order-payment-status'
 import { OS_EVENT_KEYS, osEvent, recordWithContext, snapshotMoney, type OsHistoryContext } from './os-history/events'
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { analyzeHtml, analyzeLlms, analyzeRobots, analyzeSitemap, summarize } from '../../../server/utils/site-check'
+import { analyzeHtml, analyzeLlms, analyzeRobots, analyzeSitemap, summarizeSiteChecks } from '../../../server/utils/site-check'
 
 const goodHtml = `<html lang="pt-BR"><head>
 <title>Sistema para oficina mecânica | AutoPro</title>
@@ -58,7 +58,7 @@ describe('site-check: robots, sitemap and llms', () => {
     expect(analyzeLlms('# AutoPro').status).toBe('warning')
     expect(analyzeLlms('# AutoPro\n> a\n- b\n- c\n- d\n').status).toBe('ok')
   })
-  it('summarize counts by status', () => {
-    expect(summarize([{ key: 'a', group: 'seo', label: '', status: 'ok', detail: '' }, { key: 'b', group: 'geo', label: '', status: 'error', detail: '' }])).toEqual({ ok: 1, warning: 0, error: 1, total: 2 })
+  it('summarizeSiteChecks counts by status', () => {
+    expect(summarizeSiteChecks([{ key: 'a', group: 'seo', label: '', status: 'ok', detail: '' }, { key: 'b', group: 'geo', label: '', status: 'error', detail: '' }])).toEqual({ ok: 1, warning: 0, error: 1, total: 2 })
   })
 })

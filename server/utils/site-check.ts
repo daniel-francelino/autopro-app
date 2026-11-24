@@ -1,8 +1,8 @@
 // Verificação técnica de SEO/GEO do próprio site (sem depender de ninguém responder nada).
 // Funções puras: recebem o texto já baixado e devolvem itens de checklist.
 
-export type CheckStatus = 'ok' | 'warning' | 'error'
-export type SiteCheckItem = { key: string, group: 'seo' | 'geo', label: string, status: CheckStatus, detail: string }
+export type SiteCheckStatus = 'ok' | 'warning' | 'error'
+export type SiteCheckItem = { key: string, group: 'seo' | 'geo', label: string, status: SiteCheckStatus, detail: string }
 
 export const AI_BOTS = ['GPTBot', 'ChatGPT-User', 'OAI-SearchBot', 'ClaudeBot', 'Claude-Web', 'PerplexityBot', 'Google-Extended']
 
@@ -84,7 +84,7 @@ export function analyzeLlms(text: string | null): SiteCheckItem {
   return { key: 'llms', group: 'geo', label: 'llms.txt', status: lines >= 5 ? 'ok' : 'warning', detail: `${lines} linha(s) de conteúdo.` }
 }
 
-export function summarize(items: SiteCheckItem[]) {
+export function summarizeSiteChecks(items: SiteCheckItem[]) {
   return {
     ok: items.filter(i => i.status === 'ok').length,
     warning: items.filter(i => i.status === 'warning').length,

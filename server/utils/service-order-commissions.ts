@@ -30,7 +30,6 @@ import type { OsEventInput } from './os-history/record'
 import type { CommissionRecordChange } from './audit/commission-changes'
 
 export type { CommissionManualAdjustmentLogEntry }
-export type { CommissionRecordChange }
 
 type ReleaseServiceOrderCommissionsParams = {
   supabase: SupabaseClient

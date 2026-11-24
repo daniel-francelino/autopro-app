@@ -1,5 +1,5 @@
 import { requireOwner } from '../../../utils/require-owner'
-import { analyzeHtml, analyzeLlms, analyzeRobots, analyzeSitemap, summarize } from '../../../utils/site-check'
+import { analyzeHtml, analyzeLlms, analyzeRobots, analyzeSitemap, summarizeSiteChecks } from '../../../utils/site-check'
 
 /**
  * GET /api/admin/geo/site-check
@@ -34,5 +34,5 @@ export default defineEventHandler(async (event) => {
     analyzeLlms(llms)
   ]
 
-  return { site_url: siteUrl, checked_at: new Date().toISOString(), summary: summarize(items), items }
+  return { site_url: siteUrl, checked_at: new Date().toISOString(), summary: summarizeSiteChecks(items), items }
 })
