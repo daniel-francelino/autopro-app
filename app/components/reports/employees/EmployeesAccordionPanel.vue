@@ -21,6 +21,7 @@ interface EmployeeOrderRow {
   paymentStatus: 'paid' | 'pending' | 'partial' | 'cancelled' | null
   baseDate: string | null
   responsibleCount: number
+  responsibles?: Array<{ id: string, name: string }>
   totalAmount: number
   totalCostAmount: number
   employeeCommission: number
@@ -197,15 +198,16 @@ const columnsByView = computed<Record<ViewMode, { accessorKey?: string, id: stri
   orders: [
     { id: 'o_number', accessorKey: 'baseDate', header: `OS / ${baseDateHeader.value}` },
     { id: 'o_clientName', accessorKey: 'clientName', header: 'Cliente' },
-    { id: 'o_status', header: 'Status / Pagamento' },
+    { id: 'o_status', header: 'Status / Pagamento', meta: { class: { th: 'text-left' } } },
     { id: 'o_totalAmount', accessorKey: 'totalAmount', header: 'Venda bruta (itens)' },
-    { id: 'o_totalCostAmount', accessorKey: 'totalCostAmount', header: 'Despesas / Comissão' },
+    { id: 'o_totalCostAmount', accessorKey: 'totalCostAmount', header: 'Despesas' },
+    { id: 'o_employeeCommission', accessorKey: 'employeeCommission', header: 'Comissão' },
     { id: 'o_netAmount', accessorKey: 'netAmount', header: 'Líquido após comissão' }
   ],
   commissions: [
     { id: 'c_dueDate', accessorKey: 'dueDate', header: 'Vigência' },
-    { id: 'c_orderNumber', accessorKey: 'orderNumber', header: 'OS / Descrição' },
-    { id: 'c_orderStatus', header: 'Status OS / Pagamento' },
+    { id: 'c_orderNumber', accessorKey: 'orderNumber', header: 'OS' },
+    { id: 'c_orderStatus', header: 'Status OS / Pagamento', meta: { class: { th: 'text-left' } } },
     { id: 'c_amount', accessorKey: 'amount', header: 'Valor' },
     { id: 'c_status', header: 'Status comissão' }
   ],
@@ -214,7 +216,8 @@ const columnsByView = computed<Record<ViewMode, { accessorKey?: string, id: stri
     { id: 'i_itemDescription', accessorKey: 'itemDescription', header: 'Item / Categoria' },
     { id: 'i_quantity', accessorKey: 'quantity', header: 'Qtd' },
     { id: 'i_totalValue', accessorKey: 'totalValue', header: 'Valor' },
-    { id: 'i_totalCost', accessorKey: 'totalCost', header: 'Custo / Comissão' },
+    { id: 'i_totalCost', accessorKey: 'totalCost', header: 'Custo' },
+    { id: 'i_commissionCost', accessorKey: 'commissionCost', header: 'Comissão' },
     { id: 'i_profit', accessorKey: 'profit', header: 'Líquido após comissão' }
   ]
 }))
@@ -380,9 +383,17 @@ async function exportReport(format: 'csv' | 'pdf') {
         <!-- OS trabalhadas -->
         <template #o_number-cell="{ row }">
           <div class="leading-tight">
-            <p class="whitespace-nowrap">
+            <p class="flex items-center gap-1.5 whitespace-nowrap">
               <span class="font-mono text-sm text-muted">#{{ orderRow(row).number }}</span>
-              <span v-if="orderRow(row).responsibleCount > 1" class="ml-1 text-xs text-muted">· {{ orderRow(row).responsibleCount }} resp.</span>
+              <span v-if="(orderRow(row).responsibles?.length ?? 0) > 1" class="flex -space-x-1.5">
+                <UTooltip
+                  v-for="responsible in orderRow(row).responsibles"
+                  :key="responsible.id"
+                  :text="responsible.name"
+                >
+                  <UAvatar :alt="responsible.name" size="2xs" class="ring-2 ring-default" />
+                </UTooltip>
+              </span>
             </p>
             <p class="text-xs text-muted">
               {{ formatDate(orderRow(row).baseDate) }}
@@ -390,7 +401,7 @@ async function exportReport(format: 'csv' | 'pdf') {
           </div>
         </template>
         <template #o_status-cell="{ row }">
-          <div class="flex flex-col items-start gap-1">
+          <div class="flex flex-nowrap items-center gap-1 whitespace-nowrap">
             <UBadge
               v-if="orderRow(row).status"
               :color="orderStatusColor(orderRow(row).status || '')"
@@ -416,14 +427,10 @@ async function exportReport(format: 'csv' | 'pdf') {
           {{ formatCurrency(orderRow(row).totalAmount) }}
         </template>
         <template #o_totalCostAmount-cell="{ row }">
-          <div class="leading-tight">
-            <p class="text-error">
-              {{ formatCurrency(orderRow(row).totalCostAmount) }}
-            </p>
-            <p class="text-xs text-warning">
-              {{ formatCurrency(orderRow(row).employeeCommission) }}
-            </p>
-          </div>
+          <span class="text-error">{{ formatCurrency(orderRow(row).totalCostAmount) }}</span>
+        </template>
+        <template #o_employeeCommission-cell="{ row }">
+          <span class="text-warning">{{ formatCurrency(orderRow(row).employeeCommission) }}</span>
         </template>
         <template #o_netAmount-cell="{ row }">
           <span class="font-bold" :class="orderRow(row).netAmount >= 0 ? 'text-success' : 'text-error'">
@@ -445,16 +452,14 @@ async function exportReport(format: 'csv' | 'pdf') {
             <p v-if="commissionRow(row).orderNumber" class="font-mono text-sm text-muted">
               #{{ commissionRow(row).orderNumber }}
             </p>
-            <p v-else class="text-sm text-muted">
-              —
-            </p>
-            <p v-if="commissionRow(row).description" class="max-w-64 truncate text-xs text-muted" :title="commissionRow(row).description || undefined">
-              {{ commissionRow(row).description }}
+            <!-- Sem OS (lançamento avulso): a descrição é a única identificação da linha. -->
+            <p v-else class="max-w-64 truncate text-sm text-muted" :title="commissionRow(row).description || undefined">
+              {{ commissionRow(row).description || '—' }}
             </p>
           </div>
         </template>
         <template #c_orderStatus-cell="{ row }">
-          <div class="flex flex-col items-start gap-1">
+          <div class="flex flex-nowrap items-center gap-1 whitespace-nowrap">
             <UBadge
               v-if="commissionRow(row).orderStatus"
               :color="orderStatusColor(commissionRow(row).orderStatus || '')"
@@ -480,14 +485,16 @@ async function exportReport(format: 'csv' | 'pdf') {
           <span class="font-bold text-success">{{ formatCurrency(commissionRow(row).amount) }}</span>
         </template>
         <template #c_status-cell="{ row }">
-          <UBadge
-            :color="commissionStatusColorMap[commissionRow(row).status] ?? 'neutral'"
-            :leading-icon="commissionStatusIconMap[commissionRow(row).status] ?? 'i-lucide-circle-dot'"
-            variant="subtle"
-            :label="commissionStatusLabelMap[commissionRow(row).status] ?? String(commissionRow(row).status)"
-            size="sm"
-            class="px-2.5 py-1"
-          />
+          <div class="flex justify-center">
+            <UBadge
+              :color="commissionStatusColorMap[commissionRow(row).status] ?? 'neutral'"
+              :leading-icon="commissionStatusIconMap[commissionRow(row).status] ?? 'i-lucide-circle-dot'"
+              variant="subtle"
+              :label="commissionStatusLabelMap[commissionRow(row).status] ?? String(commissionRow(row).status)"
+              size="sm"
+              class="px-2.5 py-1"
+            />
+          </div>
         </template>
 
         <!-- Itens vendidos -->
@@ -502,27 +509,28 @@ async function exportReport(format: 'csv' | 'pdf') {
           </div>
         </template>
         <template #i_itemDescription-cell="{ row }">
-          <div class="min-w-0 leading-tight">
+          <div class="min-w-0 space-y-1 leading-tight">
             <p class="truncate">
               {{ itemRow(row).itemDescription }}
             </p>
-            <p v-if="itemRow(row).categoryName" class="truncate text-xs text-muted">
-              {{ itemRow(row).categoryName }}
-            </p>
+            <UBadge
+              v-if="itemRow(row).categoryName"
+              color="neutral"
+              variant="subtle"
+              size="sm"
+              :label="itemRow(row).categoryName"
+              class="max-w-full px-2.5 py-1"
+            />
           </div>
         </template>
         <template #i_totalValue-cell="{ row }">
           {{ formatCurrency(itemRow(row).totalValue) }}
         </template>
         <template #i_totalCost-cell="{ row }">
-          <div class="leading-tight">
-            <p class="text-error">
-              {{ formatCurrency(itemRow(row).totalCost) }}
-            </p>
-            <p class="text-xs text-warning">
-              {{ formatCurrency(itemRow(row).commissionCost) }}
-            </p>
-          </div>
+          <span class="text-error">{{ formatCurrency(itemRow(row).totalCost) }}</span>
+        </template>
+        <template #i_commissionCost-cell="{ row }">
+          <span class="text-warning">{{ formatCurrency(itemRow(row).commissionCost) }}</span>
         </template>
         <template #i_profit-cell="{ row }">
           <span class="font-bold" :class="itemRow(row).profit >= 0 ? 'text-success' : 'text-error'">

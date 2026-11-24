@@ -34,6 +34,10 @@ const customOrderStatus = useReportQueryParam('employeesOrderStatus', [] as stri
 const effectiveViewMode = computed<'completed' | 'custom'>(() => viewMode.value === 'custom' ? 'custom' : 'completed')
 // Na view concluída o status é fixo no servidor (concluída/faturada/entregue); não envia filtro.
 const effectiveOrderStatus = computed(() => effectiveViewMode.value === 'custom' ? customOrderStatus.value : [])
+// Na view concluída os filtros de comissão/pagamento ficam ocultos; valores antigos (URL compartilhada) não podem filtrar às cegas.
+const effectiveCommissionStatus = computed(() => effectiveViewMode.value === 'custom' ? commissionStatus.value : [])
+const effectivePaymentStatus = computed(() => effectiveViewMode.value === 'custom' ? paymentStatusFilters.value : [])
+const effectivePaymentMethods = computed(() => effectiveViewMode.value === 'custom' ? paymentMethods.value : [])
 
 const viewItems = [
   { label: 'Por OS concluída', value: 'completed' as const, icon: 'i-lucide-circle-check' },
@@ -124,9 +128,9 @@ const selectedEmployeeObjects = computed(() =>
           :date-from="dateFrom"
           :date-to="dateTo"
           :order-status-filters="effectiveOrderStatus"
-          :payment-status-filters="paymentStatusFilters"
-          :payment-methods="paymentMethods"
-          :commission-status="commissionStatus"
+          :payment-status-filters="effectivePaymentStatus"
+          :payment-methods="effectivePaymentMethods"
+          :commission-status="effectiveCommissionStatus"
           :view-mode="effectiveViewMode"
         />
       </div>

@@ -85,6 +85,8 @@ export interface EmployeeOrderRow {
   baseDate: string | null
   /** Nº de responsáveis da OS (crédito integral a cada um, Q3). */
   responsibleCount: number
+  /** Responsáveis da OS (id + nome), para exibir avatares com tooltip. */
+  responsibles: Array<{ id: string, name: string }>
   totalAmount: number
   totalCostAmount: number
   employeeCommission: number
@@ -487,6 +489,7 @@ export async function getEmployeeReport(
       const employeeCommission = roundMoney(commissionsByOrderId.get(orderId) || 0)
       const otherEmployeesCommission = roundMoney(otherEmployeesCommissionsByOrderId.get(orderId) || 0)
       const netAmount = roundMoney(totalAmount - totalCostAmount - employeeCommission)
+      const orderResponsibles = getResponsibles(order, employeesMap)
 
       return {
         id: orderId,
@@ -496,7 +499,11 @@ export async function getEmployeeReport(
         status: order.status || null,
         paymentStatus: order.payment_status ? normalizeOrderPaymentStatus(order.payment_status) : null,
         baseDate: orderBaseDay(order),
-        responsibleCount: getResponsibles(order, employeesMap).length,
+        responsibleCount: orderResponsibles.length,
+        // O funcionário do relatório sempre vem primeiro; os demais mantêm a ordem original (sort estável).
+        responsibles: orderResponsibles
+          .map(responsible => ({ id: responsible.id, name: responsible.name }))
+          .sort((a, b) => Number(b.id === employeeId) - Number(a.id === employeeId)),
         totalAmount,
         totalCostAmount,
         employeeCommission,

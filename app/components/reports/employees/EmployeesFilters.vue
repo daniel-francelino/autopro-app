@@ -14,7 +14,7 @@ export interface EmployeesFiltersProps {
   orderStatusLabel?: string
   paymentStatusLabel?: string
   paymentMethodLabel?: string
-  /** 'completed' esconde o filtro de status da OS (base fixa em OS finalizadas). */
+  /** 'completed' esconde status da OS, status da comissão, pagamento e forma de pagamento (base fixa em OS finalizadas). */
   viewMode?: 'completed' | 'custom'
 }
 
@@ -122,8 +122,8 @@ const paymentMethodOptions: TagFilterOption[] = [
         />
       </div>
 
-      <!-- Row 2: commission status -->
-      <div class="grid grid-cols-1 gap-3 col-span-2">
+      <!-- Row 2: commission status (só no Personalizado) -->
+      <div v-if="props.viewMode === 'custom'" class="grid grid-cols-1 gap-3 col-span-2">
         <div>
           <p class="mb-1 text-xs font-medium text-muted">
             {{ props.commissionStatusLabel }}
@@ -138,8 +138,8 @@ const paymentMethodOptions: TagFilterOption[] = [
       </div>
 
       <!-- Row 3 (status da OS só no Personalizado): OS status + payment status + payment method -->
-      <div class="grid grid-cols-1 gap-3 col-span-2" :class="props.viewMode === 'custom' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'">
-        <div v-if="props.viewMode === 'custom'">
+      <div v-if="props.viewMode === 'custom'" class="grid grid-cols-1 gap-3 col-span-2 sm:grid-cols-3">
+        <div>
           <p class="mb-1 text-xs font-medium text-muted">
             {{ props.orderStatusLabel }}
           </p>

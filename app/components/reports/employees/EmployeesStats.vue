@@ -88,15 +88,6 @@ function buildCustomSections(s: SummaryProp | null, orderCount: number) {
           hint: 'Soma do valor dos itens atribuídos a este funcionário nas OS com entrada no período (sem desconto da OS). Uma OS com N responsáveis aparece inteira em cada um: não some os funcionários entre si.'
         },
         {
-          key: 'ticket',
-          label: 'Ticket médio',
-          sub: 'venda bruta ÷ OS',
-          value: formatCurrency(s?.averageTicket ?? 0),
-          icon: 'i-lucide-receipt',
-          color: 'text-primary',
-          hint: 'Venda bruta dividida pelo número de OS do período. Sem OS, mostra R$ 0,00.'
-        },
-        {
           key: 'expenses',
           label: 'Despesas',
           sub: 'custo de peças',
@@ -104,6 +95,15 @@ function buildCustomSections(s: SummaryProp | null, orderCount: number) {
           icon: 'i-lucide-wallet-cards',
           color: 'text-error',
           hint: 'Soma do custo das peças dos mesmos itens atribuídos a este funcionário no período.'
+        },
+        {
+          key: 'ticket',
+          label: 'Ticket médio',
+          sub: 'venda bruta ÷ OS',
+          value: formatCurrency(s?.averageTicket ?? 0),
+          icon: 'i-lucide-receipt',
+          color: 'text-primary',
+          hint: 'Venda bruta dividida pelo número de OS do período. Sem OS, mostra R$ 0,00.'
         }
       ]
     },
@@ -173,15 +173,6 @@ const sections = computed(() => {
           hint: 'Soma do valor dos itens atribuídos a este funcionário nas OS finalizadas do período (sem desconto da OS). Uma OS com N responsáveis aparece inteira em cada um: não some os funcionários entre si.'
         },
         {
-          key: 'ticket',
-          label: 'Ticket médio',
-          sub: 'venda bruta ÷ OS',
-          value: formatCurrency(s?.averageTicket ?? 0),
-          icon: 'i-lucide-receipt',
-          color: 'text-primary',
-          hint: 'Venda bruta dividida pelo número de OS do período. Sem OS, mostra R$ 0,00.'
-        },
-        {
           key: 'expenses',
           label: 'Despesas',
           sub: 'custo de peças',
@@ -189,6 +180,15 @@ const sections = computed(() => {
           icon: 'i-lucide-wallet-cards',
           color: 'text-error',
           hint: 'Soma do custo das peças dos mesmos itens atribuídos a este funcionário no período.'
+        },
+        {
+          key: 'ticket',
+          label: 'Ticket médio',
+          sub: 'venda bruta ÷ OS',
+          value: formatCurrency(s?.averageTicket ?? 0),
+          icon: 'i-lucide-receipt',
+          color: 'text-primary',
+          hint: 'Venda bruta dividida pelo número de OS do período. Sem OS, mostra R$ 0,00.'
         }
       ]
     },
