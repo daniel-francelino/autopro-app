@@ -7,6 +7,7 @@ import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
 import type { SupabaseClientLike } from '../../utils/supabase-pagination'
 import { assertValidDateRange, toNumber, roundMoney, paginate, sortFactor, normalizeReportStatus, formatStatusLabel, normalizeId } from '../../utils/report-helpers'
 import { enforceReportAccess } from '../../utils/license'
+import { normalizeSalesItemsScope, salesItemsBaseDay, isSalesItemsCompletedStatus } from '../../utils/sales-items-scope'
 import type { ClientNameRecord, EmployeeNameRecord, SalesItemsOrderRecord } from '../../types/reports'
 import {
   normalizeNumber,
@@ -177,7 +178,10 @@ export default defineEventHandler(async (event) => {
   const clientIds = mergeFilterLists(query.clientIds, query.clientId)
   const orderIds = mergeFilterLists(query.orderIds, query.orderId)
   const responsibleIds = mergeFilterLists(query.responsibleIds, query.responsibleId)
-  const statusFilters = mergeFilterLists(query.statusFilters, query.status)
+  const scope = normalizeSalesItemsScope(query.scope)
+  const isCustomScope = scope === 'custom'
+  // completed: status fixo (finalizadas); statusFilters/status antigos são ignorados. custom: status livre.
+  const statusFilters = isCustomScope ? mergeFilterLists(query.statusFilters, query.status) : []
   const paymentStatusFilters = mergeFilterLists(query.paymentStatusFilters)
   const paymentMethodFilters = mergeFilterLists(query.paymentMethodFilters, query.paymentMethods, query.formasPagamento)
   const categoryIds = mergeFilterLists(query.categoryIds, query.categoryId)
@@ -252,6 +256,7 @@ export default defineEventHandler(async (event) => {
   const ordersWithPersistedCommission = buildOrdersWithPersistedCommissionSet(commissionRecords)
 
   let filteredOrders = orders.filter((order) => {
+    if (!isCustomScope && !isSalesItemsCompletedStatus(order?.status)) return false
     if (statusFiltersSet.size > 0 && !statusFiltersSet.has(String(order?.status || ''))) return false
     if (paymentStatusFiltersSet.size > 0 && !paymentStatusFiltersSet.has(normalizeReportStatus(order?.payment_status))) return false
     if (paymentMethodFiltersSet.size > 0 && !paymentMethodFiltersSet.has(String(order?.payment_method || 'no_payment'))) return false
@@ -270,7 +275,8 @@ export default defineEventHandler(async (event) => {
       if (!orderCandidates.some(candidate => orderIdsSet.has(candidate))) return false
     }
 
-    const entryDate = order?.entry_date ? new Date(`${order.entry_date}T00:00:00`) : null
+    const baseDay = salesItemsBaseDay(order, scope)
+    const entryDate = baseDay ? new Date(`${baseDay}T00:00:00`) : null
     if ((dateFrom || dateTo) && (!entryDate || Number.isNaN(entryDate.getTime()))) return false
     if (dateFrom && entryDate && entryDate < dateFrom) return false
     if (dateTo && entryDate && entryDate > dateTo) return false
@@ -304,7 +310,7 @@ export default defineEventHandler(async (event) => {
     const status = String(order?.status || '')
     const paymentStatus = normalizeReportStatus(order?.payment_status)
     const paymentMethod = String(order?.payment_method || 'no_payment')
-    const date = String(order?.entry_date || '')
+    const date = String(salesItemsBaseDay(order, scope) || '')
     const responsibles = getResponsibles(order, employeesMap)
 
     const normalizedItems = items.map((item, index) => {
@@ -610,7 +616,8 @@ export default defineEventHandler(async (event) => {
           items: paginatedItems,
           pagination,
           sort: { sortBy, sortOrder },
-          viewMode
+          viewMode,
+          scope
         }
       }
     }

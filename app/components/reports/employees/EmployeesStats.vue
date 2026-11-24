@@ -13,7 +13,7 @@ const props = defineProps<{
     pendingCommissions?: number
     orderCount?: number
     averageTicket?: number
-    unlaunched?: { total: number, orders: number, releasableNow: number, awaitingReceipt: number } | null
+    unlaunched?: { total: number, orders: number, releasableNow: number, awaitingReceipt: number, inProgress?: { total: number, orders: number } } | null
     unlaunchedUnavailable?: boolean
   } | null
   loading?: boolean
@@ -26,6 +26,11 @@ function formatCurrency(v: number | string) {
 }
 
 type SummaryProp = NonNullable<typeof props.summary>
+
+// Ganho sobre peças = venda bruta − despesas (custo de peças), antes da comissão. Arredonda em centavos.
+function partsProfit(s: SummaryProp | null) {
+  return Math.round(((s?.grossSales ?? 0) - (s?.osExpenses ?? 0)) * 100) / 100
+}
 
 interface Detail { label: string, value: string }
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
@@ -46,18 +51,26 @@ function unlaunchedCards(s: SummaryProp | null) {
   }
   const u = s?.unlaunched
   if (!u) return []
+  const custom = !!u.inProgress
+  // "Liberável agora"/"Aguardando recebimento" não aparecem: são dois modos de liberação e a empresa usa só um.
+  // Por OS concluída: só o total. Personalizado: concluídas x em andamento.
+  const details: Detail[] = u.inProgress
+    ? [
+        { label: `Concluídas · ${plural(Math.max(u.orders - u.inProgress.orders, 0), 'OS', 'OS')}`, value: formatCurrency(Math.max(u.total - u.inProgress.total, 0)) },
+        { label: `Em andamento · ${plural(u.inProgress.orders, 'OS', 'OS')}`, value: formatCurrency(u.inProgress.total) }
+      ]
+    : []
   return [{
     key: 'unlaunched',
     label: 'Sem comissão lançada',
-    sub: `${plural(u.orders, 'OS concluída', 'OS concluídas')} com restante a lançar`,
+    sub: `${plural(u.orders, custom ? 'OS' : 'OS concluída', custom ? 'OS' : 'OS concluídas')} com restante a lançar`,
     value: formatCurrency(u.total),
     icon: 'i-lucide-alert-triangle',
     color: 'text-amber-500',
-    details: [
-      { label: 'Liberável agora', value: formatCurrency(u.releasableNow) },
-      { label: 'Aguardando recebimento', value: formatCurrency(u.awaitingReceipt) }
-    ] as Detail[],
-    hint: 'OS concluídas no período com comissão deste funcionário ainda a lançar. O valor é estimado: o direito calculado pelas regras vigentes menos o já lançado; muda se a OS ou o plano mudar. Liberável agora é o que o modo da OS já permite lançar.'
+    details,
+    hint: custom
+      ? 'OS do período e dos status escolhidos (concluídas e ainda em andamento) com comissão deste funcionário ainda a lançar. O valor é estimado: o direito calculado pelas regras vigentes menos o já lançado; muda se a OS ou o plano mudar. As OS ainda em andamento aparecem separadas das concluídas.'
+      : 'OS concluídas no período com comissão deste funcionário ainda a lançar. O valor é estimado: o direito calculado pelas regras vigentes menos o já lançado; muda se a OS ou o plano mudar.'
   }]
 }
 
@@ -95,6 +108,15 @@ function buildCustomSections(s: SummaryProp | null, orderCount: number) {
           icon: 'i-lucide-wallet-cards',
           color: 'text-error',
           hint: 'Soma do custo das peças dos mesmos itens atribuídos a este funcionário no período.'
+        },
+        {
+          key: 'partsProfit',
+          label: 'Ganho sobre peças',
+          sub: 'venda bruta − despesas',
+          value: formatCurrency(partsProfit(s)),
+          icon: 'i-lucide-trending-up',
+          color: partsProfit(s) < 0 ? 'text-error' : 'text-success',
+          hint: 'Venda bruta menos Despesas (custo das peças), antes de descontar a comissão. Fica negativo quando o custo das peças supera a venda.'
         },
         {
           key: 'ticket',
@@ -138,7 +160,8 @@ function buildCustomSections(s: SummaryProp | null, orderCount: number) {
           icon: 'i-lucide-clock',
           color: 'text-amber-500',
           hint: 'Comissão ainda pendente, entre as OS com entrada no período (a base é a entrada da OS, não o vencimento).'
-        }
+        },
+        ...unlaunchedCards(s)
       ]
     }
   ]
@@ -180,6 +203,15 @@ const sections = computed(() => {
           icon: 'i-lucide-wallet-cards',
           color: 'text-error',
           hint: 'Soma do custo das peças dos mesmos itens atribuídos a este funcionário no período.'
+        },
+        {
+          key: 'partsProfit',
+          label: 'Ganho sobre peças',
+          sub: 'venda bruta − despesas',
+          value: formatCurrency(partsProfit(s)),
+          icon: 'i-lucide-trending-up',
+          color: partsProfit(s) < 0 ? 'text-error' : 'text-success',
+          hint: 'Venda bruta menos Despesas (custo das peças), antes de descontar a comissão. Fica negativo quando o custo das peças supera a venda.'
         },
         {
           key: 'ticket',

@@ -155,7 +155,7 @@ describe('3.8 customers', () => {
 })
 
 describe('3.9 sales-items', () => {
-  const summary = async (q: Record<string, unknown> = {}) => (await getData('sales-items', { pageSize: 100, ...q })).salesItemsReport.summary
+  const summary = async (q: Record<string, unknown> = {}) => (await getData('sales-items', { pageSize: 100, scope: 'custom', ...q })).salesItemsReport.summary
   it('[ATUAL] sem filtro: 7 itens, 5 OS, qtd 8, custo 170, receita 2000 (inclui D e E)', async () => {
     expect(await summary()).toMatchObject({ itemCount: 7, orderCount: 5, totalQuantity: 8, totalCost: 170, totalRevenue: 2000 })
   })
@@ -175,10 +175,10 @@ describe('3.9 sales-items', () => {
     expect((await summary()).totalCommissionCost).toBe(0)
   })
   it('[ATUAL] org B fora; starter => 403', async () => {
-    const d = await getData('sales-items', { pageSize: 100 })
+    const d = await getData('sales-items', { pageSize: 100, scope: 'custom' })
     expect(JSON.stringify(d)).not.toContain('123456')
     fake.tables.subscriptions![0]!.plan_key = 'starter'
-    expect((await callGet('sales-items')).status).toBe(403)
+    expect((await callGet('sales-items', { scope: 'custom' })).status).toBe(403)
   })
   it.fails('[FAIL BL-21] item com total 0 vale igual na lista e no export (alvo 850)', async () => {
     expect((await summary({ statusFilters: DONE })).totalRevenue).toBe(850)
@@ -188,7 +188,7 @@ describe('3.9 sales-items', () => {
 
 describe('3.13 export-sales-items', () => {
   const exportRevenue = async (body: Record<string, unknown> = {}) => {
-    const { rows, footer } = decodeCsv(await callPost('export-sales-items', body))
+    const { rows, footer } = decodeCsv(await callPost('export-sales-items', { scope: 'custom', ...body }))
     return { rows, footer, revenue: rows.reduce((s, r) => s + brl(r[6]), 0) }
   }
   it('[ATUAL] concluídas: 5 linhas e receita 850 (item de total 0 vale 0 no export)', async () => {
@@ -198,11 +198,11 @@ describe('3.13 export-sales-items', () => {
     expect(e.revenue).toBe(850)
   })
   it.fails('[FAIL BL-21] paridade tela x export de receita (lista 900 x export 850)', async () => {
-    const list = (await getData('sales-items', { pageSize: 100, statusFilters: DONE })).salesItemsReport.summary.totalRevenue
+    const list = (await getData('sales-items', { pageSize: 100, scope: 'custom', statusFilters: DONE })).salesItemsReport.summary.totalRevenue
     expect((await exportRevenue({ statusFilters: DONE })).revenue).toBe(list)
   })
   it('[ATUAL] pro => 200; org B fora', async () => {
-    const r = await callPost('export-sales-items', { statusFilters: DONE })
+    const r = await callPost('export-sales-items', { scope: 'custom', statusFilters: DONE })
     expect(r.status).toBe(200)
     expect(decodeCsv(r).text).not.toContain('123456')
   })
@@ -211,4 +211,53 @@ describe('3.13 export-sales-items', () => {
     expect((await callPost('export-sales-items', { statusFilters: DONE })).status).toBe(403)
   })
   it.todo('BL-08: escape CSV (nome de cliente "=cmd", espaço antes de "=", "\\r", negativos)')
+})
+
+describe('sales-items: views (scope) completed x custom', () => {
+  const list = async (q: Record<string, unknown> = {}) => (await getData('sales-items', { pageSize: 100, viewMode: 'os', ...q })).salesItemsReport
+  const orderIdsOf = (r: any) => r.table.items.map((i: any) => i.orderId).sort()
+  const exportRows = async (body: Record<string, unknown> = {}) => decodeCsv(await callPost('export-sales-items', body)).rows
+  const setOrder = (id: string, patch: Record<string, unknown>) => Object.assign(fake.tables.service_orders!.find(o => o.id === id)!, patch)
+
+  it('padrão (sem scope) = concluída: só finalizadas, ignora statusFilters antigos e exclui cancelada/orçamento/andamento', async () => {
+    const base = await list()
+    const withStale = await list({ statusFilters: 'cancelled' })
+    expect(withStale.summary).toEqual(base.summary)
+    const ids = orderIdsOf(base)
+    expect(ids).not.toContain('D')
+    expect(ids).not.toContain('E')
+    expect(ids).not.toContain('F')
+    expect(base.table.scope).toBe('completed')
+    expect(base.summary).toMatchObject({ orderCount: 3, itemCount: 5 })
+  })
+
+  it('concluída usa conclusão com fallback na entrada', async () => {
+    setOrder('K', { completion_date: '2026-04-10' }) // entrou em março, concluiu em abril
+    setOrder('J', { entry_date: '2026-02-20', completion_date: '2026-03-15' }) // entrou em fevereiro, concluiu em março
+    const march = await list()
+    expect(orderIdsOf(march)).toEqual(['I', 'J']) // I sem completion_date: cai na entrada
+    expect(march.table.items.find((i: any) => i.orderId === 'J').date).toBe('2026-03-15')
+    const april = await list({ dateFrom: '2026-04-01', dateTo: '2026-04-30' })
+    expect(orderIdsOf(april)).toEqual(['K'])
+  })
+
+  it('custom preserva o comportamento atual: entrada, status livre, sem seleção = todos', async () => {
+    setOrder('K', { completion_date: '2026-04-10' })
+    const all = await list({ scope: 'custom' })
+    expect(all.summary).toMatchObject({ itemCount: 7, orderCount: 5 })
+    expect(orderIdsOf(all)).toEqual(['D', 'E', 'I', 'J', 'K']) // data-base = entrada
+    const cancelled = await list({ scope: 'custom', statusFilters: 'cancelled' })
+    expect(orderIdsOf(cancelled)).toEqual(['D'])
+  })
+
+  it('exportação coerente com a tela nas duas views', async () => {
+    setOrder('K', { completion_date: '2026-04-10' })
+    for (const body of [{}, { scope: 'completed', statusFilters: ['cancelled'] }, { scope: 'custom' }, { scope: 'custom', statusFilters: ['cancelled'] }]) {
+      const screen = await list({ ...body, viewMode: 'item' })
+      const rows = await exportRows(body)
+      expect(rows).toHaveLength(screen.summary.itemCount)
+    }
+    expect(await exportRows({ scope: 'completed' })).toHaveLength(3) // K saiu do mês (concluída em abril)
+    expect(await exportRows({ scope: 'custom' })).toHaveLength(7)
+  })
 })

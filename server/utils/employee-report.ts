@@ -141,7 +141,7 @@ export interface EmployeeReportSummary {
   /** Venda bruta / nº de OS (0 sem OS). */
   averageTicket: number
   /** OS concluídas do período ainda sem comissão lançada (estimativa). null = não se aplica à view/filtros. */
-  unlaunched?: { total: number, orders: number, releasableNow: number, awaitingReceipt: number } | null
+  unlaunched?: { total: number, orders: number, releasableNow: number, awaitingReceipt: number, inProgress?: { total: number, orders: number } } | null
   /** true quando o cálculo se aplicava mas falhou (o card aparece como indisponível). */
   unlaunchedUnavailable?: boolean
 }

@@ -57,6 +57,7 @@ const props = defineProps<{
   open: boolean
   loading: boolean
   data: SalesItemsDetailData | null
+  dateLabel?: string
 }>()
 
 defineEmits<{
@@ -255,7 +256,7 @@ function costSourceSummaryColor(value: string | null | undefined): BadgeColor {
               </div>
               <div>
                 <p class="text-xs text-muted">
-                  Data
+                  {{ props.dateLabel ?? 'Data' }}
                 </p>
                 <p class="font-medium text-highlighted">
                   {{ formatDate(props.data.date) }}

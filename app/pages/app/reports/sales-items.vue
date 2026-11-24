@@ -96,6 +96,17 @@ const debouncedSearch = refDebounced(search, 400)
 const pageSize = 20
 const viewMode = useReportQueryParam('view', 'item' as 'item' | 'os')
 
+// Escopo: 'completed' (Por OS concluída, padrão) e 'custom' (Personalizado). Distinto de `view` (item/OS).
+// Na view concluída o status é fixo no servidor: não envia statusFilters (valores antigos da URL não filtram).
+const salesView = useReportQueryParam('salesView', 'completed' as 'completed' | 'custom')
+const scope = computed<'completed' | 'custom'>(() => salesView.value === 'custom' ? 'custom' : 'completed')
+const effectiveStatusFilters = computed(() => scope.value === 'custom' ? statusFilters.value : [])
+const dateLabel = computed(() => scope.value === 'custom' ? 'Entrada' : 'Conclusão')
+const scopeItems = [
+  { label: 'Por OS concluída', value: 'completed' as const, icon: 'i-lucide-circle-check' },
+  { label: 'Personalizado', value: 'custom' as const, icon: 'i-lucide-sliders-horizontal' }
+]
+
 const page = ref(1)
 const accumulatedItems = ref<Array<SalesItemRow | SalesOrderRow>>([])
 const totalFromServer = ref(0)
@@ -155,10 +166,11 @@ watch([
   dateTo,
   debouncedSearch,
   viewMode,
+  scope,
   clientIds,
   orderIds,
   responsibleIds,
-  statusFilters,
+  effectiveStatusFilters,
   paymentStatusFilters,
   paymentMethodFilters,
   categoryIds,
@@ -172,7 +184,7 @@ watch([
 })
 
 const queryKey = computed(() =>
-  `report-sales-items-${dateFrom.value}-${dateTo.value}-${debouncedSearch.value}-${page.value}-${viewMode.value}-${clientIds.value.join(',')}-${orderIds.value.join(',')}-${responsibleIds.value.join(',')}-${statusFilters.value.join(',')}-${paymentStatusFilters.value.join(',')}-${paymentMethodFilters.value.join(',')}-${categoryIds.value.join(',')}-${costFilters.value.join(',')}-${costSources.value.join(',')}-${sortBy.value}-${sortOrder.value}`
+  `report-sales-items-${dateFrom.value}-${dateTo.value}-${debouncedSearch.value}-${page.value}-${viewMode.value}-${scope.value}-${clientIds.value.join(',')}-${orderIds.value.join(',')}-${responsibleIds.value.join(',')}-${effectiveStatusFilters.value.join(',')}-${paymentStatusFilters.value.join(',')}-${paymentMethodFilters.value.join(',')}-${categoryIds.value.join(',')}-${costFilters.value.join(',')}-${costSources.value.join(',')}-${sortBy.value}-${sortOrder.value}`
 )
 
 const { data, status } = await useAsyncData(
@@ -186,10 +198,11 @@ const { data, status } = await useAsyncData(
       page: page.value,
       pageSize,
       viewMode: viewMode.value,
+      scope: scope.value,
       clientIds: clientIds.value.length ? clientIds.value : undefined,
       orderIds: orderIds.value.length ? orderIds.value : undefined,
       responsibleIds: responsibleIds.value.length ? responsibleIds.value : undefined,
-      statusFilters: statusFilters.value.length ? statusFilters.value : undefined,
+      statusFilters: effectiveStatusFilters.value.length ? effectiveStatusFilters.value : undefined,
       paymentStatusFilters: paymentStatusFilters.value.length ? paymentStatusFilters.value : undefined,
       paymentMethodFilters: paymentMethodFilters.value.length ? paymentMethodFilters.value : undefined,
       categoryIds: categoryIds.value.length ? categoryIds.value : undefined,
@@ -286,10 +299,11 @@ async function openDetail(row: SalesItemRow | SalesOrderRow) {
         dateTo: dateTo.value,
         searchTerm: debouncedSearch.value || undefined,
         viewMode: viewMode.value,
+        scope: scope.value,
         clientIds: clientIds.value.length ? clientIds.value : undefined,
         orderIds: orderIds.value.length ? orderIds.value : undefined,
         responsibleIds: responsibleIds.value.length ? responsibleIds.value : undefined,
-        statusFilters: statusFilters.value.length ? statusFilters.value : undefined,
+        statusFilters: effectiveStatusFilters.value.length ? effectiveStatusFilters.value : undefined,
         paymentStatusFilters: paymentStatusFilters.value.length ? paymentStatusFilters.value : undefined,
         paymentMethodFilters: paymentMethodFilters.value.length ? paymentMethodFilters.value : undefined,
         categoryIds: categoryIds.value.length ? categoryIds.value : undefined,
@@ -320,12 +334,13 @@ async function exportReport(format: 'csv' | 'pdf') {
         body: {
           format,
           viewMode: viewMode.value,
+          scope: scope.value,
           dateFrom: dateFrom.value,
           dateTo: dateTo.value,
           clientIds: clientIds.value.length ? clientIds.value : undefined,
           orderIds: orderIds.value.length ? orderIds.value : undefined,
           responsibleIds: responsibleIds.value.length ? responsibleIds.value : undefined,
-          statusFilters: statusFilters.value.length ? statusFilters.value : undefined,
+          statusFilters: effectiveStatusFilters.value.length ? effectiveStatusFilters.value : undefined,
           paymentStatusFilters: paymentStatusFilters.value.length ? paymentStatusFilters.value : undefined,
           paymentMethods: paymentMethodFilters.value.length ? paymentMethodFilters.value : undefined,
           categoryIds: categoryIds.value.length ? categoryIds.value : undefined,
@@ -365,6 +380,14 @@ async function exportReport(format: 'csv' | 'pdf') {
 
     <template #body>
       <div class="space-y-4 p-4">
+        <UTabs
+          v-model="salesView"
+          :items="scopeItems"
+          :content="false"
+          variant="link"
+          class="min-w-0"
+        />
+
         <ReportsSalesItemsFilters
           v-model:date-from="dateFrom"
           v-model:date-to="dateTo"
@@ -382,6 +405,7 @@ async function exportReport(format: 'csv' | 'pdf') {
           :responsibles="filters.availableResponsibles ?? []"
           :statuses="filters.availableStatuses ?? []"
           :categories="filters.availableCategories ?? []"
+          :scope="scope"
         />
 
         <ReportsSalesItemsSummary
@@ -526,6 +550,7 @@ async function exportReport(format: 'csv' | 'pdf') {
         :open="detailOpen"
         :loading="detailLoading"
         :data="detailData"
+        :date-label="dateLabel"
         @update:open="detailOpen = $event"
       />
     </template>

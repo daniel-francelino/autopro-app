@@ -15,6 +15,8 @@ const props = defineProps<{
   responsibles: Array<{ value: string, label: string }>
   categories: Array<{ value: string, label: string }>
   statuses: Array<{ value: string, label: string }>
+  // 'completed': status da OS é fixo no servidor, então o filtro fica oculto.
+  scope?: 'completed' | 'custom'
 }>()
 
 const dateFrom = defineModel<string>('dateFrom')
@@ -97,7 +99,7 @@ const statusOptions = computed<TagFilterOption[]>(() =>
 
       <div class="col-span-2">
         <p class="mb-1 text-xs font-medium text-muted">
-          Período
+          {{ props.scope === 'custom' ? 'Período (data de entrada)' : 'Período (data de conclusão)' }}
         </p>
         <UiDateRangePicker
           v-model:from="dateFrom"
@@ -183,7 +185,7 @@ const statusOptions = computed<TagFilterOption[]>(() =>
       </div>
 
       <div class="col-span-2 grid grid-cols-1 gap-3 lg:grid-cols-3">
-        <div>
+        <div v-if="props.scope === 'custom'">
           <p class="mb-1 text-xs font-medium text-muted">
             Status da OS
           </p>

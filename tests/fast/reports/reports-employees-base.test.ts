@@ -255,13 +255,21 @@ describe('View Personalizado (viewMode=custom): entrada da OS, status livre', ()
   })
 })
 
-describe('Sem comissão lançada do funcionário (view Por OS concluída)', () => {
-  it('summary.unlaunched bate com a tela de Comissões (mesma base) para o funcionário; some no Personalizado e com filtro que a descaracteriza', async () => {
+describe('Sem comissão lançada do funcionário', () => {
+  it('summary.unlaunched bate com a tela de Comissões (mesma base) para o funcionário; no Personalizado inclui OS em andamento; some com filtro que a descaracteriza', async () => {
     const r = await emp({ employeeId: 'e1' })
     expect(r.summary.unlaunchedUnavailable).toBe(false)
     const com = (await getData('commissions', { employeeIds: ['e1'], dateField: 'completion', dateFrom: '2026-03-01', dateTo: '2026-03-31', recordType: 'commission' })).summary.unlaunched
     expect(r.summary.unlaunched).toMatchObject({ total: com.completed.total, orders: com.completed.orders, releasableNow: com.completed.releasableNow, awaitingReceipt: com.completed.awaitingReceipt })
-    expect((await emp({ employeeId: 'e1', viewMode: 'custom' })).summary.unlaunched).toBeNull()
+    // Personalizado: base livre, o card também soma as OS em andamento (concluídas + em andamento = total da tela de Comissões).
+    const custom = (await emp({ employeeId: 'e1', viewMode: 'custom' })).summary.unlaunched
+    expect(custom).toMatchObject({
+      total: com.total,
+      releasableNow: com.completed.releasableNow,
+      awaitingReceipt: com.completed.awaitingReceipt,
+      inProgress: { total: com.inProgress.total, orders: com.inProgress.orders }
+    })
+    expect(custom.total).toBeCloseTo(com.completed.total + com.inProgress.total, 2)
     expect((await emp({ employeeId: 'e1', commissionStatus: 'paid' })).summary.unlaunched).toBeNull()
     expect((await emp({ employeeId: 'e1', paymentMethods: 'pix' })).summary.unlaunched).toBeNull()
   })

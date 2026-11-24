@@ -6,6 +6,7 @@ import { resolveOrganizationId } from '../../utils/organization'
 import { buildReportDownloadData, defineReportExportHandler } from '../../utils/report-export'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
 import { enforceReportAccess } from '../../utils/license'
+import { normalizeSalesItemsScope, salesItemsBaseDay, isSalesItemsCompletedStatus } from '../../utils/sales-items-scope'
 import { assertValidDateRange, toNumber, roundMoney, formatCurrency, formatOptionalDate, normalizeReportStatus } from '../../utils/report-helpers'
 
 interface ItemCommission {
@@ -33,6 +34,7 @@ interface OrderRecord {
   id?: unknown
   number?: unknown
   entry_date?: string | null
+  completion_date?: string | null
   status?: unknown
   payment_status?: unknown
   payment_method?: unknown
@@ -327,7 +329,10 @@ export default defineReportExportHandler('export-sales-items', async (event) => 
   const clientIds = new Set(parseStringList(body?.clientIds).concat(parseStringList(body?.clientId)))
   const orderIds = new Set(parseStringList(body?.orderIds).concat(parseStringList(body?.orderId)))
   const responsibleIdsSet = new Set(parseStringList(body?.responsibleIds).concat(parseStringList(body?.responsibleId)))
-  const statusFiltersSet = new Set(parseStringList(body?.statusFilters).concat(parseStringList(body?.status)))
+  const scope = normalizeSalesItemsScope(body?.scope)
+  const isCustomScope = scope === 'custom'
+  // completed: status fixo (finalizadas), statusFilters/status ignorados; custom: status livre.
+  const statusFiltersSet = new Set(isCustomScope ? parseStringList(body?.statusFilters).concat(parseStringList(body?.status)) : [])
   const paymentStatusFiltersSet = new Set(parseStringList(body?.paymentStatusFilters))
   const categoryIdsSet = new Set(parseStringList(body?.categoryIds).concat(parseStringList(body?.categoryId)))
   const costFilterSet = new Set(parseStringList(body?.costFilter).filter(v => v === 'withCost' || v === 'zeroCost'))
@@ -381,10 +386,12 @@ export default defineReportExportHandler('export-sales-items', async (event) => 
   const rows: ReportTableRow[] = []
 
   for (const order of orders) {
-    const orderEntryDate = order?.entry_date ? new Date(`${order.entry_date}T00:00:00`) : null
+    const baseDay = salesItemsBaseDay(order, scope)
+    const orderEntryDate = baseDay ? new Date(`${baseDay}T00:00:00`) : null
     if (!orderEntryDate || Number.isNaN(orderEntryDate.getTime())) continue
     if (dateFrom && orderEntryDate < dateFrom) continue
     if (dateTo && orderEntryDate > dateTo) continue
+    if (!isCustomScope && !isSalesItemsCompletedStatus(order?.status)) continue
     if (statusFiltersSet.size > 0 && !statusFiltersSet.has(String(order?.status || ''))) continue
     if (paymentStatusFiltersSet.size > 0 && !paymentStatusFiltersSet.has(normalizeReportStatus(order?.payment_status))) continue
     if (paymentMethodsSet.size > 0) {
@@ -466,7 +473,7 @@ export default defineReportExportHandler('export-sales-items', async (event) => 
         totalValue: item.totalValue,
         responsible: itemResponsibles.length > 0 ? itemResponsibles.map(r => r.name).join(', ') : 'No responsible',
         responsibleIds: itemResponsibles.map(r => String(r.id)),
-        orderId: orderFilterValue, date: String(order?.entry_date || '')
+        orderId: orderFilterValue, date: String(baseDay || '')
       })
     }
   }

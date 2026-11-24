@@ -122,23 +122,8 @@ const paymentMethodOptions: TagFilterOption[] = [
         />
       </div>
 
-      <!-- Row 2: commission status (só no Personalizado) -->
-      <div v-if="props.viewMode === 'custom'" class="grid grid-cols-1 gap-3 col-span-2">
-        <div>
-          <p class="mb-1 text-xs font-medium text-muted">
-            {{ props.commissionStatusLabel }}
-          </p>
-          <UiTagFilter
-            v-model="commissionStatus"
-            :options="commissionStatusOptions"
-            placeholder="Todos"
-            class="w-full"
-          />
-        </div>
-      </div>
-
-      <!-- Row 3 (status da OS só no Personalizado): OS status + payment status + payment method -->
-      <div v-if="props.viewMode === 'custom'" class="grid grid-cols-1 gap-3 col-span-2 sm:grid-cols-3">
+      <!-- Row 2 (só no Personalizado): status da OS + pagamento + forma de pagamento + status da comissão -->
+      <div v-if="props.viewMode === 'custom'" class="grid grid-cols-1 gap-3 col-span-2 sm:grid-cols-2">
         <div>
           <p class="mb-1 text-xs font-medium text-muted">
             {{ props.orderStatusLabel }}
@@ -169,6 +154,17 @@ const paymentMethodOptions: TagFilterOption[] = [
             v-model="paymentMethods"
             :options="paymentMethodOptions"
             placeholder="Todas"
+            class="w-full"
+          />
+        </div>
+        <div>
+          <p class="mb-1 text-xs font-medium text-muted">
+            {{ props.commissionStatusLabel }}
+          </p>
+          <UiTagFilter
+            v-model="commissionStatus"
+            :options="commissionStatusOptions"
+            placeholder="Todos"
             class="w-full"
           />
         </div>

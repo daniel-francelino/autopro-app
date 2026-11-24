@@ -194,7 +194,7 @@ const viewItems = [
 const baseDateHeader = computed(() => props.viewMode === 'custom' ? 'Entrada' : 'Conclusão')
 
 // Colunas compactas: dados relacionados dividem a célula (duas linhas) e o cabeçalho traz os dois nomes ("A / B").
-const columnsByView = computed<Record<ViewMode, { accessorKey?: string, id: string, header: string }[]>>(() => ({
+const columnsByView = computed<Record<ViewMode, { accessorKey?: string, id: string, header: string, enableSorting?: boolean, meta?: { class?: { th?: string } } }[]>>(() => ({
   orders: [
     { id: 'o_number', accessorKey: 'baseDate', header: `OS / ${baseDateHeader.value}` },
     { id: 'o_clientName', accessorKey: 'clientName', header: 'Cliente' },
@@ -202,14 +202,16 @@ const columnsByView = computed<Record<ViewMode, { accessorKey?: string, id: stri
     { id: 'o_totalAmount', accessorKey: 'totalAmount', header: 'Venda bruta (itens)' },
     { id: 'o_totalCostAmount', accessorKey: 'totalCostAmount', header: 'Despesas' },
     { id: 'o_employeeCommission', accessorKey: 'employeeCommission', header: 'Comissão' },
-    { id: 'o_netAmount', accessorKey: 'netAmount', header: 'Líquido após comissão' }
+    { id: 'o_netAmount', accessorKey: 'netAmount', header: 'Ganho líquido' },
+    { id: 'actions', header: '', enableSorting: false }
   ],
   commissions: [
     { id: 'c_dueDate', accessorKey: 'dueDate', header: 'Vigência' },
     { id: 'c_orderNumber', accessorKey: 'orderNumber', header: 'OS' },
     { id: 'c_orderStatus', header: 'Status OS / Pagamento', meta: { class: { th: 'text-left' } } },
     { id: 'c_amount', accessorKey: 'amount', header: 'Valor' },
-    { id: 'c_status', header: 'Status comissão' }
+    { id: 'c_status', header: 'Status comissão' },
+    { id: 'actions', header: '', enableSorting: false }
   ],
   items: [
     { id: 'i_orderNumber', accessorKey: 'date', header: `OS / ${baseDateHeader.value}` },
@@ -218,7 +220,8 @@ const columnsByView = computed<Record<ViewMode, { accessorKey?: string, id: stri
     { id: 'i_totalValue', accessorKey: 'totalValue', header: 'Valor' },
     { id: 'i_totalCost', accessorKey: 'totalCost', header: 'Custo' },
     { id: 'i_commissionCost', accessorKey: 'commissionCost', header: 'Comissão' },
-    { id: 'i_profit', accessorKey: 'profit', header: 'Líquido após comissão' }
+    { id: 'i_profit', accessorKey: 'profit', header: 'Ganho líquido' },
+    { id: 'actions', header: '', enableSorting: false }
   ]
 }))
 
@@ -261,6 +264,11 @@ function commissionRow(row: { original: unknown }): EmployeeCommissionRow {
 }
 function itemRow(row: { original: unknown }): EmployeeItemRow {
   return row.original as EmployeeItemRow
+}
+function openOrderId(row: { original: unknown }): string | null {
+  if (view.value === 'orders') return orderRow(row).id || null
+  if (view.value === 'commissions') return commissionRow(row).orderId || null
+  return itemRow(row).orderId || null
 }
 
 // Export
@@ -380,6 +388,20 @@ async function exportReport(format: 'csv' | 'pdf') {
         :empty-title="emptyState.title"
         :empty-description="emptyState.description"
       >
+        <!-- Abrir a OS em nova aba (coluna de ações compartilhada pelas 3 views) -->
+        <template #actions-cell="{ row }">
+          <UTooltip v-if="openOrderId(row)" text="Abrir OS">
+            <UButton
+              :to="`/app/service-orders/${openOrderId(row)}`"
+              target="_blank"
+              icon="i-lucide-external-link"
+              aria-label="Abrir OS"
+              color="neutral"
+              variant="ghost"
+              size="xs"
+            />
+          </UTooltip>
+        </template>
         <!-- OS trabalhadas -->
         <template #o_number-cell="{ row }">
           <div class="leading-tight">
