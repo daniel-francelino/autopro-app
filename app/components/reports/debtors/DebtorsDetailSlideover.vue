@@ -432,7 +432,7 @@ const headerSubtitle = computed(() => {
                   variant="outline"
                   icon="i-lucide-external-link"
                   label="Ver OS"
-                  :to="`/app/service-orders?id=${item.orderId}`"
+                  :to="`/app/service-orders/${item.orderId}`"
                   target="_blank"
                 />
               </div>

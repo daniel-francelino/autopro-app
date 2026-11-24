@@ -606,7 +606,7 @@ async function exportReport(format: 'csv' | 'pdf') {
       <template #actions-cell="{ row }">
         <UTooltip v-if="rowItem(row).rowKind === 'order'" text="Abrir OS">
           <UButton
-            :to="`/app/service-orders?id=${rowItem(row).orderId}`"
+            :to="`/app/service-orders/${rowItem(row).orderId}`"
             target="_blank"
             icon="i-lucide-external-link"
             aria-label="Abrir OS"

@@ -11,7 +11,7 @@
 //  - D-4: o autor da edição não é notificado.
 //  - Retorno: `commissionsStale: true` quando a OS tem comissão liberada (registros não excluídos).
 //  - Notificação: type 'system', channels ['in_app'], category 'commissions', source 'service_order',
-//    link_path '/app/service-orders?id=<id>' (mesma rota usada pelas telas de relatório), sem e-mail.
+// link_path '/app/service-orders/<id>' (mesma rota usada pelas telas de relatório), sem e-mail.
 //  - Destinatários: admin da org (role de sistema 'admin') + ativos com 'financial.update'; org isolada.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeEvent, installNitroGlobals, installServerUtilsGlobals, callHandler } from '../../support/handler-harness'
@@ -293,7 +293,7 @@ describe('P10-06..P10-12: notificação no sistema', () => {
       expect(n).toMatchObject({
         organization_id: 'org-a',
         type: 'system',
-        link_path: '/app/service-orders?id=o1',
+        link_path: '/app/service-orders/o1',
         category: 'commissions',
         source: 'service_order'
       })

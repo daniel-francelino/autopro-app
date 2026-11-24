@@ -169,7 +169,7 @@ const statusLabelMap: Record<string, string> = {
             v-for="order in historyOrders"
             :key="order.id"
             class="flex cursor-pointer items-start justify-between gap-4 rounded-lg border border-default p-3 transition-colors hover:bg-elevated"
-            @click="navigateTo(`/app/service-orders?id=${order.id}`)"
+            @click="navigateTo(`/app/service-orders/${order.id}`)"
           >
             <div class="min-w-0 flex-1">
               <p class="text-sm font-semibold text-highlighted">

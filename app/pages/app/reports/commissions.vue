@@ -56,10 +56,6 @@ const viewItems = [
   { label: 'Por pagamento', value: 'payment' as const, icon: 'i-lucide-credit-card' },
   { label: 'Por conclusão da OS', value: 'completion' as const, icon: 'i-lucide-clipboard-check' }
 ]
-const viewDescription: Record<CommissionView, string> = {
-  payment: 'Comissões pela vigência (prazo de pagamento) no período: o que já foi pago e o que ainda está pendente.',
-  completion: 'Conferência das OS concluídas e do que falta lançar de comissão.'
-}
 
 // Filter state
 const commissionStatus = useReportQueryParam('commissionStatus', [] as string[])
@@ -581,7 +577,7 @@ async function exportReport(format: 'csv' | 'pdf') {
 
     <template #body>
       <div class="space-y-4 p-4">
-        <div class="flex items-center gap-1">
+        <div>
           <UTabs
             v-model="view"
             :items="viewItems"
@@ -589,20 +585,6 @@ async function exportReport(format: 'csv' | 'pdf') {
             variant="link"
             class="min-w-0 flex-1"
           />
-          <UTooltip
-            :text="viewDescription[view]"
-            :content="{ side: 'bottom', align: 'end' }"
-            :ui="{ content: 'h-auto max-w-xs whitespace-normal break-words py-1.5' }"
-          >
-            <UButton
-              icon="i-lucide-info"
-              color="neutral"
-              variant="ghost"
-              size="xs"
-              class="shrink-0"
-              aria-label="Sobre esta visão"
-            />
-          </UTooltip>
         </div>
 
         <ReportsCommissionsCompletionView v-if="view === 'completion'" />

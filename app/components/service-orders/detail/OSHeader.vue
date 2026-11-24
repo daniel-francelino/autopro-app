@@ -30,6 +30,8 @@ const props = defineProps<{
   /** orders.history: o botão só existe no DOM com a permissão (sem disabled/tooltip) */
   canViewHistory?: boolean
   historyOpen?: boolean
+  /** Na página de detalhe não há o que fechar: o botão X some (a navegação é o "Voltar" da página). */
+  hideClose?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -268,6 +270,7 @@ const canEdit = computed(() =>
     </div>
 
     <UButton
+      v-if="!hideClose"
       icon="i-lucide-x"
       color="neutral"
       variant="ghost"

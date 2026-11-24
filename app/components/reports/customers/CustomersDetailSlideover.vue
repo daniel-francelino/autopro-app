@@ -222,7 +222,7 @@ function clientInitial(name?: string) {
             <NuxtLink
               v-for="order in data.orders"
               :key="order.id"
-              :to="`/app/service-orders?id=${order.id}`"
+              :to="`/app/service-orders/${order.id}`"
               target="_blank"
               rel="noopener"
               :aria-label="`Abrir OS #${order.number} em nova aba`"

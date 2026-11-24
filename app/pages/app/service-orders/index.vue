@@ -26,6 +26,13 @@ const requestHeaders = import.meta.server ? useRequestHeaders(['cookie']) : unde
 const route = useRoute()
 const router = useRouter()
 
+// Compatibilidade: links antigos (notificações já gravadas, favoritos) usam /app/service-orders?id=<uuid>.
+// O detalhe por link agora é a página /app/service-orders/<id>; aqui na lista o detalhe segue abrindo no modal.
+const legacyOrderId = route.query.id
+if (typeof legacyOrderId === 'string' && legacyOrderId) {
+  await navigateTo({ path: `/app/service-orders/${encodeURIComponent(legacyOrderId)}` }, { replace: true })
+}
+
 const canRead = computed(() => workshop.can(ActionCode.ORDERS_READ))
 const canCreate = computed(() => workshop.can(ActionCode.ORDERS_CREATE))
 const canUpdate = computed(() => workshop.can(ActionCode.ORDERS_UPDATE))
@@ -192,22 +199,7 @@ function openDetail(order: ServiceOrder) {
 function closeDetail() {
   showDetail.value = false
   selectedOrder.value = null
-  // Link direto (?id=): remove o id para não reabrir a OS ao recarregar/voltar.
-  if (route.query.id) {
-    const { id: _id, ...rest } = route.query
-    router.replace({ query: rest })
-  }
 }
-
-// Link direto para uma OS (ex.: relatórios abrem /app/service-orders?id=<uuid> em nova aba).
-// O modal de detalhe busca a OS completa pelo id; só precisamos do id aqui.
-onMounted(() => {
-  const id = route.query.id
-  if (typeof id === 'string' && id && canRead.value) {
-    selectedOrder.value = { id } as ServiceOrder
-    showDetail.value = true
-  }
-})
 
 // ─── Advance status ────────────────────────────────────────────────────────────
 

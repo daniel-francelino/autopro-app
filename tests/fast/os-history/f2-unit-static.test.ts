@@ -274,7 +274,7 @@ describe('[OSH-285] STATIC: handlers de F2 instrumentados', () => {
   it('front: formulário envia os_form e a lista os_list em TODAS as chamadas POST /api/service-orders', () => {
     const form = read('app/components/service-orders/CreateModal.vue')
     expect(form).toMatch(/\$fetch[^(]*\(\s*'\/api\/service-orders'[\s\S]{0,120}x-origin['"]?:\s*'os_form'/)
-    const list = read('app/pages/app/service-orders.vue')
+    const list = read('app/pages/app/service-orders/index.vue')
     const posts = [...list.matchAll(/\$fetch\(\s*'\/api\/service-orders'/g)]
     expect(posts.length).toBeGreaterThanOrEqual(2)
     expect([...list.matchAll(/'x-origin':\s*'os_list'/g)]).toHaveLength(posts.length)

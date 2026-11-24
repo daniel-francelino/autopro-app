@@ -540,7 +540,7 @@ async function notifyCommissionsStale(
   supabase: ReturnType<typeof getSupabaseAdminClient>,
   ctx: { organizationId: string, orderId: string, orderNumber: string, authorUserId: string }
 ) {
-  const linkPath = `/app/service-orders?id=${ctx.orderId}`
+  const linkPath = `/app/service-orders/${ctx.orderId}`
   const recipients = (await getCommissionStaleRecipients(supabase, ctx.organizationId)).filter(id => id !== ctx.authorUserId)
   if (recipients.length === 0) return
 

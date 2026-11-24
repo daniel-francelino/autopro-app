@@ -470,7 +470,7 @@ const showFooter = computed(() => !!props.data && !props.loading && !props.error
               color="neutral"
               variant="outline"
               size="sm"
-              :to="`/app/service-orders?id=${props.data.order.id}`"
+              :to="`/app/service-orders/${props.data.order.id}`"
               target="_blank"
             />
           </div>

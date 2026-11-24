@@ -218,7 +218,7 @@ describe('useServiceOrderHistory', () => {
 describe('sigilo (estático): sem orders.history nada do histórico existe', () => {
   const header = read('app/components/service-orders/detail/OSHeader.vue')
   const modal = read('app/components/service-orders/detail/Modal.vue')
-  const page = read('app/pages/app/service-orders.vue')
+  const page = read('app/pages/app/service-orders/index.vue')
 
   it('botão "Histórico" só com v-if="canViewHistory", sem disabled/tooltip', () => {
     const m = header.match(/<UButton\b(?:(?!<\/?UButton)[\s\S])*?label="Histórico"[\s\S]*?\/>/)

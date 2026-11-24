@@ -63,7 +63,7 @@ describe('CommissionsCompletionView (estático)', () => {
     for (const t of ['Concluída em', 'Estimado', 'Lançado', 'Situação', 'Sem direito calculado']) {
       expect(src, t).toContain(t)
     }
-    expect(src).toContain('/app/service-orders?id=${rowItem(row).orderId}')
+    expect(src).toContain('/app/service-orders/${rowItem(row).orderId}')
     expect(src).not.toMatch(/Lançar comiss|pay-commissions|\/api\/financial\//)
   })
 

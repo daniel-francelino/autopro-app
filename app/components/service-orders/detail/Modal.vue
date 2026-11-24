@@ -8,6 +8,8 @@ import { getActiveOverridePlanIds } from '../../../../lib/utils/employee-commiss
 const props = defineProps<{
   open: boolean
   order: ServiceOrder | null
+  /** Formato página (rota /app/service-orders/[id]): renderiza o mesmo conteúdo sem o invólucro de modal. */
+  inline?: boolean
   canUpdate?: boolean
   /** receber dinheiro (parcela, entrada, extra): exige orders.pay (D4) */
   canReceive?: boolean
@@ -26,7 +28,8 @@ const emit = defineEmits<{
   'quote': [orderId: string]
   'pdf': [orderId: string]
   'edit': [order: ServiceOrderRaw, clientLabel: string | null, vehicleLabel: string | null]
-  'issue-nfse': [orderId: string]
+  /** 2º argumento: dados da OS já carregados, para quem hospeda o modal de emissão não precisar buscar de novo. */
+  'issue-nfse': [orderId: string, order?: ServiceOrder | null]
   'completed': [orderId: string]
 }>()
 
@@ -41,6 +44,8 @@ const historyOpen = ref(false)
 const historyRefreshKey = ref(0)
 // Corpo do detalhe reutilizado nos dois layouts (com/sem painel) sem duplicar o markup.
 const [DefineBody, ReuseBody] = createReusableTemplate()
+const [DefineHeader, ReuseHeader] = createReusableTemplate()
+const [DefineLayout, ReuseLayout] = createReusableTemplate()
 
 // Recarregamento "silencioso": mantém o detalhe na tela e só escurece os cards financeiros
 // enquanto os dados novos chegam (em vez de trocar o modal inteiro por skeleton).
@@ -445,18 +450,178 @@ watch(() => props.open, (isOpen) => {
 
 function requestIssueNfse() {
   if (!detail.value) return
-  emit('issue-nfse', detail.value.order.id)
+  emit('issue-nfse', detail.value.order.id, orderProxy.value)
 }
 
 function refreshNfseCard() {
   nfseInfoCardRef.value?.refresh()
 }
 
-defineExpose({ refreshNfseCard })
+defineExpose({ refreshNfseCard, refresh: refreshDetail })
 </script>
 
 <template>
+  <!-- Cabeçalho, corpo e layout definidos uma vez e reaproveitados pelos dois formatos (modal e página). -->
+  <DefineHeader>
+    <!-- Loading header skeleton -->
+    <div v-if="isLoading" class="flex items-center gap-4 p-4 lg:px-6 lg:py-5">
+      <USkeleton class="size-8 rounded-lg" />
+      <div class="space-y-1.5">
+        <USkeleton class="h-5 w-32" />
+        <USkeleton class="h-4 w-48" />
+      </div>
+    </div>
+
+    <!-- Real header -->
+    <ServiceOrdersDetailOSHeader
+      v-else-if="detail"
+      :order="detail.order"
+      :installments="detail.installments"
+      :client="detail.client"
+      :responsible-names="detail.responsibleNames"
+      :employees="detail.employees"
+      :can-update="canUpdate"
+      :can-receive="canReceive"
+      :can-cancel="canCancel"
+      :can-delete="canDeleteOrder"
+      :can-create="canCreate"
+      :is-advancing="isAdvancing"
+      :is-cancelling-payment="isCancellingPayment"
+      :is-refreshing="isRefreshing"
+      :can-view-history="canViewHistory"
+      :history-open="historyOpen"
+      :hide-close="inline"
+      @close="close"
+      @pay="openPaymentModal"
+      @down-payment="openDownPaymentModal"
+      @extra-payment="openExtraPaymentModal"
+      @cancel-payment="showCancelPaymentModal = true"
+      @advance-status="advanceStatus"
+      @cancel="showCancelModal = true"
+      @delete="showDeleteModal = true"
+      @duplicate="duplicate"
+      @quote="requestQuote"
+      @pdf="requestPdf"
+      @edit="requestEdit"
+      @toggle-history="historyOpen = !historyOpen"
+    />
+  </DefineHeader>
+
+  <DefineBody>
+    <!-- Initial loading -->
+    <div v-if="isLoading" class="space-y-4 p-6">
+      <USkeleton class="h-28 w-full rounded-xl" />
+      <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <USkeleton class="h-48 rounded-xl" />
+        <USkeleton class="col-span-2 h-48 rounded-xl" />
+      </div>
+      <USkeleton class="h-40 w-full rounded-xl" />
+      <USkeleton class="h-28 w-full rounded-xl" />
+    </div>
+
+    <!-- Content -->
+    <div v-else-if="detail" class="space-y-6 p-4 lg:p-6">
+      <!-- Cliente, veículo e dados da OS num único card -->
+      <ServiceOrdersDetailOSInfoCard
+        :order="detail.order"
+        :client="detail.client"
+        :vehicle="detail.vehicle"
+        :master-product="detail.masterProduct"
+      />
+
+      <!-- Items -->
+      <ServiceOrdersDetailOSItemsCard
+        :order="detail.order"
+        :employees="detail.employees"
+      />
+
+      <!-- Safety loading: só os blocos afetados por pagamento/comissão ficam em espera durante o refresh -->
+      <div
+        class="space-y-6 transition-opacity"
+        :class="isRefreshing ? 'pointer-events-none opacity-50' : ''"
+        :aria-busy="isRefreshing ? 'true' : 'false'"
+      >
+        <!-- Financial -->
+        <ServiceOrdersDetailOSFinancialCard
+          :order="detail.order"
+          :calculated-commission-amount="estimatedCommissionAmount"
+        />
+
+        <!-- Installments -->
+        <ServiceOrdersDetailOSInstallmentsCard
+          :installments="detail.installments"
+          :order-id="detail.order.id"
+          :can-update="canUpdate"
+          :can-receive="canReceive"
+          :can-cancel="canCancel"
+          :can-delete-installment="canDeleteInstallment"
+          @changed="refreshDetailAndList"
+        />
+      </div>
+
+      <!-- Aviso: comissões possivelmente desatualizadas após edição -->
+      <UAlert
+        v-if="commissionsStale && canUpdate"
+        color="warning"
+        variant="subtle"
+        icon="i-lucide-triangle-alert"
+        title="Comissões possivelmente desatualizadas"
+        :description="`A OS #${detail.order.number} tem comissão já paga que pode divergir do novo valor. Concilie manualmente (as comissões pendentes já foram recalculadas).${commissionsWarnings.length ? ' ' + commissionsWarnings.join(' ') : ''}`"
+      />
+      <ServiceOrdersOSCommissionsRecalcModal
+        v-model:open="recalcOpen"
+        :order-id="detail.order.id"
+        :entry-date="detail.order.entry_date"
+        @done="onRecalcDone"
+      />
+
+      <!-- Responsibles -->
+      <div
+        class="transition-opacity"
+        :class="isRefreshing ? 'pointer-events-none opacity-50' : ''"
+        :aria-busy="isRefreshing ? 'true' : 'false'"
+      >
+        <ServiceOrdersDetailOSResponsiblesCard
+          :order-id="detail.order.id"
+          :order="detail.order"
+          :responsible-names="detail.responsibleNames"
+          :commissions="detail.commissions"
+          :employees="detail.employees"
+          :can-update="canUpdate"
+          @recalculated="refreshDetailAndList"
+          @paid="refreshDetailAndList"
+        />
+      </div>
+
+      <!-- NFS-e -->
+      <ServiceOrdersNfseInfoCard
+        v-if="fiscalConfigured"
+        ref="nfseInfoCardRef"
+        :order-id="detail.order.id"
+        :order-status="detail.order.status"
+        :can-create="canCreate"
+        @issue-nfse="requestIssueNfse"
+      />
+    </div>
+  </DefineBody>
+
+  <DefineLayout>
+    <template v-if="canViewHistory">
+      <div class="min-w-0 flex-1 overflow-y-auto">
+        <ReuseBody />
+      </div>
+      <ServiceOrdersDetailOSHistorySidebar
+        :open="historyOpen && open"
+        :order-id="open ? (order?.id ?? null) : null"
+        :refresh-key="historyRefreshKey"
+        @update:open="historyOpen = $event"
+      />
+    </template>
+    <ReuseBody v-else />
+  </DefineLayout>
+
   <UModal
+    v-if="!inline"
     :open="open"
     :ui="{
       overlay: 'bg-default/90 backdrop-blur-sm',
@@ -467,162 +632,23 @@ defineExpose({ refreshNfseCard })
     @update:open="emit('update:open', $event)"
   >
     <template #header>
-      <!-- Loading header skeleton -->
-      <div v-if="isLoading" class="flex items-center gap-4 p-4 lg:px-6 lg:py-5">
-        <USkeleton class="size-8 rounded-lg" />
-        <div class="space-y-1.5">
-          <USkeleton class="h-5 w-32" />
-          <USkeleton class="h-4 w-48" />
-        </div>
-      </div>
-
-      <!-- Real header -->
-      <ServiceOrdersDetailOSHeader
-        v-else-if="detail"
-        :order="detail.order"
-        :installments="detail.installments"
-        :client="detail.client"
-        :responsible-names="detail.responsibleNames"
-        :employees="detail.employees"
-        :can-update="canUpdate"
-        :can-receive="canReceive"
-        :can-cancel="canCancel"
-        :can-delete="canDeleteOrder"
-        :can-create="canCreate"
-        :is-advancing="isAdvancing"
-        :is-cancelling-payment="isCancellingPayment"
-        :is-refreshing="isRefreshing"
-        :can-view-history="canViewHistory"
-        :history-open="historyOpen"
-        @close="close"
-        @pay="openPaymentModal"
-        @down-payment="openDownPaymentModal"
-        @extra-payment="openExtraPaymentModal"
-        @cancel-payment="showCancelPaymentModal = true"
-        @advance-status="advanceStatus"
-        @cancel="showCancelModal = true"
-        @delete="showDeleteModal = true"
-        @duplicate="duplicate"
-        @quote="requestQuote"
-        @pdf="requestPdf"
-        @edit="requestEdit"
-        @toggle-history="historyOpen = !historyOpen"
-      />
+      <ReuseHeader />
     </template>
 
     <template #body>
-      <DefineBody>
-        <!-- Initial loading -->
-        <div v-if="isLoading" class="space-y-4 p-6">
-          <USkeleton class="h-28 w-full rounded-xl" />
-          <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            <USkeleton class="h-48 rounded-xl" />
-            <USkeleton class="col-span-2 h-48 rounded-xl" />
-          </div>
-          <USkeleton class="h-40 w-full rounded-xl" />
-          <USkeleton class="h-28 w-full rounded-xl" />
-        </div>
-
-        <!-- Content -->
-        <div v-else-if="detail" class="space-y-6 p-4 lg:p-6">
-          <!-- Cliente, veículo e dados da OS num único card -->
-          <ServiceOrdersDetailOSInfoCard
-            :order="detail.order"
-            :client="detail.client"
-            :vehicle="detail.vehicle"
-            :master-product="detail.masterProduct"
-          />
-
-          <!-- Items -->
-          <ServiceOrdersDetailOSItemsCard
-            :order="detail.order"
-            :employees="detail.employees"
-          />
-
-          <!-- Safety loading: só os blocos afetados por pagamento/comissão ficam em espera durante o refresh -->
-          <div
-            class="space-y-6 transition-opacity"
-            :class="isRefreshing ? 'pointer-events-none opacity-50' : ''"
-            :aria-busy="isRefreshing ? 'true' : 'false'"
-          >
-            <!-- Financial -->
-            <ServiceOrdersDetailOSFinancialCard
-              :order="detail.order"
-              :calculated-commission-amount="estimatedCommissionAmount"
-            />
-
-            <!-- Installments -->
-            <ServiceOrdersDetailOSInstallmentsCard
-              :installments="detail.installments"
-              :order-id="detail.order.id"
-              :can-update="canUpdate"
-              :can-receive="canReceive"
-              :can-cancel="canCancel"
-              :can-delete-installment="canDeleteInstallment"
-              @changed="refreshDetailAndList"
-            />
-          </div>
-
-          <!-- Aviso: comissões possivelmente desatualizadas após edição -->
-          <UAlert
-            v-if="commissionsStale && canUpdate"
-            color="warning"
-            variant="subtle"
-            icon="i-lucide-triangle-alert"
-            title="Comissões possivelmente desatualizadas"
-            :description="`A OS #${detail.order.number} tem comissão já paga que pode divergir do novo valor. Concilie manualmente (as comissões pendentes já foram recalculadas).${commissionsWarnings.length ? ' ' + commissionsWarnings.join(' ') : ''}`"
-          />
-          <ServiceOrdersOSCommissionsRecalcModal
-            v-model:open="recalcOpen"
-            :order-id="detail.order.id"
-            :entry-date="detail.order.entry_date"
-            @done="onRecalcDone"
-          />
-
-          <!-- Responsibles -->
-          <div
-            class="transition-opacity"
-            :class="isRefreshing ? 'pointer-events-none opacity-50' : ''"
-            :aria-busy="isRefreshing ? 'true' : 'false'"
-          >
-            <ServiceOrdersDetailOSResponsiblesCard
-              :order-id="detail.order.id"
-              :order="detail.order"
-              :responsible-names="detail.responsibleNames"
-              :commissions="detail.commissions"
-              :employees="detail.employees"
-              :can-update="canUpdate"
-              @recalculated="refreshDetailAndList"
-              @paid="refreshDetailAndList"
-            />
-          </div>
-
-          <!-- NFS-e -->
-          <ServiceOrdersNfseInfoCard
-            v-if="fiscalConfigured"
-            ref="nfseInfoCardRef"
-            :order-id="detail.order.id"
-            :order-status="detail.order.status"
-            :can-create="canCreate"
-            @issue-nfse="requestIssueNfse"
-          />
-        </div>
-      </DefineBody>
-
-      <template v-if="canViewHistory">
-        <div class="min-w-0 flex-1 overflow-y-auto">
-          <ReuseBody />
-        </div>
-        <ServiceOrdersDetailOSHistorySidebar
-          :open="historyOpen && open"
-          :order-id="open ? (order?.id ?? null) : null"
-          :refresh-key="historyRefreshKey"
-          @update:open="historyOpen = $event"
-        />
-      </template>
-      <ReuseBody v-else />
+      <ReuseLayout />
     </template>
   </UModal>
+
+  <!-- Formato página (/app/service-orders/[id]): mesmo conteúdo e mesmas regras do modal, sem o invólucro. -->
+  <div v-else class="flex min-h-0 flex-1 flex-col">
+    <div class="shrink-0 border-b border-default">
+      <ReuseHeader />
+    </div>
+    <div :class="canViewHistory ? 'flex min-h-0 flex-1 overflow-hidden' : 'min-h-0 flex-1 overflow-y-auto'">
+      <ReuseLayout />
+    </div>
+  </div>
 
   <!-- Payment Modal -->
   <ServiceOrdersPaymentModal
