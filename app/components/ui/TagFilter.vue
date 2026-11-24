@@ -5,18 +5,25 @@ export interface TagFilterOption {
   color: 'neutral' | 'primary' | 'secondary' | 'success' | 'info' | 'warning' | 'error' | `#${string}`
   icon?: string
   initials?: string
+  /** Texto secundário (ex.: cliente da OS). Aparece ao lado do rótulo e também entra na busca. */
+  description?: string
 }
 
 function isHexColor(color: string): color is `#${string}` {
   return color.startsWith('#')
 }
 
+// Com mais opções que este limite a busca aparece sozinha; `searchable` força ligar/desligar.
+const AUTO_SEARCH_MIN_OPTIONS = 6
+
 const props = withDefaults(defineProps<{
   modelValue: string[]
   options: TagFilterOption[]
   placeholder?: string
+  searchable?: boolean
 }>(), {
-  placeholder: 'Todos'
+  placeholder: 'Todos',
+  searchable: undefined
 })
 
 const emit = defineEmits<{
@@ -24,6 +31,24 @@ const emit = defineEmits<{
 }>()
 
 const popoverOpen = ref(false)
+const search = ref('')
+
+// Sem acento e sem caixa: "joao" encontra "João".
+function normalizeText(value: string) {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
+}
+
+const showSearch = computed(() => props.searchable ?? props.options.length > AUTO_SEARCH_MIN_OPTIONS)
+
+const visibleOptions = computed(() => {
+  const term = normalizeText(search.value)
+  if (!showSearch.value || !term) return props.options
+  return props.options.filter(option => normalizeText(`${option.label} ${option.description ?? ''}`).includes(term))
+})
+
+watch(popoverOpen, (open) => {
+  if (!open) search.value = ''
+})
 
 function toggle(value: string) {
   const current = props.modelValue
@@ -125,8 +150,34 @@ const unresolvedSelectionCount = computed(() => props.modelValue.length - select
 
     <template #content>
       <div class="flex max-h-[min(24rem,calc(100vh-10rem))] flex-col gap-0.5 overflow-y-auto pr-1">
+        <div v-if="showSearch" class="sticky top-0 z-10 bg-default pb-1">
+          <UInput
+            v-model="search"
+            icon="i-lucide-search"
+            placeholder="Buscar..."
+            size="sm"
+            class="w-full"
+            autofocus
+            :ui="{ trailing: 'pe-1' }"
+            @keydown.stop
+          >
+            <template v-if="search" #trailing>
+              <UButton
+                icon="i-lucide-x"
+                color="neutral"
+                variant="link"
+                size="xs"
+                aria-label="Limpar busca"
+                @click="search = ''"
+              />
+            </template>
+          </UInput>
+        </div>
+        <p v-if="visibleOptions.length === 0" class="px-2.5 py-3 text-center text-xs text-muted">
+          Nenhum resultado para a busca.
+        </p>
         <button
-          v-for="opt in options"
+          v-for="opt in visibleOptions"
           :key="opt.value"
           type="button"
           class="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-sm transition hover:bg-elevated"
@@ -154,6 +205,9 @@ const unresolvedSelectionCount = computed(() => props.modelValue.length - select
             />
             {{ opt.label }}
           </UBadge>
+          <span v-if="opt.description && !opt.initials" class="min-w-0 flex-1 truncate text-xs text-muted">
+            {{ opt.description }}
+          </span>
           <UIcon
             v-if="modelValue.includes(opt.value)"
             name="i-lucide-check"

@@ -148,14 +148,26 @@ function costSourceSummaryColor(value: string | null | undefined): BadgeColor {
             {{ props.data.client }}
           </p>
         </div>
-        <UButton
-          icon="i-lucide-x"
-          color="neutral"
-          variant="ghost"
-          size="sm"
-          class="shrink-0"
-          @click="$emit('update:open', false)"
-        />
+        <div class="flex shrink-0 items-center gap-1">
+          <UButton
+            v-if="props.data?.orderId"
+            label="Abrir OS"
+            icon="i-lucide-external-link"
+            color="neutral"
+            variant="outline"
+            size="sm"
+            :to="`/app/service-orders/${props.data.orderId}`"
+            target="_blank"
+          />
+          <UButton
+            icon="i-lucide-x"
+            color="neutral"
+            variant="ghost"
+            size="sm"
+            aria-label="Fechar"
+            @click="$emit('update:open', false)"
+          />
+        </div>
       </div>
     </template>
 
@@ -183,7 +195,7 @@ function costSourceSummaryColor(value: string | null | undefined): BadgeColor {
               {{ formatCurrency(props.data.totalValue) }}
             </p>
             <p class="mt-0.5 text-xs text-muted">
-              Valor vendido
+              Valor da venda
             </p>
           </div>
 
@@ -192,10 +204,10 @@ function costSourceSummaryColor(value: string | null | undefined): BadgeColor {
               <UIcon name="i-lucide-wallet-cards" class="size-4 text-error" />
             </div>
             <p class="text-sm font-bold text-highlighted">
-              {{ formatCurrency(props.data.totalCostWithCommission) }}
+              {{ formatCurrency(props.data.totalCost) }}
             </p>
             <p class="mt-0.5 text-xs text-muted">
-              Custo total
+              Custos das peças
             </p>
           </div>
 
@@ -207,7 +219,7 @@ function costSourceSummaryColor(value: string | null | undefined): BadgeColor {
               {{ formatCurrency(props.data.commissionCost) }}
             </p>
             <p class="mt-0.5 text-xs text-muted">
-              Comissão
+              Comissão lançada
             </p>
           </div>
 
@@ -219,7 +231,7 @@ function costSourceSummaryColor(value: string | null | undefined): BadgeColor {
               {{ formatCurrency(props.data.profit) }}
             </p>
             <p class="mt-0.5 text-xs text-muted">
-              Lucro
+              Ganho líquido
             </p>
           </div>
 
@@ -313,20 +325,21 @@ function costSourceSummaryColor(value: string | null | undefined): BadgeColor {
                 Responsáveis
               </p>
 
-              <div
+              <ul
                 v-if="getResponsibleNames(props.data.responsible).length"
-                class="mt-3 flex flex-wrap items-center gap-2"
+                class="mt-3 space-y-2"
               >
-                <UTooltip
+                <li
                   v-for="name in getResponsibleNames(props.data.responsible)"
                   :key="name"
-                  :text="name"
+                  class="flex items-center gap-2 text-sm"
                 >
-                  <span class="flex size-9 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
+                  <span class="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-semibold text-primary">
                     {{ getInitials(name) }}
                   </span>
-                </UTooltip>
-              </div>
+                  <span class="min-w-0 truncate text-highlighted">{{ name }}</span>
+                </li>
+              </ul>
               <p v-else class="mt-3 text-sm text-muted">
                 —
               </p>
@@ -366,56 +379,52 @@ function costSourceSummaryColor(value: string | null | undefined): BadgeColor {
             </p>
           </div>
 
-          <div class="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 xl:grid-cols-3">
-            <div class="rounded-lg border border-default/70 bg-elevated/20 p-3">
-              <p class="text-xs text-muted">
-                Valor unitário médio
-              </p>
-              <p class="mt-1 font-semibold text-highlighted">
-                {{ formatCurrency(props.data.quantity > 0 ? props.data.totalValue / props.data.quantity : 0) }}
-              </p>
+          <dl class="divide-y divide-default/70 text-sm">
+            <div class="flex items-baseline justify-between gap-4 py-2">
+              <dt class="text-muted">
+                Valor da venda
+              </dt>
+              <dd class="font-semibold tabular-nums text-highlighted">
+                {{ formatCurrency(props.data.totalValue) }}
+              </dd>
             </div>
-            <div class="rounded-lg border border-default/70 bg-elevated/20 p-3">
-              <p class="text-xs text-muted">
-                Custo unitário
-              </p>
-              <p class="mt-1 font-semibold text-highlighted">
-                {{ formatCurrency(props.data.unitCost) }}
-              </p>
-            </div>
-            <div class="rounded-lg border border-default/70 bg-elevated/20 p-3">
-              <p class="text-xs text-muted">
-                Custo sem comissão
-              </p>
-              <p class="mt-1 font-semibold text-highlighted">
+            <div class="flex items-baseline justify-between gap-4 py-2">
+              <dt class="text-muted">
+                (−) Custos das peças
+              </dt>
+              <dd class="font-semibold tabular-nums text-highlighted">
                 {{ formatCurrency(props.data.totalCost) }}
-              </p>
+              </dd>
             </div>
-            <div class="rounded-lg border border-default/70 bg-elevated/20 p-3">
-              <p class="text-xs text-muted">
-                Comissão
-              </p>
-              <p class="mt-1 font-semibold text-highlighted">
+            <div class="flex items-baseline justify-between gap-4 py-2">
+              <dt class="text-muted">
+                (−) Comissão lançada
+              </dt>
+              <dd class="font-semibold tabular-nums text-highlighted">
                 {{ formatCurrency(props.data.commissionCost) }}
-              </p>
+              </dd>
             </div>
-            <div class="rounded-lg border border-default/70 bg-elevated/20 p-3">
-              <p class="text-xs text-muted">
-                Custo com comissão
-              </p>
-              <p class="mt-1 font-semibold text-highlighted">
-                {{ formatCurrency(props.data.totalCostWithCommission) }}
-              </p>
-            </div>
-            <div class="rounded-lg border border-default/70 bg-elevated/20 p-3">
-              <p class="text-xs text-muted">
-                Lucro líquido
-              </p>
-              <p class="mt-1 font-semibold text-highlighted">
+            <div class="flex items-baseline justify-between gap-4 py-2">
+              <dt class="font-medium text-highlighted">
+                (=) Ganho líquido
+              </dt>
+              <dd class="font-bold tabular-nums" :class="props.data.profit < 0 ? 'text-error' : 'text-success'">
                 {{ formatCurrency(props.data.profit) }}
-              </p>
+              </dd>
             </div>
-          </div>
+            <div class="flex items-baseline justify-between gap-4 py-2 text-xs">
+              <dt class="text-muted">
+                Valor unitário médio · custo unitário
+              </dt>
+              <dd class="tabular-nums text-muted">
+                {{ formatCurrency(props.data.quantity > 0 ? props.data.totalValue / props.data.quantity : 0) }}
+                · {{ formatCurrency(props.data.unitCost) }}
+              </dd>
+            </div>
+          </dl>
+          <p class="mt-3 text-xs text-muted">
+            O valor da venda já considera o desconto da OS, rateado entre os itens, e fecha com o Faturamento da Visão Geral.
+          </p>
         </UCard>
 
         <UCard v-if="props.data.items.length" :ui="{ body: 'p-0' }">
@@ -481,7 +490,7 @@ function costSourceSummaryColor(value: string | null | undefined): BadgeColor {
                 <div class="grid grid-cols-2 gap-2 text-sm xl:min-w-[17rem]">
                   <div class="rounded-lg border border-default/70 bg-elevated/20 p-2.5">
                     <p class="text-[11px] text-muted">
-                      Valor
+                      Valor da venda
                     </p>
                     <p class="mt-1 font-medium text-highlighted">
                       {{ formatCurrency(item.totalValue) }}
@@ -489,7 +498,7 @@ function costSourceSummaryColor(value: string | null | undefined): BadgeColor {
                   </div>
                   <div class="rounded-lg border border-default/70 bg-elevated/20 p-2.5">
                     <p class="text-[11px] text-muted">
-                      Custo
+                      Custo das peças
                     </p>
                     <p class="mt-1 font-medium text-highlighted">
                       {{ formatCurrency(item.totalCost) }}
@@ -505,7 +514,7 @@ function costSourceSummaryColor(value: string | null | undefined): BadgeColor {
                   </div>
                   <div class="rounded-lg border border-default/70 bg-elevated/20 p-2.5">
                     <p class="text-[11px] text-muted">
-                      Lucro
+                      Ganho líquido
                     </p>
                     <p class="mt-1 font-medium text-highlighted">
                       {{ formatCurrency(item.profit) }}

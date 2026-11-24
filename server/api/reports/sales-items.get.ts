@@ -603,9 +603,18 @@ export default defineEventHandler(async (event) => {
           availableClients: clients
             .map(client => ({ value: client.id, label: client.name || 'Cliente sem nome' }))
             .sort((clientA, clientB) => clientA.label.localeCompare(clientB.label, 'pt-BR', { sensitivity: 'base' })),
+          // O número já pode vir com o prefixo ("OS4986"): não repetir. Ordem numérica ("OS99" antes de "OS100").
           availableOrders: filteredOrders
-            .map(order => ({ value: String(order.id || ''), label: `OS ${order.number || '-'}` }))
-            .sort((orderA, orderB) => orderA.label.localeCompare(orderB.label, 'pt-BR', { sensitivity: 'base' })),
+            .map((order) => {
+              const number = String(order.number || '-')
+              const clientId = order.client_id ? String(order.client_id) : ''
+              return {
+                value: String(order.id || ''),
+                label: /^os/i.test(number) ? number : `OS ${number}`,
+                description: clientId ? clientsMap.get(clientId)?.name || '' : ''
+              }
+            })
+            .sort((orderA, orderB) => orderA.label.localeCompare(orderB.label, 'pt-BR', { sensitivity: 'base', numeric: true })),
           availableResponsibles: employees
             .map(employee => ({ value: employee.id, label: employee.name || 'Sem nome' }))
             .sort((employeeA, employeeB) => employeeA.label.localeCompare(employeeB.label, 'pt-BR', { sensitivity: 'base' })),

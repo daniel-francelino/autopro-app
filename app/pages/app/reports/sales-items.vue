@@ -51,7 +51,7 @@ interface SalesItemsReportResponse {
     salesItemsReport?: {
       filters?: {
         availableClients?: Array<{ value: string, label: string }>
-        availableOrders?: Array<{ value: string, label: string }>
+        availableOrders?: Array<{ value: string, label: string, description?: string }>
         availableResponsibles?: Array<{ value: string, label: string }>
         availableStatuses?: Array<{ value: string, label: string }>
         availableCategories?: Array<{ value: string, label: string }>
@@ -540,13 +540,29 @@ async function exportReport(format: 'csv' | 'pdf') {
           </template>
 
           <template #actions-cell="{ row }">
-            <UButton
-              icon="i-lucide-eye"
-              color="neutral"
-              variant="ghost"
-              size="xs"
-              @click="openDetail(row.original as unknown as SalesItemRow | SalesOrderRow)"
-            />
+            <div class="flex items-center justify-end gap-0.5">
+              <UTooltip text="Ver detalhes">
+                <UButton
+                  icon="i-lucide-eye"
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  aria-label="Ver detalhes"
+                  @click="openDetail(row.original as unknown as SalesItemRow | SalesOrderRow)"
+                />
+              </UTooltip>
+              <UTooltip v-if="row.original.orderId" text="Abrir OS">
+                <UButton
+                  icon="i-lucide-external-link"
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  aria-label="Abrir OS em nova aba"
+                  :to="`/app/service-orders/${row.original.orderId}`"
+                  target="_blank"
+                />
+              </UTooltip>
+            </div>
           </template>
         </AppDataTableInfinite>
       </div>
