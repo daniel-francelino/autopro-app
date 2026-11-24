@@ -50,6 +50,13 @@ describe('página de detalhe da OS', () => {
     expect(src).toMatch(/inline\?: boolean/)
     expect(src).toMatch(/<UModal\s+v-if="!inline"/)
     expect(src).toContain(':hide-close="inline"')
+    // Voltar é só um ícone no cabeçalho da OS (sem botão "Voltar" com texto no topo da página).
+    expect(src).toContain(':show-back="inline"')
+    expect(read('app/components/service-orders/detail/OSHeader.vue')).toMatch(/v-if="showBack"[\s\S]*?icon="i-lucide-arrow-left"/)
+    expect(page()).not.toContain('label="Voltar"')
+    // Carrega mesmo quando nasce aberto (watch imediato, só no navegador): sem isso a página ficava vazia.
+    expect(src).toMatch(/import\.meta\.client\) void loadDetail\(\)/)
+    expect(src).toMatch(/\{ immediate: true \}\s*\)\s*\n\n\/\/ PR-10/)
     expect(src).toMatch(/defineExpose\(\{ refreshNfseCard, refresh: refreshDetail \}\)/)
   })
 })

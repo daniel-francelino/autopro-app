@@ -43,7 +43,12 @@ watch(orderId, async () => {
 })
 
 // Voltar: para a tela de origem quando a navegação veio de dentro do app; em nova aba (sem histórico), para a lista.
+// `leaving` ignora cliques repetidos (um segundo clique durante a navegação voltaria mais uma tela) e mostra
+// o indicador enquanto a próxima tela carrega.
+const leaving = ref(false)
 function goBack() {
+  if (leaving.value) return
+  leaving.value = true
   if (import.meta.client && window.history.state?.back) router.back()
   else void navigateTo('/app/service-orders')
 }
@@ -122,17 +127,7 @@ function onNfseIssued() {
 <template>
   <UDashboardPanel :ui="{ body: 'p-0 sm:p-0 gap-0 overflow-hidden' }">
     <template #header>
-      <AppPageHeader title="Ordem de Serviço">
-        <template #right>
-          <UButton
-            label="Voltar"
-            icon="i-lucide-arrow-left"
-            color="neutral"
-            variant="ghost"
-            @click="goBack"
-          />
-        </template>
-      </AppPageHeader>
+      <AppPageHeader title="Ordem de Serviço" />
     </template>
 
     <template #body>
@@ -142,26 +137,46 @@ function onNfseIssued() {
         </p>
       </div>
 
-      <div v-else class="flex h-full min-h-0 flex-1 flex-col">
-        <ServiceOrdersDetailModal
-          ref="detailRef"
-          inline
-          :open="ready"
-          :order="order"
-          :can-update="canUpdate"
-          :can-receive="canReceive"
-          :can-cancel="canCancel"
-          :can-delete="canDelete"
-          :can-create="canCreate"
-          :can-delete-installment="canDeleteInstallment"
-          :can-view-history="canViewHistory"
-          @update:open="(v: boolean) => { if (!v) goBack() }"
-          @quote="openQuote"
-          @pdf="openPdf"
-          @completed="openPdf"
-          @edit="openEdit"
-          @issue-nfse="requestIssueNfse"
-        />
+      <div v-else class="relative flex h-full min-h-0 flex-1 flex-col">
+        <!-- Só no navegador: o detalhe não tem dados no servidor (a OS é buscada depois de montar). -->
+        <ClientOnly>
+          <ServiceOrdersDetailModal
+            ref="detailRef"
+            inline
+            :open="ready"
+            :order="order"
+            :can-update="canUpdate"
+            :can-receive="canReceive"
+            :can-cancel="canCancel"
+            :can-delete="canDelete"
+            :can-create="canCreate"
+            :can-delete-installment="canDeleteInstallment"
+            :can-view-history="canViewHistory"
+            @update:open="(v: boolean) => { if (!v) goBack() }"
+            @quote="openQuote"
+            @pdf="openPdf"
+            @completed="openPdf"
+            @edit="openEdit"
+            @issue-nfse="requestIssueNfse"
+          />
+          <template #fallback>
+            <div class="space-y-4 p-6">
+              <USkeleton class="h-16 w-full rounded-xl" />
+              <USkeleton class="h-40 w-full rounded-xl" />
+              <USkeleton class="h-28 w-full rounded-xl" />
+            </div>
+          </template>
+        </ClientOnly>
+
+        <div
+          v-if="leaving"
+          class="absolute inset-0 z-10 flex items-center justify-center bg-default/70"
+          role="status"
+          aria-live="polite"
+        >
+          <UIcon name="i-lucide-loader-circle" class="size-6 animate-spin text-muted" />
+          <span class="sr-only">Voltando…</span>
+        </div>
       </div>
     </template>
   </UDashboardPanel>

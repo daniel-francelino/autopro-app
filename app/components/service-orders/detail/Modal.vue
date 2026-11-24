@@ -89,17 +89,22 @@ function refreshDetailAndList() {
   emit('updated')
 }
 
+// immediate: em formato página o componente pode nascer já "aberto" (a página só liga `open` ao montar, e o
+// conteúdo do painel pode montar depois disso); sem isso o watch nunca dispara e a tela fica vazia.
+// Só no navegador: no servidor não há sessão para buscar a OS.
 watch(
   () => props.open,
   (opened) => {
-    if (opened) loadDetail()
-    else {
+    if (opened) {
+      if (import.meta.client) void loadDetail()
+    } else {
       loadSeq++ // descarta respostas em voo
       detail.value = null
       isRefreshing.value = false
       historyOpen.value = false
     }
-  }
+  },
+  { immediate: true }
 )
 
 // PR-10: edição de OS com comissão liberada devolve commissionsStale; o aviso leva ao modal de recálculo.
@@ -491,6 +496,7 @@ defineExpose({ refreshNfseCard, refresh: refreshDetail })
       :can-view-history="canViewHistory"
       :history-open="historyOpen"
       :hide-close="inline"
+      :show-back="inline"
       @close="close"
       @pay="openPaymentModal"
       @down-payment="openDownPaymentModal"
@@ -504,6 +510,7 @@ defineExpose({ refreshNfseCard, refresh: refreshDetail })
       @pdf="requestPdf"
       @edit="requestEdit"
       @toggle-history="historyOpen = !historyOpen"
+      @back="emit('update:open', false)"
     />
   </DefineHeader>
 

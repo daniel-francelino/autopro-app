@@ -32,10 +32,13 @@ const props = defineProps<{
   historyOpen?: boolean
   /** Na página de detalhe não há o que fechar: o botão X some (a navegação é o "Voltar" da página). */
   hideClose?: boolean
+  /** Página de detalhe: botão (só ícone) de voltar, à esquerda do título. */
+  showBack?: boolean
 }>()
 
 const emit = defineEmits<{
   'close': []
+  'back': []
   'pay': []
   'down-payment': []
   'extra-payment': []
@@ -99,6 +102,18 @@ const canEdit = computed(() =>
 
 <template>
   <div class="relative flex w-full justify-between gap-4 p-4 pr-14 lg:px-6 lg:py-5 lg:pr-16">
+    <UButton
+      v-if="showBack"
+      icon="i-lucide-arrow-left"
+      color="neutral"
+      variant="ghost"
+      size="sm"
+      square
+      aria-label="Voltar"
+      class="shrink-0 self-start"
+      @click="emit('back')"
+    />
+
     <div class="flex min-w-0 flex-1 flex-col gap-1.5">
       <p class="font-semibold uppercase tracking-[0.22em] text-primary/80">
         Detalhes da Ordem de Serviço
