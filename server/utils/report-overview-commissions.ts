@@ -18,6 +18,7 @@ import { resolveEmployeeCommissionRulesForEmployees, resolveCommissionPlanRules 
 import { computeEmployeeEntitlements } from './service-order-commissions'
 import { fetchAllOrganizationRows } from './supabase-pagination'
 import { roundMoney, toNumber } from './report-helpers'
+import type { CommissionDueRule } from '../../lib/utils/commission-due-date'
 
 export interface OverviewCommissions {
   paid: number
@@ -367,4 +368,115 @@ export async function computeOverviewCommissions(
     unlaunchedInProgress: u.inProgress.total,
     unlaunchedInProgressOrders: u.inProgress.orders
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Previsto de comissões por VIGÊNCIA (aba Mensal do Lucro): cada comissão cai no mês em que vence, não no mês da OS.
+//   - pendentes : registros pending com vigência efetiva COALESCE(due_date, reference_date) dentro do período
+//                 (OS não cancelada/orçamento/excluída; mesmas OS válidas da Visão Geral).
+//   - a lançar  : direito ainda não lançado das OS cuja vigência ESTIMADA cai no período. Vigência estimada = regra da
+//                 organização aplicada ao dia de competência da OS (conclusão nas finalizadas; entrada nas em andamento,
+//                 como aproximação, pois a conclusão ainda não existe).
+// A regra é uma translação monotônica do evento, então a janela de OS é exata (sem filtro por OS depois).
+// ---------------------------------------------------------------------------------------------------------------
+
+const VALID_ORDER_STATUSES = ['completed', 'invoiced', 'delivered', 'open', 'in_progress', 'waiting_for_part']
+
+/** Janela de dias do EVENTO (competência da OS) cuja vigência cai em [fromKey, toKey]. */
+export function commissionEventWindowForDueRange(rule: CommissionDueRule, fromKey: string, toKey: string): { from: string, to: string } {
+  if (rule.mode === 'days_after') {
+    const shift = (key: string) => {
+      const [y, m, d] = key.split('-').map(Number)
+      return new Date(Date.UTC(y!, m! - 1, d! - rule.days)).toISOString().slice(0, 10)
+    }
+    return { from: shift(fromKey), to: shift(toKey) }
+  }
+  // next_month_day: a vigência está sempre no mês seguinte ao evento. Vale para períodos de um mês fechado.
+  const [fy, fm] = fromKey.split('-').map(Number)
+  const [ty, tm] = toKey.split('-').map(Number)
+  const first = new Date(Date.UTC(fy!, fm! - 2, 1))
+  const last = new Date(Date.UTC(ty!, tm! - 1, 0))
+  return { from: first.toISOString().slice(0, 10), to: last.toISOString().slice(0, 10) }
+}
+
+export interface DueCommissionsForecast {
+  pending: number
+  pendingCount: number
+  unlaunched: number
+  unlaunchedOrders: number
+}
+
+export async function computeCommissionsForecastByDue(
+  supabase: SupabaseClient,
+  organizationId: string,
+  fromKey: string,
+  toKey: string,
+  rule: CommissionDueRule
+): Promise<DueCommissionsForecast> {
+  // 1) Pendentes com vigência no período.
+  type DueRec = { id: string, amount: unknown, status: string | null, service_order_id: string | null, due_date: string | null, reference_date: string | null }
+  const recs: DueRec[] = []
+  // Duas consultas simples: vigência gravada no período; sem vigência gravada, reference_date no período.
+  for (const col of ['due_date', 'reference_date'] as const) {
+    for (let offset = 0; ; offset += 1000) {
+      let q = supabase
+        .from('employee_financial_records')
+        .select('id, amount, status, service_order_id, due_date, reference_date')
+        .eq('organization_id', organizationId)
+        .eq('record_type', 'commission')
+        .is('deleted_at', null)
+        .gte(col, fromKey)
+        .lte(col, toKey)
+      if (col === 'reference_date') q = q.is('due_date', null)
+      const { data, error } = await q.order('id', { ascending: true }).range(offset, offset + 999)
+      if (error) throw new Error(error.message)
+      recs.push(...((data ?? []) as DueRec[]))
+      if ((data ?? []).length < 1000) break
+    }
+  }
+  const dueOf = (r: { due_date: string | null, reference_date: string | null }) => String(r.due_date || r.reference_date || '').slice(0, 10)
+  const candidates = recs.filter((r) => {
+    const st = String(r.status ?? '').trim().toLowerCase()
+    if (st === 'paid' || st === 'cancelled' || !r.service_order_id) return false
+    const due = dueOf(r)
+    return due >= fromKey && due <= toKey
+  })
+  let pending = 0
+  let pendingCount = 0
+  if (candidates.length > 0) {
+    const ids = [...new Set(candidates.map(r => String(r.service_order_id)))]
+    const valid = new Set<string>()
+    for (let i = 0; i < ids.length; i += ID_CHUNK) {
+      const { data, error } = await supabase
+        .from('service_orders')
+        .select('id, status')
+        .eq('organization_id', organizationId)
+        .is('deleted_at', null)
+        .in('id', ids.slice(i, i + ID_CHUNK))
+      if (error) throw new Error(error.message)
+      for (const o of (data ?? []) as { id: string, status: string | null }[]) {
+        if (VALID_ORDER_STATUSES.includes(String(o.status))) valid.add(String(o.id))
+      }
+    }
+    for (const r of candidates) {
+      if (!valid.has(String(r.service_order_id))) continue
+      pending += toNumber(r.amount, 0)
+      pendingCount += 1
+    }
+  }
+
+  // 2) A lançar das OS cuja vigência estimada cai no período.
+  const win = commissionEventWindowForDueRange(rule, fromKey, toKey)
+  const base = await loadCommissionBase(supabase, organizationId, win.from, win.to)
+  const [orders, employees] = await Promise.all([
+    fetchCommissionOrdersByIds(supabase, organizationId, base.orderIds),
+    fetchAllOrganizationRows<{ id: string }>(supabase, { table: 'employees', organizationId, columns: 'id', nullColumns: ['deleted_at'] })
+  ])
+  const u = await computeUnlaunchedCommissions(supabase, organizationId, {
+    orders,
+    launched: base.launched,
+    orderStates: base.orderStates,
+    activeEmployeeIds: new Set(employees.map(e => String(e.id)))
+  })
+  return { pending: roundMoney(pending), pendingCount, unlaunched: u.unlaunched, unlaunchedOrders: u.unlaunchedOrders }
 }

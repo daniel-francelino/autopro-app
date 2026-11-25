@@ -1,6 +1,5 @@
 <script setup lang="ts">
 // Aba "Mensal" do Lucro (docs/product/profit-report-spec.md). Mesma definição de lucro da Visão Geral com período = um mês.
-interface WaterfallStep { label: string, value: number, kind: 'total' | 'delta' }
 type MonthStatus = 'realized' | 'partial' | 'future'
 interface GroupRow { group: string, label: string, count: number, amount: number }
 interface Monthly {
@@ -52,71 +51,9 @@ const EMPTY = '—'
 const brl = (v: number | null | undefined) => v === null || v === undefined ? EMPTY : v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 const pct = (v: number | null | undefined) => v === null || v === undefined ? EMPTY : `${v.toFixed(1).replace('.', ',')}%`
 const dayLabel = (key?: string) => key ? `${key.slice(8, 10)}/${key.slice(5, 7)}` : ''
-const neg = (v: number | null | undefined) => v !== null && v !== undefined && v < 0 ? 'text-red-600 dark:text-red-400' : ''
 
 const isPartial = computed(() => monthly.value?.status === 'partial')
 const isFuture = computed(() => monthly.value?.status === 'future')
-
-// Linhas da DRE: Realizado | Previsto | Total. Custos aparecem positivos; lucro = receita − custos.
-interface DreRow { key: string, icon: string, label: string, hint: string, realized: number | null, forecast: number | null, total: number | null, strong?: boolean, money?: boolean, margin?: boolean }
-const rows = computed<DreRow[]>(() => {
-  const m = monthly.value
-  if (!m) return []
-  const r = m.realized
-  const f = m.forecast
-  const sum = (a: number | null | undefined, b: number | null | undefined) => (a === null || a === undefined || b === null || b === undefined ? null : Math.round((a + b) * 100) / 100)
-  const line = (key: string, icon: string, label: string, hint: string, rv: number | undefined, fv: number | undefined, strong = false): DreRow => ({
-    key, icon, label, hint, strong, money: true,
-    realized: r ? (rv ?? 0) : null,
-    forecast: f ? (fv ?? 0) : null,
-    total: sum(r ? rv : null, f ? fv : null)
-  })
-  const out: DreRow[] = [
-    line('revenue', 'i-lucide-banknote', 'Receita (OS concluídas)', 'Realizado: OS concluídas, faturadas ou entregues no mês, por data de conclusão. Previsto: OS em andamento do mês (estimativa; não é recebimento).', r?.revenue, f?.revenue),
-    line('items', 'i-lucide-wrench', 'Peças das OS', 'Custo de peças das OS (realizado: concluídas; previsto: em andamento).', r?.itemsCost, f?.itemsCost),
-    line('commissions', 'i-lucide-badge-dollar-sign', 'Comissões', 'Realizado: comissões pagas no mês do pagamento. Previsto: pendentes e a lançar do período. Cada comissão aparece uma vez.', r?.commissions, f?.commissions),
-    line('expenses', 'i-lucide-wallet', 'Despesas', 'Realizado: despesas pagas no mês (data de pagamento), exceto comissões e grupos fora do resultado. Previsto: despesas a pagar com vencimento no mês.', r?.expenses, f?.expenses)
-  ]
-  const profitRow: DreRow = {
-    key: 'profit', icon: 'i-lucide-trophy', label: 'Lucro', strong: true, money: true,
-    hint: 'Receita menos peças, comissões e despesas. Realizado = Lucro da Visão Geral do mesmo mês. Base: venda por conclusão; despesas por pagamento. Não inclui orçamentos, OS canceladas nem grupos fora do resultado.',
-    realized: r ? r.netProfit : null,
-    forecast: f ? f.profit : null,
-    total: m.projected ? m.projected.profit : null
-  }
-  const marginRow: DreRow = {
-    key: 'margin', icon: 'i-lucide-percent', label: 'Margem', margin: true,
-    hint: 'Lucro ÷ receita. "—" quando não há receita.',
-    realized: r ? r.margin : null,
-    forecast: f && f.revenue > 0 ? (f.profit / f.revenue) * 100 : null,
-    total: m.projected ? m.projected.margin : null
-  }
-  return [...out, profitRow, marginRow]
-})
-function cell(row: DreRow, v: number | null) {
-  return row.margin ? pct(v) : brl(v)
-}
-
-const steps = computed<WaterfallStep[]>(() => {
-  const m = monthly.value
-  if (!m?.realized) return []
-  const r = m.realized
-  const list: WaterfallStep[] = [
-    { label: 'Receita', value: r.revenue, kind: 'total' },
-    { label: 'Peças', value: -r.itemsCost, kind: 'delta' },
-    { label: 'Comissões pagas', value: -r.commissions, kind: 'delta' },
-    { label: 'Despesas pagas', value: -r.expenses, kind: 'delta' },
-    { label: 'Lucro realizado', value: r.netProfit, kind: 'total' }
-  ]
-  if (m.forecast && m.projected) {
-    list.push(
-      { label: 'Receita prevista', value: m.forecast.revenue, kind: 'delta' },
-      { label: 'Custos previstos', value: -m.forecast.totalCosts, kind: 'delta' },
-      { label: 'Lucro projetado', value: m.projected.profit, kind: 'total' }
-    )
-  }
-  return list
-})
 
 // KPIs agrupados como na Visão Geral: cada grupo é uma seção com cartões; o detalhe abre em popover.
 const canHover = useMediaQuery('(hover: hover)')
@@ -161,7 +98,6 @@ const kpiGroups = computed<KpiGroup[]>(() => {
     })
   }
 
-  const fMargin = f && f.revenue > 0 ? (f.profit / f.revenue) * 100 : null
   groups.push({
     key: 'forecast',
     title: isFuture.value ? 'Previsto (lançado)' : 'Previsto',
@@ -183,8 +119,7 @@ const kpiGroups = computed<KpiGroup[]>(() => {
               { label: 'Despesas a pagar', value: brl(f.expenses) }
             ]
           },
-          { key: 'f-profit', label: 'Lucro previsto', value: brl(f.profit), color: profitColor(f.profit), icon: 'i-lucide-trophy', hint: 'Receita prevista menos custos previstos.', details: [] },
-          { key: 'f-margin', label: 'Margem prevista', value: pct(fMargin), color: profitColor(fMargin), icon: 'i-lucide-percent', hint: 'Lucro previsto ÷ receita prevista. "—" quando não há receita prevista.', details: [] }
+          { key: 'f-profit', label: 'Lucro previsto', value: brl(f.profit), color: profitColor(f.profit), icon: 'i-lucide-trophy', hint: 'Receita prevista menos custos previstos.', details: [] }
         ]
       : [{ key: 'f-na', label: 'Previsto', value: 'Indisponível', color: 'text-muted', icon: 'i-lucide-triangle-alert', hint: 'As comissões previstas não puderam ser calculadas. Use "Tentar novamente" acima. O realizado não é afetado.', details: [] }]
   })
@@ -220,11 +155,6 @@ const groupTable = computed(() => {
   return [...map.values()].sort((a, b) => (b.paid + b.pending) - (a.paid + a.pending) || a.label.localeCompare(b.label))
 })
 
-const hasOutside = computed(() => !!monthly.value && (monthly.value.outsideResult.paid !== 0 || monthly.value.outsideResult.pending !== 0))
-const previousHasItems = computed(() => {
-  const i = monthly.value?.info
-  return !!i && (i.previousPendingExpenses.count > 0 || i.previousOpenOrders.count > 0)
-})
 </script>
 
 <template>
@@ -384,64 +314,6 @@ const previousHasItems = computed(() => {
         </div>
       </UCard>
 
-      <!-- Cascata -->
-      <UCard v-if="monthly.hasData && steps.length">
-        <template #header>
-          <div class="flex items-center gap-2">
-            <UIcon name="i-lucide-chart-no-axes-column" class="size-4 text-primary shrink-0" />
-            <p class="text-sm font-semibold">
-              Cascata do mês: da receita ao lucro
-            </p>
-          </div>
-        </template>
-        <ReportsProfitWaterfall :steps="steps" />
-      </UCard>
-
-      <!-- Tabela DRE -->
-      <UCard v-if="monthly.hasData" :ui="{ body: 'p-0 sm:p-0' }">
-        <div class="overflow-x-auto max-w-full">
-          <table class="w-full min-w-[32rem] text-sm tabular-nums">
-            <thead>
-              <tr class="border-b border-default text-xs uppercase tracking-wide text-muted">
-                <th class="px-3 py-2 text-left font-semibold">
-                  Linha
-                </th>
-                <th class="px-3 py-2 text-right font-semibold">
-                  Realizado
-                </th>
-                <th class="px-3 py-2 text-right font-semibold">
-                  Previsto
-                </th>
-                <th class="px-3 py-2 text-right font-semibold">
-                  Total
-                </th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-default">
-              <tr v-for="row in rows" :key="row.key" :class="row.strong ? 'font-semibold bg-elevated/50' : ''">
-                <td class="px-3 py-2">
-                  <div class="flex items-center gap-2">
-                    <UIcon :name="row.icon" class="size-4 text-muted shrink-0" />
-                    <UTooltip :text="row.hint">
-                      <span class="cursor-help underline decoration-dotted underline-offset-4" tabindex="0">{{ row.label }}</span>
-                    </UTooltip>
-                  </div>
-                </td>
-                <td class="px-3 py-2 text-right" :class="row.margin ? '' : neg(row.realized)">
-                  {{ cell(row, row.realized) }}
-                </td>
-                <td class="px-3 py-2 text-right" :class="row.margin ? '' : neg(row.forecast)">
-                  {{ monthly.forecast || row.realized === null ? cell(row, row.forecast) : 'indisponível' }}
-                </td>
-                <td class="px-3 py-2 text-right" :class="row.margin ? '' : neg(row.total)">
-                  {{ cell(row, row.total) }}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </UCard>
-
       <!-- Custos por grupo -->
       <UCard v-if="monthly.hasData" :ui="{ body: 'p-0 sm:p-0' }">
         <template #header>
@@ -496,63 +368,6 @@ const previousHasItems = computed(() => {
             </tbody>
           </table>
         </div>
-      </UCard>
-
-      <!-- Acumulado diário (só realizado) -->
-      <UCard v-if="monthly.hasData && monthly.daily.length">
-        <template #header>
-          <div class="flex items-center gap-2">
-            <UIcon name="i-lucide-trending-up" class="size-4 text-primary shrink-0" />
-            <p class="text-sm font-semibold">
-              Acumulado do mês (realizado)
-            </p>
-          </div>
-        </template>
-        <ReportsProfitDailyChart :days="monthly.daily" />
-      </UCard>
-
-      <!-- Informativos -->
-      <UCard v-if="monthly.hasData || previousHasItems">
-        <template #header>
-          <div class="flex items-center gap-2">
-            <UIcon name="i-lucide-info" class="size-4 text-primary shrink-0" />
-            <p class="text-sm font-semibold">
-              Informativos (não entram no lucro)
-            </p>
-          </div>
-        </template>
-        <dl class="space-y-2 text-sm tabular-nums">
-          <div class="flex flex-wrap justify-between gap-2">
-            <dt class="text-muted">
-              Fora do resultado (não entra no lucro)
-            </dt>
-            <dd v-if="hasOutside">
-              pagas {{ brl(monthly.outsideResult.paid) }} · a pagar {{ brl(monthly.outsideResult.pending) }}
-              <span class="text-xs text-muted">(investimento, dívidas, retirada e peças/materiais)</span>
-            </dd>
-            <dd v-else>
-              {{ brl(0) }}
-            </dd>
-          </div>
-          <div class="flex flex-wrap justify-between gap-2">
-            <dt class="text-muted">
-              Impostos das OS (não descontados no lucro)
-            </dt>
-            <dd>{{ monthly.info ? brl(monthly.info.orderTaxes) : 'indisponível' }}</dd>
-          </div>
-          <div class="flex flex-wrap justify-between gap-2">
-            <dt class="text-muted">
-              Pendências de meses anteriores (não somam no lucro projetado)
-            </dt>
-            <dd v-if="monthly.info">
-              {{ monthly.info.previousPendingExpenses.count }} despesas ({{ brl(monthly.info.previousPendingExpenses.amount) }})
-              · {{ monthly.info.previousOpenOrders.count }} OS em andamento ({{ brl(monthly.info.previousOpenOrders.amount) }})
-            </dd>
-            <dd v-else>
-              indisponível
-            </dd>
-          </div>
-        </dl>
       </UCard>
 
       <!-- Notas -->

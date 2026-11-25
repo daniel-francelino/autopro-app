@@ -151,7 +151,7 @@ function isMissingDueDateColumn(error: { message?: string } | null | undefined) 
  * Lê a regra de vigência da organização (1 leitura por geração). Tolerante: coluna ausente (migration 124 não aplicada),
  * erro de leitura ou valores inválidos => null (comissão nasce sem due_date, sem erro).
  */
-async function loadCommissionDueRule(supabase: SupabaseClient, organizationId: string): Promise<CommissionDueRule | null> {
+export async function loadCommissionDueRule(supabase: SupabaseClient, organizationId: string): Promise<CommissionDueRule | null> {
   try {
     const { data, error } = await supabase
       .from('organizations')

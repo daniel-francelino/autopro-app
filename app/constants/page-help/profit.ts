@@ -83,25 +83,13 @@ export const profitHelp: HelpContent = {
           icon: 'i-lucide-percent',
           what: 'Compara a margem realizada e a projetada com a meta que você definiu.',
           read: 'Verde = igual ou acima da meta; vermelho = abaixo; cinza = mês parcial. A diferença aparece em pontos percentuais (pp).'
-        },
-        {
-          label: 'Cascata do mês',
-          icon: 'i-lucide-chart-no-axes-column',
-          what: 'Mostra para onde a receita vai até virar lucro.',
-          how: 'Receita − Peças − Comissões pagas − Despesas pagas = Lucro realizado. Depois + Receita prevista − Custos previstos = Lucro projetado.',
-          read: 'Barras vermelhas reduzem o valor, verdes aumentam. Veja qual degrau mais "come" a receita.'
         }
       ]
     },
     {
-      title: 'Tabela de resultado e despesas por grupo',
+      title: 'Despesas por grupo',
       icon: 'i-lucide-table',
       images: [
-        {
-          src: '/help/reports/profit-mensal-dre.png',
-          alt: 'Tabela com linhas de receita, peças, comissões, despesas, lucro e margem em colunas Realizado, Previsto e Total.',
-          caption: 'A tabela Realizado, Previsto e Total: cada número dos cards aparece aqui por linha.'
-        },
         {
           src: '/help/reports/profit-mensal-grupos.png',
           alt: 'Tabela de despesas por grupo com colunas Pagas, A pagar e Total.',
@@ -110,37 +98,12 @@ export const profitHelp: HelpContent = {
       ],
       metrics: [
         {
-          label: 'Tabela Realizado | Previsto | Total',
-          icon: 'i-lucide-table',
-          what: 'Receita, peças, comissões, despesas, lucro e margem lado a lado, com o total do mês.',
-          how: 'Total = Realizado + Previsto. A margem do Total é a projetada.',
-          read: 'Cada comissão aparece uma só vez, na linha Comissões (nunca também em Despesas).'
-        },
-        {
           label: 'Despesas por grupo',
           icon: 'i-lucide-receipt',
           what: 'Em que grupo foram as despesas do mês, pagas e a pagar.',
           how: 'Só grupos que contam no resultado, sem comissões. Despesas sem categoria ou grupo aparecem como "Sem classificação".',
           read: 'Use para achar o grupo que mais pesa e comparar com o mês anterior.'
-        },
-        {
-          label: 'Acumulado do mês (realizado)',
-          icon: 'i-lucide-trending-up',
-          what: 'Linhas de receita e custo acumulados dia a dia, até hoje.',
-          how: 'Receita no dia da conclusão da OS; custo = peças das OS no dia da conclusão + despesas no dia do pagamento.',
-          read: 'Quando a linha verde está acima da vermelha, o mês está no lucro até aquele dia. Dias futuros não aparecem.'
         }
-      ]
-    },
-    {
-      title: 'Informativos (não entram no lucro)',
-      icon: 'i-lucide-info',
-      description: 'Bloco no fim da aba Mensal, para você saber o que pesa no caixa mas não entra na conta do lucro.',
-      items: [
-        'Fora do resultado: despesas pagas e a pagar de Investimento, Retirada do sócio, Dívidas e financiamentos e Peças e materiais. O dinheiro saiu, mas não reduz o lucro mostrado.',
-        'Impostos das OS: valor de impostos lançado nas OS do mês. Não é descontado do lucro.',
-        'Pendências de meses anteriores: despesas vencidas antes do mês e OS em andamento abertas antes do mês. Não somam no lucro projetado.',
-        'A taxa de cartão também não é descontada do lucro.'
       ]
     },
     {

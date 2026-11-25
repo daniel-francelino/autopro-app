@@ -4,7 +4,8 @@
 import { createError } from 'h3'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundMoney, toNumber } from './report-helpers'
-import { computeOverviewCommissions } from './report-overview-commissions'
+import { computeOverviewCommissions, computeCommissionsForecastByDue } from './report-overview-commissions'
+import { loadCommissionDueRule } from './service-order-commissions'
 import { EXPENSE_GROUPS, expenseGroupLabel } from '../../lib/utils/expense-groups'
 
 export const PROFIT_MIN_YEAR = 2000
@@ -284,8 +285,15 @@ export async function loadProfitMonthly(
 
   let estimatedCommissions: number | null = null
   try {
-    const c = await computeOverviewCommissions(supabase, organizationId, from, to)
-    estimatedCommissions = roundMoney(c.pending + c.unlaunched)
+    // Previsto por VIGÊNCIA (regra da empresa); sem regra legível, mantém o critério por mês da OS (Visão Geral).
+    const rule = await loadCommissionDueRule(supabase, organizationId)
+    if (rule) {
+      const c = await computeCommissionsForecastByDue(supabase, organizationId, from, to, rule)
+      estimatedCommissions = roundMoney(c.pending + c.unlaunched)
+    } else {
+      const c = await computeOverviewCommissions(supabase, organizationId, from, to)
+      estimatedCommissions = roundMoney(c.pending + c.unlaunched)
+    }
   } catch (err) {
     console.error('[profit-monthly] comissões falharam:', err instanceof Error ? err.message : err)
   }
