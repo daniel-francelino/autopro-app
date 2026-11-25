@@ -1,3 +1,12 @@
+import { profitHelp } from './page-help/profit'
+import { commissionsHelp } from './page-help/commissions'
+import { costsHelp } from './page-help/costs'
+import { purchasesHelp } from './page-help/purchases'
+import { suppliersHelp } from './page-help/suppliers'
+import { debtorsHelp } from './page-help/debtors'
+import { employeesHelp } from './page-help/employees'
+import { salesItemsHelp } from './page-help/sales-items'
+
 // Conteúdo da ajuda contextual (botão "?" do cabeçalho), escolhido pela rota.
 // Para adicionar ajuda a outra página: crie um HelpContent e registre o caminho em PAGE_HELP.
 // Os textos descrevem regras que já existem no código; ao mudar a regra do relatório, atualize aqui.
@@ -15,10 +24,21 @@ export interface HelpMetric {
 
 export type HelpTone = 'neutral' | 'info' | 'success' | 'warning' | 'error'
 
+export interface HelpImage {
+  /** Caminho em /public, ex.: /help/reports/profit-kpis.png */
+  src: string
+  /** Texto alternativo (acessibilidade). */
+  alt: string
+  /** Legenda curta ligando a figura ao texto. */
+  caption?: string
+}
+
 export interface HelpSection {
   title: string
   icon: string
   description?: string
+  /** Figuras (prints anotados) que ilustram a seção. */
+  images?: HelpImage[]
   /** Cards de indicadores (o que mede / como calcula / como ler). */
   metrics?: HelpMetric[]
   /** Lista simples de itens (aprendizados, dicas). */
@@ -424,5 +444,13 @@ const customersHelp: HelpContent = {
 // Chave = caminho da rota (sem barra final).
 export const PAGE_HELP: Record<string, HelpContent> = {
   '/app/reports': overviewHelp,
-  '/app/reports/customers': customersHelp
+  '/app/reports/customers': customersHelp,
+  '/app/reports/profit': profitHelp,
+  '/app/reports/commissions': commissionsHelp,
+  '/app/reports/costs': costsHelp,
+  '/app/reports/purchases': purchasesHelp,
+  '/app/reports/suppliers': suppliersHelp,
+  '/app/reports/debtors': debtorsHelp,
+  '/app/reports/employees': employeesHelp,
+  '/app/reports/sales-items': salesItemsHelp
 }

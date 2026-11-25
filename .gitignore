@@ -41,3 +41,4 @@ types-typecheck-baseline.raw.txt
 
 # design-audit (screenshots, relatórios e sessões de login locais; nunca versionar)
 /.design-audit/
+.help-shot-state.json

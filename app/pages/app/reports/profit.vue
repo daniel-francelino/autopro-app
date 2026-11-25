@@ -86,7 +86,7 @@ const monthModel = computed({
 const annualYear = ref(Number(currentMonthBRT.slice(0, 4)))
 const marginTarget = ref(35)
 // Modo legado/URL antiga inválido: cai no Mensal.
-if (!['monthly', 'annual', 'cash_flow', 'by_order'].includes(mode.value)) mode.value = 'monthly'
+if (!['monthly', 'annual'].includes(mode.value)) mode.value = 'monthly'
 function openMonth(m: string) {
   monthParam.value = m
   mode.value = 'monthly'

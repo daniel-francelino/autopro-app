@@ -63,6 +63,22 @@ function tone(t?: HelpTone) {
             {{ section.description }}
           </p>
 
+          <figure
+            v-for="img in section.images"
+            :key="img.src"
+            class="space-y-1.5"
+          >
+            <img
+              :src="img.src"
+              :alt="img.alt"
+              loading="lazy"
+              class="w-full rounded-lg border border-default"
+            >
+            <figcaption v-if="img.caption" class="text-xs text-muted">
+              {{ img.caption }}
+            </figcaption>
+          </figure>
+
           <div v-if="section.metrics?.length" class="space-y-2">
             <UCard
               v-for="metric in section.metrics"

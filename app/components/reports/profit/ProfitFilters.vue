@@ -80,14 +80,12 @@ const compareOptions = [
 
 const modeItems = [
   { label: 'Mensal', value: 'monthly' as const, slot: 'monthly' as const, icon: 'i-lucide-calendar-days' },
-  { label: 'Anual', value: 'annual' as const, slot: 'annual' as const, icon: 'i-lucide-calendar-range' },
-  { label: 'Entradas e saídas (caixa)', value: 'cash_flow' as const, slot: 'cash_flow' as const, icon: 'i-lucide-wallet' },
+  { label: 'Anual', value: 'annual' as const, slot: 'annual' as const, icon: 'i-lucide-calendar-range' }
 ]
 
-const modeDescription: Record<ProfitMode, string> = {
+const modeDescription: Partial<Record<ProfitMode, string>> = {
   monthly: '',
-  annual: 'Lucro mês a mês no ano, com as mesmas contas da Visão Geral. Clique no mês para abrir o detalhe.',
-  cash_flow: 'Entradas e saídas por data de vencimento. Não é o lucro do período; não use para avaliar o resultado.',
+  annual: 'Lucro mês a mês no ano, com as mesmas contas da Visão Geral. Clique no mês para abrir o detalhe.'
 }
 </script>
 
