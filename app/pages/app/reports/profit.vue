@@ -78,6 +78,13 @@ const monthParam = useReportQueryParam('month', currentMonthBRT, { persist: fals
 const monthIsValid = (v: string) => /^\d{4}-(0[1-9]|1[0-2])$/.test(v) && Number(v.slice(0, 4)) >= 2000 && Number(v.slice(0, 4)) <= 2100
 const invalidMonth = computed(() => !monthIsValid(monthParam.value))
 const effectiveMonth = computed(() => invalidMonth.value ? currentMonthBRT : monthParam.value)
+const monthModel = computed({
+  get: () => effectiveMonth.value,
+  set: (v: string) => { monthParam.value = v }
+})
+// Ano (Anual) e meta de margem (Mensal e Anual): só na sessão; filtros ficam no card de filtros.
+const annualYear = ref(Number(currentMonthBRT.slice(0, 4)))
+const marginTarget = ref(35)
 // Modo legado/URL antiga inválido: cai no Mensal.
 if (!['monthly', 'annual', 'cash_flow', 'by_order'].includes(mode.value)) mode.value = 'monthly'
 function openMonth(m: string) {
@@ -180,16 +187,24 @@ function variationColor(value?: VariationValue | null, invert = false) {
           v-model:mode="mode"
           v-model:order-status-filters="orderStatusFilters"
           v-model:order-payment-status-filters="orderPaymentStatusFilters"
+          v-model:month="monthModel"
+          v-model:year="annualYear"
+          v-model:target="marginTarget"
         />
 
         <ReportsProfitMonthlyView
           v-if="mode === 'monthly'"
           :month="effectiveMonth"
+          :target="marginTarget"
           :invalid-month="invalidMonth"
-          @update:month="monthParam = $event"
         />
 
-        <ReportsAnnualView v-else-if="mode === 'annual'" @open-month="openMonth" />
+        <ReportsAnnualView
+          v-else-if="mode === 'annual'"
+          :year="annualYear"
+          :target="marginTarget"
+          @open-month="openMonth"
+        />
 
         <template v-else>
           <UCard :ui="{ body: 'p-3' }">

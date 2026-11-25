@@ -53,31 +53,10 @@ const emit = defineEmits<{ 'open-month': [month: string] }>()
 const requestFetch = useRequestFetch()
 const requestHeaders = import.meta.server ? useRequestHeaders(['cookie']) : undefined
 
-// Ano corrente em Brasília (não no fuso do navegador).
-function currentYearBRT() {
-  return Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric' }).format(new Date()))
-}
-const thisYear = currentYearBRT()
-const year = ref(thisYear)
-// Ano corrente e 4 anteriores (D-11).
-const yearOptions = Array.from({ length: 5 }, (_, i) => ({ label: String(thisYear - i), value: thisYear - i }))
-
-// Meta de margem: só na sessão (D-10). Volta a 35% ao recarregar.
-const DEFAULT_TARGET = 35
-const target = ref(DEFAULT_TARGET)
-const targetInput = ref(String(DEFAULT_TARGET))
-const targetError = ref('')
-function applyTarget() {
-  const raw = targetInput.value.trim().replace(',', '.')
-  const n = Number(raw)
-  if (raw === '' || !Number.isFinite(n) || n < 0 || n > 100) {
-    targetError.value = 'Informe uma meta entre 0 e 100.'
-    return
-  }
-  targetError.value = ''
-  target.value = Math.round(n * 10) / 10
-  targetInput.value = String(target.value)
-}
+// Ano e meta de margem vêm do card de filtros da página (meta só na sessão).
+const props = defineProps<{ year: number, target: number }>()
+const year = computed(() => props.year)
+const target = computed(() => props.target)
 
 // useAsyncData descarta respostas antigas ao trocar a chave (AC-10.4).
 const { data, status, error, refresh } = useAsyncData(
@@ -86,7 +65,7 @@ const { data, status, error, refresh } = useAsyncData(
     headers: requestHeaders,
     query: { year: year.value }
   }),
-  { watch: [year] }
+  { watch: [() => props.year] }
 )
 const annual = computed(() => data.value?.data?.annual)
 const loading = computed(() => status.value === 'pending')
@@ -179,30 +158,6 @@ function monthLabel(m: AnnualMonth) {
 
 <template>
   <div class="space-y-4 min-w-0">
-    <!-- Filtros: ano e meta de margem (meta só na sessão) -->
-    <UCard :ui="{ body: 'p-3' }">
-      <div class="flex flex-wrap items-end gap-4">
-        <UFormField label="Ano">
-          <USelect
-            v-model="year"
-            :items="yearOptions"
-            value-key="value"
-            class="w-32"
-            :disabled="loading"
-          />
-        </UFormField>
-        <UFormField label="Meta de margem (%)" :error="targetError || undefined" help="Vale só nesta sessão; volta a 35% ao recarregar.">
-          <UInput
-            v-model="targetInput"
-            inputmode="decimal"
-            class="w-32"
-            @blur="applyTarget"
-            @keydown.enter.prevent="applyTarget"
-          />
-        </UFormField>
-      </div>
-    </UCard>
-
     <!-- Loading -->
     <div v-if="loading" class="space-y-4">
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">

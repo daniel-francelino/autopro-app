@@ -20,7 +20,10 @@ watch(open, (v) => {
 const now = new Date()
 const currentKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
 
-const label = computed(() => `${FULL[selMonth.value - 1] ?? ''} de ${selYear.value}`)
+const label = computed(() => {
+  const name = FULL[selMonth.value - 1] ?? ''
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)} de ${selYear.value}`
+})
 
 function pick(m: number) {
   model.value = `${viewYear.value}-${String(m).padStart(2, '0')}`
@@ -39,7 +42,7 @@ function goToday() {
       variant="outline"
       icon="i-lucide-calendar"
       trailing-icon="i-lucide-chevron-down"
-      class="w-52 justify-between capitalize"
+      class="w-52 justify-between"
       :disabled="props.disabled"
       aria-label="Selecionar mês"
     >

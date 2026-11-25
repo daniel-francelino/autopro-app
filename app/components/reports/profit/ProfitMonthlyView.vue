@@ -25,28 +25,11 @@ interface Monthly {
   legacy: { ordersWithoutCompletionDate: number, paidWithoutPaymentDate: number }
 }
 
-const props = defineProps<{ month: string, invalidMonth?: boolean }>()
-const emit = defineEmits<{ 'update:month': [value: string] }>()
+const props = defineProps<{ month: string, target: number, invalidMonth?: boolean }>()
+const target = computed(() => props.target)
 
 const requestFetch = useRequestFetch()
 const requestHeaders = import.meta.server ? useRequestHeaders(['cookie']) : undefined
-
-// Meta de margem: só na sessão (decisão L). Volta a 35% ao recarregar.
-const DEFAULT_TARGET = 35
-const target = ref(DEFAULT_TARGET)
-const targetInput = ref(String(DEFAULT_TARGET))
-const targetError = ref('')
-function applyTarget() {
-  const raw = targetInput.value.trim().replace(',', '.')
-  const n = Number(raw)
-  if (raw === '' || !Number.isFinite(n) || n < 0 || n > 100) {
-    targetError.value = 'Informe uma meta entre 0 e 100.'
-    return
-  }
-  targetError.value = ''
-  target.value = Math.round(n * 10) / 10
-  targetInput.value = String(target.value)
-}
 
 // A chave muda com o mês: resposta antiga não sobrescreve a atual.
 const { data, status, error, refresh } = useAsyncData(
@@ -65,17 +48,6 @@ const MONTH_NAMES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho',
 function monthTitle(m: string) {
   return `${MONTH_NAMES[Number(m.slice(5, 7)) - 1]} de ${m.slice(0, 4)}`
 }
-function shiftMonth(delta: number) {
-  const y = Number(props.month.slice(0, 4))
-  const m = Number(props.month.slice(5, 7)) - 1 + delta
-  const d = new Date(Date.UTC(y, m, 1))
-  emit('update:month', `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`)
-}
-const monthInput = computed({
-  get: () => props.month,
-  set: (v: string) => { if (/^\d{4}-(0[1-9]|1[0-2])$/.test(v) && Number(v.slice(0, 4)) >= 2000 && Number(v.slice(0, 4)) <= 2100) emit('update:month', v) }
-})
-
 const EMPTY = '—'
 const brl = (v: number | null | undefined) => v === null || v === undefined ? EMPTY : v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 const pct = (v: number | null | undefined) => v === null || v === undefined ? EMPTY : `${v.toFixed(1).replace('.', ',')}%`
@@ -86,34 +58,34 @@ const isPartial = computed(() => monthly.value?.status === 'partial')
 const isFuture = computed(() => monthly.value?.status === 'future')
 
 // Linhas da DRE: Realizado | Previsto | Total. Custos aparecem positivos; lucro = receita − custos.
-interface DreRow { key: string, label: string, hint: string, realized: number | null, forecast: number | null, total: number | null, strong?: boolean, money?: boolean, margin?: boolean }
+interface DreRow { key: string, icon: string, label: string, hint: string, realized: number | null, forecast: number | null, total: number | null, strong?: boolean, money?: boolean, margin?: boolean }
 const rows = computed<DreRow[]>(() => {
   const m = monthly.value
   if (!m) return []
   const r = m.realized
   const f = m.forecast
   const sum = (a: number | null | undefined, b: number | null | undefined) => (a === null || a === undefined || b === null || b === undefined ? null : Math.round((a + b) * 100) / 100)
-  const line = (key: string, label: string, hint: string, rv: number | undefined, fv: number | undefined, strong = false): DreRow => ({
-    key, label, hint, strong, money: true,
+  const line = (key: string, icon: string, label: string, hint: string, rv: number | undefined, fv: number | undefined, strong = false): DreRow => ({
+    key, icon, label, hint, strong, money: true,
     realized: r ? (rv ?? 0) : null,
     forecast: f ? (fv ?? 0) : null,
     total: sum(r ? rv : null, f ? fv : null)
   })
   const out: DreRow[] = [
-    line('revenue', 'Receita (OS concluídas)', 'Realizado: OS concluídas, faturadas ou entregues no mês, por data de conclusão. Previsto: OS em andamento do mês (estimativa; não é recebimento).', r?.revenue, f?.revenue),
-    line('items', 'Peças das OS', 'Custo de peças das OS (realizado: concluídas; previsto: em andamento).', r?.itemsCost, f?.itemsCost),
-    line('commissions', 'Comissões', 'Realizado: comissões pagas no mês do pagamento. Previsto: pendentes e a lançar do período. Cada comissão aparece uma vez.', r?.commissions, f?.commissions),
-    line('expenses', 'Despesas', 'Realizado: despesas pagas no mês (data de pagamento), exceto comissões e grupos fora do resultado. Previsto: despesas a pagar com vencimento no mês.', r?.expenses, f?.expenses)
+    line('revenue', 'i-lucide-banknote', 'Receita (OS concluídas)', 'Realizado: OS concluídas, faturadas ou entregues no mês, por data de conclusão. Previsto: OS em andamento do mês (estimativa; não é recebimento).', r?.revenue, f?.revenue),
+    line('items', 'i-lucide-wrench', 'Peças das OS', 'Custo de peças das OS (realizado: concluídas; previsto: em andamento).', r?.itemsCost, f?.itemsCost),
+    line('commissions', 'i-lucide-badge-dollar-sign', 'Comissões', 'Realizado: comissões pagas no mês do pagamento. Previsto: pendentes e a lançar do período. Cada comissão aparece uma vez.', r?.commissions, f?.commissions),
+    line('expenses', 'i-lucide-wallet', 'Despesas', 'Realizado: despesas pagas no mês (data de pagamento), exceto comissões e grupos fora do resultado. Previsto: despesas a pagar com vencimento no mês.', r?.expenses, f?.expenses)
   ]
   const profitRow: DreRow = {
-    key: 'profit', label: 'Lucro', strong: true, money: true,
+    key: 'profit', icon: 'i-lucide-trophy', label: 'Lucro', strong: true, money: true,
     hint: 'Receita menos peças, comissões e despesas. Realizado = Lucro da Visão Geral do mesmo mês. Base: venda por conclusão; despesas por pagamento. Não inclui orçamentos, OS canceladas nem grupos fora do resultado.',
     realized: r ? r.netProfit : null,
     forecast: f ? f.profit : null,
     total: m.projected ? m.projected.profit : null
   }
   const marginRow: DreRow = {
-    key: 'margin', label: 'Margem', margin: true,
+    key: 'margin', icon: 'i-lucide-percent', label: 'Margem', margin: true,
     hint: 'Lucro ÷ receita. "—" quando não há receita.',
     realized: r ? r.margin : null,
     forecast: f && f.revenue > 0 ? (f.profit / f.revenue) * 100 : null,
@@ -146,6 +118,94 @@ const steps = computed<WaterfallStep[]>(() => {
   return list
 })
 
+// KPIs agrupados como na Visão Geral: cada grupo é uma seção com cartões; o detalhe abre em popover.
+const canHover = useMediaQuery('(hover: hover)')
+interface KpiDetail { label: string, value: string }
+interface Kpi { key: string, label: string, value: string, color: string, icon: string, hint: string, sub?: string, details: KpiDetail[] }
+interface KpiGroup { key: string, title: string, icon: string, iconColor: string, note?: string, items: Kpi[] }
+const profitColor = (v: number | null | undefined) => v === null || v === undefined ? '' : v < 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'
+
+const kpiGroups = computed<KpiGroup[]>(() => {
+  const m = monthly.value
+  if (!m || !m.hasData) return []
+  const r = m.realized
+  const f = m.forecast
+  const p = m.projected
+  const groups: KpiGroup[] = []
+
+  if (r) {
+    groups.push({
+      key: 'realized',
+      title: 'Realizado',
+      icon: 'i-lucide-circle-check',
+      iconColor: 'text-success',
+      note: isPartial.value ? `Parcial até ${dayLabel(m.asOf)}: despesas do mês podem ainda não estar pagas.` : undefined,
+      items: [
+        { key: 'r-revenue', label: 'Receita', value: brl(r.revenue), color: 'text-primary', icon: 'i-lucide-banknote', sub: `${r.orderCount} OS concluídas`, hint: 'OS concluídas, faturadas ou entregues no mês, por data de conclusão. Não é recebimento em caixa.', details: [] },
+        {
+          key: 'r-costs',
+          label: 'Custos',
+          value: brl(r.totalCosts),
+          color: 'text-orange-500',
+          icon: 'i-lucide-receipt',
+          hint: 'Peças das OS + comissões pagas + despesas pagas no mês (data de pagamento). Exclui grupos fora do resultado.',
+          details: [
+            { label: 'Peças das OS', value: brl(r.itemsCost) },
+            { label: 'Comissões pagas', value: brl(r.commissions) },
+            { label: 'Despesas pagas', value: brl(r.expenses) }
+          ]
+        },
+        { key: 'r-profit', label: 'Lucro realizado', value: brl(r.netProfit), color: profitColor(r.netProfit), icon: 'i-lucide-trophy', hint: 'Receita menos peças, comissões e despesas. Igual ao Lucro da Visão Geral do mesmo mês. Não inclui orçamentos, OS canceladas nem grupos fora do resultado.', details: [] },
+        { key: 'r-margin', label: 'Margem realizada', value: pct(r.margin), color: profitColor(r.margin), icon: 'i-lucide-percent', hint: 'Lucro ÷ receita. Aparece "—" quando não há receita no mês.', details: [] }
+      ]
+    })
+  }
+
+  const fMargin = f && f.revenue > 0 ? (f.profit / f.revenue) * 100 : null
+  groups.push({
+    key: 'forecast',
+    title: isFuture.value ? 'Previsto (lançado)' : 'Previsto',
+    icon: 'i-lucide-calendar-clock',
+    iconColor: 'text-warning',
+    items: f
+      ? [
+          { key: 'f-revenue', label: 'Receita (OS em andamento)', value: brl(f.revenue), color: 'text-primary', icon: 'i-lucide-banknote', hint: 'OS em andamento do mês. Estimativa; não é recebimento.', details: [] },
+          {
+            key: 'f-costs',
+            label: 'Custos previstos',
+            value: brl(f.totalCosts),
+            color: 'text-orange-500',
+            icon: 'i-lucide-receipt',
+            hint: 'Peças das OS em andamento + comissões pendentes e a lançar + despesas a pagar com vencimento no mês.',
+            details: [
+              { label: 'Peças das OS', value: brl(f.itemsCost) },
+              { label: 'Comissões previstas', value: brl(f.commissions) },
+              { label: 'Despesas a pagar', value: brl(f.expenses) }
+            ]
+          },
+          { key: 'f-profit', label: 'Lucro previsto', value: brl(f.profit), color: profitColor(f.profit), icon: 'i-lucide-trophy', hint: 'Receita prevista menos custos previstos.', details: [] },
+          { key: 'f-margin', label: 'Margem prevista', value: pct(fMargin), color: profitColor(fMargin), icon: 'i-lucide-percent', hint: 'Lucro previsto ÷ receita prevista. "—" quando não há receita prevista.', details: [] }
+        ]
+      : [{ key: 'f-na', label: 'Previsto', value: 'Indisponível', color: 'text-muted', icon: 'i-lucide-triangle-alert', hint: 'As comissões previstas não puderam ser calculadas. Use "Tentar novamente" acima. O realizado não é afetado.', details: [] }]
+  })
+
+  if (p) {
+    groups.push({
+      key: 'projected',
+      title: 'Projetado (realizado + previsto)',
+      icon: 'i-lucide-telescope',
+      iconColor: 'text-primary',
+      items: [
+        { key: 'p-revenue', label: 'Receita', value: brl(p.revenue), color: 'text-primary', icon: 'i-lucide-banknote', hint: 'Receita realizada + receita prevista.', details: [] },
+        { key: 'p-costs', label: 'Custos', value: brl(p.totalCosts), color: 'text-orange-500', icon: 'i-lucide-receipt', hint: 'Custos realizados + custos previstos.', details: [] },
+        { key: 'p-profit', label: 'Lucro projetado', value: brl(p.profit), color: profitColor(p.profit), icon: 'i-lucide-trophy', hint: 'Estimativa de fechamento do mês: lucro realizado + lucro previsto.', details: [] },
+        { key: 'p-margin', label: 'Margem projetada', value: pct(p.margin), color: profitColor(p.margin), icon: 'i-lucide-percent', hint: 'Lucro projetado ÷ receita projetada.', details: [] }
+      ]
+    })
+  }
+  return groups
+})
+
 // Pagas + a pagar por grupo (grupos do Resultado, sem comissões). Soma = E + E_p (AC-M3.2).
 const groupTable = computed(() => {
   const m = monthly.value
@@ -161,7 +221,6 @@ const groupTable = computed(() => {
 })
 
 const hasOutside = computed(() => !!monthly.value && (monthly.value.outsideResult.paid !== 0 || monthly.value.outsideResult.pending !== 0))
-const infoRemaining = computed(() => monthly.value?.status === 'realized' && monthly.value.forecast && monthly.value.forecast.expenses > 0 ? monthly.value.forecast.expenses : 0)
 const previousHasItems = computed(() => {
   const i = monthly.value?.info
   return !!i && (i.previousPendingExpenses.count > 0 || i.previousOpenOrders.count > 0)
@@ -170,61 +229,6 @@ const previousHasItems = computed(() => {
 
 <template>
   <div class="space-y-4 min-w-0">
-    <!-- Mês e meta -->
-    <UCard :ui="{ body: 'p-3' }">
-      <div class="flex flex-wrap items-end gap-4">
-        <UFormField label="Mês">
-          <div class="flex items-center gap-1">
-            <UButton
-              icon="i-lucide-chevron-left"
-              color="neutral"
-              variant="outline"
-              aria-label="Mês anterior"
-              :disabled="loading"
-              @click="shiftMonth(-1)"
-            />
-            <UiMonthPicker v-model="monthInput" :disabled="loading" />
-            <UButton
-              icon="i-lucide-chevron-right"
-              color="neutral"
-              variant="outline"
-              aria-label="Próximo mês"
-              :disabled="loading"
-              @click="shiftMonth(1)"
-            />
-          </div>
-        </UFormField>
-        <UFormField label="Meta de margem (%)" :error="targetError || undefined" help="Vale só nesta sessão; volta a 35% ao recarregar.">
-          <UInput
-            v-model="targetInput"
-            inputmode="decimal"
-            class="w-32"
-            @blur="applyTarget"
-            @keydown.enter.prevent="applyTarget"
-          />
-        </UFormField>
-        <div class="flex items-center gap-2 pb-1">
-          <p class="text-sm font-semibold capitalize">
-            {{ monthTitle(month) }}
-          </p>
-          <UBadge
-            v-if="isPartial && monthly"
-            size="xs"
-            color="warning"
-            variant="subtle"
-            :label="`Parcial até ${dayLabel(monthly.asOf)}`"
-          />
-          <UBadge
-            v-else-if="isFuture"
-            size="xs"
-            color="neutral"
-            variant="subtle"
-            label="Futuro"
-          />
-        </div>
-      </div>
-    </UCard>
-
     <UAlert
       v-if="invalidMonth"
       color="neutral"
@@ -287,106 +291,82 @@ const previousHasItems = computed(() => {
         description="Realizado indisponível. O previsto mostra só o que já foi lançado (não é projeção)."
       />
 
-      <!-- Cartões Realizado / Previsto / Projetado -->
-      <div v-if="monthly.hasData" class="grid grid-cols-1 lg:grid-cols-3 gap-3">
-        <UCard>
-          <p class="text-xs font-semibold uppercase tracking-wide text-muted">
-            Realizado
-          </p>
-          <dl class="mt-2 space-y-1 text-sm tabular-nums">
-            <div class="flex justify-between gap-2">
-              <dt class="text-muted">
-                Receita
-              </dt><dd>{{ brl(monthly.realized?.revenue) }}</dd>
-            </div>
-            <div class="flex justify-between gap-2">
-              <dt class="text-muted">
-                Custos
-              </dt><dd>{{ brl(monthly.realized?.totalCosts) }}</dd>
-            </div>
-            <div class="flex justify-between gap-2 font-semibold">
-              <dt>Lucro realizado</dt><dd :class="neg(monthly.realized?.netProfit)">
-                {{ brl(monthly.realized?.netProfit) }}
-              </dd>
-            </div>
-            <div class="flex justify-between gap-2">
-              <dt class="text-muted">
-                Margem realizada
-              </dt><dd>{{ pct(monthly.realized?.margin) }}</dd>
-            </div>
-          </dl>
-        </UCard>
-        <UCard>
-          <p class="text-xs font-semibold uppercase tracking-wide text-muted">
-            {{ isFuture ? 'Previsto (lançado)' : 'Previsto' }}
-          </p>
-          <dl v-if="monthly.forecast" class="mt-2 space-y-1 text-sm tabular-nums">
-            <div class="flex justify-between gap-2">
-              <dt class="text-muted">
-                <UTooltip text="OS em andamento do mês. Estimativa; não é recebimento.">
-                  <span class="cursor-help underline decoration-dotted underline-offset-4" tabindex="0">Receita (OS em andamento)</span>
-                </UTooltip>
-              </dt><dd>{{ brl(monthly.forecast.revenue) }}</dd>
-            </div>
-            <div class="flex justify-between gap-2">
-              <dt class="text-muted">
-                Custos previstos
-              </dt><dd>{{ brl(monthly.forecast.totalCosts) }}</dd>
-            </div>
-            <div class="flex justify-between gap-2 font-semibold">
-              <dt>Lucro previsto</dt><dd :class="neg(monthly.forecast.profit)">
-                {{ brl(monthly.forecast.profit) }}
-              </dd>
-            </div>
-          </dl>
-          <p v-else class="mt-2 text-sm text-muted">
-            Indisponível, tentar novamente.
-          </p>
-        </UCard>
-        <UCard>
-          <p class="text-xs font-semibold uppercase tracking-wide text-muted">
-            Projetado
-          </p>
-          <dl class="mt-2 space-y-1 text-sm tabular-nums">
-            <div class="flex justify-between gap-2">
-              <dt class="text-muted">
-                Receita
-              </dt><dd>{{ brl(monthly.projected?.revenue) }}</dd>
-            </div>
-            <div class="flex justify-between gap-2">
-              <dt class="text-muted">
-                Custos
-              </dt><dd>{{ brl(monthly.projected?.totalCosts) }}</dd>
-            </div>
-            <div class="flex justify-between gap-2 font-semibold">
-              <dt>Lucro projetado</dt><dd :class="neg(monthly.projected?.profit)">
-                {{ brl(monthly.projected?.profit) }}
-              </dd>
-            </div>
-            <div class="flex justify-between gap-2">
-              <dt class="text-muted">
-                Margem projetada
-              </dt><dd>{{ pct(monthly.projected?.margin) }}</dd>
-            </div>
-          </dl>
-        </UCard>
-      </div>
+      <!-- KPIs: Realizado / Previsto / Projetado (mesmo padrão da Visão Geral) -->
+      <section
+        v-for="group in kpiGroups"
+        :key="group.key"
+        class="space-y-2"
+      >
+        <div class="flex items-center gap-2 text-muted">
+          <UIcon :name="group.icon" class="size-4 shrink-0" :class="group.iconColor" />
+          <h2 class="text-xs font-semibold uppercase tracking-wide">
+            {{ group.title }}
+          </h2>
+        </div>
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <UPopover
+            v-for="kpi in group.items"
+            :key="kpi.key"
+            :mode="canHover ? 'hover' : 'click'"
+            :open-delay="150"
+            :content="{ side: 'bottom' }"
+            :ui="{ content: 'max-w-sm' }"
+          >
+            <UCard tabindex="0" class="cursor-help">
+              <div class="flex items-center gap-3">
+                <div class="size-9 rounded-xl flex items-center justify-center bg-elevated shrink-0">
+                  <UIcon :name="kpi.icon" class="size-5" :class="kpi.color" />
+                </div>
+                <div class="min-w-0">
+                  <p class="text-base font-bold leading-tight tabular-nums" :class="kpi.color">
+                    {{ kpi.value }}
+                  </p>
+                  <p class="text-xs font-medium leading-tight">
+                    {{ kpi.label }}
+                  </p>
+                  <p v-if="kpi.sub" class="text-[11px] text-muted leading-tight line-clamp-2">
+                    {{ kpi.sub }}
+                  </p>
+                </div>
+              </div>
+            </UCard>
 
-      <UAlert
-        v-if="infoRemaining > 0"
-        color="neutral"
-        variant="subtle"
-        icon="i-lucide-hourglass"
-        title="Pendências remanescentes"
-        :description="`Despesas a pagar com vencimento neste mês: ${brl(infoRemaining)}.`"
-      />
+            <template #content>
+              <div class="p-3 space-y-2 text-sm">
+                <p class="font-semibold">
+                  {{ kpi.label }}
+                </p>
+                <ul v-if="kpi.details.length" class="divide-y divide-default">
+                  <li
+                    v-for="d in kpi.details"
+                    :key="d.label"
+                    class="flex items-baseline justify-between gap-4 py-1"
+                  >
+                    <span>{{ d.label }}</span>
+                    <span class="font-medium tabular-nums">{{ d.value }}</span>
+                  </li>
+                </ul>
+                <p class="text-xs text-muted">
+                  {{ kpi.hint }}
+                </p>
+              </div>
+            </template>
+          </UPopover>
+        </div>
+        <p v-if="group.note" class="text-xs text-muted">
+          {{ group.note }}
+        </p>
+      </section>
 
       <!-- Margem vs meta (bullet) -->
       <UCard v-if="monthly.hasData">
         <template #header>
-          <p class="text-sm font-semibold">
-            Margem vs meta
-          </p>
+          <div class="flex items-center gap-2">
+            <UIcon name="i-lucide-percent" class="size-4 text-primary shrink-0" />
+            <p class="text-sm font-semibold">
+              Margem vs meta
+            </p>
+          </div>
         </template>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <ReportsProfitBullet
@@ -440,9 +420,12 @@ const previousHasItems = computed(() => {
             <tbody class="divide-y divide-default">
               <tr v-for="row in rows" :key="row.key" :class="row.strong ? 'font-semibold bg-elevated/50' : ''">
                 <td class="px-3 py-2">
-                  <UTooltip :text="row.hint">
-                    <span class="cursor-help underline decoration-dotted underline-offset-4" tabindex="0">{{ row.label }}</span>
-                  </UTooltip>
+                  <div class="flex items-center gap-2">
+                    <UIcon :name="row.icon" class="size-4 text-muted shrink-0" />
+                    <UTooltip :text="row.hint">
+                      <span class="cursor-help underline decoration-dotted underline-offset-4" tabindex="0">{{ row.label }}</span>
+                    </UTooltip>
+                  </div>
                 </td>
                 <td class="px-3 py-2 text-right" :class="row.margin ? '' : neg(row.realized)">
                   {{ cell(row, row.realized) }}
@@ -462,9 +445,12 @@ const previousHasItems = computed(() => {
       <!-- Custos por grupo -->
       <UCard v-if="monthly.hasData" :ui="{ body: 'p-0 sm:p-0' }">
         <template #header>
-          <p class="text-sm font-semibold">
-            Despesas por grupo
-          </p>
+          <div class="flex items-center gap-2">
+            <UIcon name="i-lucide-receipt" class="size-4 text-primary shrink-0" />
+            <p class="text-sm font-semibold">
+              Despesas por grupo
+            </p>
+          </div>
           <p class="text-xs text-muted">
             Grupos do resultado, sem comissões (que aparecem em linha própria acima).
           </p>
@@ -515,9 +501,12 @@ const previousHasItems = computed(() => {
       <!-- Acumulado diário (só realizado) -->
       <UCard v-if="monthly.hasData && monthly.daily.length">
         <template #header>
-          <p class="text-sm font-semibold">
-            Acumulado do mês (realizado)
-          </p>
+          <div class="flex items-center gap-2">
+            <UIcon name="i-lucide-trending-up" class="size-4 text-primary shrink-0" />
+            <p class="text-sm font-semibold">
+              Acumulado do mês (realizado)
+            </p>
+          </div>
         </template>
         <ReportsProfitDailyChart :days="monthly.daily" />
       </UCard>
@@ -525,9 +514,12 @@ const previousHasItems = computed(() => {
       <!-- Informativos -->
       <UCard v-if="monthly.hasData || previousHasItems">
         <template #header>
-          <p class="text-sm font-semibold">
-            Informativos (não entram no lucro)
-          </p>
+          <div class="flex items-center gap-2">
+            <UIcon name="i-lucide-info" class="size-4 text-primary shrink-0" />
+            <p class="text-sm font-semibold">
+              Informativos (não entram no lucro)
+            </p>
+          </div>
         </template>
         <dl class="space-y-2 text-sm tabular-nums">
           <div class="flex flex-wrap justify-between gap-2">
