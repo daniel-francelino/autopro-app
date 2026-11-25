@@ -183,12 +183,7 @@ const previousHasItems = computed(() => {
               :disabled="loading"
               @click="shiftMonth(-1)"
             />
-            <UInput
-              v-model="monthInput"
-              type="month"
-              class="w-44"
-              :disabled="loading"
-            />
+            <UiMonthPicker v-model="monthInput" :disabled="loading" />
             <UButton
               icon="i-lucide-chevron-right"
               color="neutral"
