@@ -45,7 +45,10 @@ interface AnnualReport {
   totals: AnnualTotals
   projection: AnnualProjection | null
   excludedGroupsNote: string
+  currentMonthForecast?: { month: number, forecast: { revenue: number, totalCosts: number, profit: number } | null } | null
 }
+
+const emit = defineEmits<{ 'open-month': [month: string] }>()
 
 const requestFetch = useRequestFetch()
 const requestHeaders = import.meta.server ? useRequestHeaders(['cookie']) : undefined
@@ -125,6 +128,28 @@ const isFutureYear = computed(() => months.value.length > 0 && months.value.ever
 const ranked = computed(() => months.value.filter(m => m.status === 'realized' && m.profitMargin !== null))
 const bestMonth = computed(() => ranked.value.reduce<AnnualMonth | null>((b, m) => (!b || m.profitMargin! > b.profitMargin! ? m : b), null))
 const worstMonth = computed(() => ranked.value.reduce<AnnualMonth | null>((w, m) => (!w || m.profitMargin! < w.profitMargin! ? m : w), null))
+
+// Custos empilhados por mês (Custo OS, Comissões, Despesas); futuros não plotados.
+const stackItems = computed(() => months.value.map(m => m.status === 'future' ? null : m.itemsCost))
+const stackCommissions = computed(() => months.value.map(m => m.status === 'future' ? null : m.commissions))
+const stackExpenses = computed(() => months.value.map(m => m.status === 'future' ? null : m.paidExpenses))
+// Cascata do ano: venda -> peças -> comissões -> despesas -> lucro (meses realizados + parcial).
+const yearSteps = computed(() => {
+  const t = annual.value?.totals
+  if (!t) return []
+  return [
+    { label: 'Venda do ano', value: t.revenue, kind: 'total' as const },
+    { label: 'Peças', value: -t.itemsCost, kind: 'delta' as const },
+    { label: 'Comissões', value: -t.commissions, kind: 'delta' as const },
+    { label: 'Despesas', value: -t.paidExpenses, kind: 'delta' as const },
+    { label: 'Lucro do ano', value: t.netProfit, kind: 'total' as const }
+  ]
+})
+const forecastCurrent = computed(() => annual.value?.currentMonthForecast ?? null)
+function openMonth(m: AnnualMonth) {
+  if (m.status === 'future' || !annual.value) return
+  emit('open-month', `${annual.value.year}-${String(m.month).padStart(2, '0')}`)
+}
 
 const chartCategories = MONTH_SHORT
 const plotted = computed(() => months.value.map(m => m.status !== 'future'))
@@ -346,6 +371,49 @@ function monthLabel(m: AnnualMonth) {
         </p>
       </UCard>
 
+      <!-- Custos empilhados por mês + margem vs meta -->
+      <UCard>
+        <template #header>
+          <div class="flex items-center gap-2">
+            <UIcon name="i-lucide-chart-column-stacked" class="size-4 text-primary shrink-0" />
+            <p class="text-sm font-semibold">
+              Custos por mês e margem ({{ annual.year }})
+            </p>
+          </div>
+        </template>
+        <ReportsAnnualCostsChart
+          v-if="plotted.some(Boolean)"
+          :categories="chartCategories"
+          :items-cost="stackItems"
+          :commissions="stackCommissions"
+          :expenses="stackExpenses"
+          :margin="chartMargin"
+          :target="target"
+        />
+        <p v-else class="text-sm text-muted py-6 text-center">
+          Sem meses realizados para exibir.
+        </p>
+      </UCard>
+
+      <div v-if="plotted.some(Boolean)" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <UCard>
+          <template #header>
+            <p class="text-sm font-semibold">
+              Cascata do ano
+            </p>
+          </template>
+          <ReportsProfitWaterfall :steps="yearSteps" :height="260" />
+        </UCard>
+        <UCard>
+          <template #header>
+            <p class="text-sm font-semibold">
+              Margem do ano vs meta
+            </p>
+          </template>
+          <ReportsProfitBullet label="Margem do ano" :margin="annual.totals.profitMargin" :target="target" />
+        </UCard>
+      </div>
+
       <!-- Tabela (scroll horizontal só dentro do contêiner) -->
       <UCard :ui="{ body: 'p-0 sm:p-0' }">
         <div class="overflow-x-auto max-w-full">
@@ -367,7 +435,16 @@ function monthLabel(m: AnnualMonth) {
             <tbody class="divide-y divide-default">
               <tr v-for="m in months" :key="m.month" :class="m.status === 'future' ? 'text-muted' : ''">
                 <td class="px-3 py-2 whitespace-nowrap">
-                  <span class="font-medium">{{ monthLabel(m) }}</span>
+                  <button
+                    v-if="m.status !== 'future'"
+                    type="button"
+                    class="font-medium text-primary underline decoration-dotted underline-offset-4 cursor-pointer"
+                    :title="`Abrir ${monthLabel(m)} na aba Mensal`"
+                    @click="openMonth(m)"
+                  >
+                    {{ monthLabel(m) }}
+                  </button>
+                  <span v-else class="font-medium">{{ monthLabel(m) }}</span>
                   <UBadge
                     v-if="m.status === 'partial'"
                     class="ml-2"
@@ -467,6 +544,16 @@ function monthLabel(m: AnnualMonth) {
         icon="i-lucide-clock"
         :title="`Parcial até ${asOfLabel(annual.asOf)}`"
         description="Despesas do mês podem ainda não estar pagas; a margem é parcial."
+      />
+      <UAlert
+        v-if="currentPartial && annual.currentMonthForecast !== undefined"
+        color="neutral"
+        variant="subtle"
+        icon="i-lucide-telescope"
+        :title="`Mês corrente: Realizado + Previsto (${monthLabel(currentPartial)})`"
+        :description="forecastCurrent?.forecast
+          ? `Previsto: receita ${brl(forecastCurrent.forecast.revenue)}, custos ${brl(forecastCurrent.forecast.totalCosts)}, lucro ${brl(forecastCurrent.forecast.profit)}. Mesmo cálculo da aba Mensal.`
+          : 'Previsto indisponível no momento. O realizado não é afetado.'"
       />
 
       <!-- Notas de definição -->

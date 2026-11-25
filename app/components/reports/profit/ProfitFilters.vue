@@ -22,7 +22,8 @@ const dateFrom = defineModel<string>('dateFrom')
 const dateTo = defineModel<string>('dateTo')
 const statusFilters = defineModel<string[]>('statusFilters', { default: () => ['paid'] })
 const compareMode = defineModel<string>('compareMode', { default: 'no_compare' })
-const mode = defineModel<'cash_flow' | 'by_order' | 'annual'>('mode', { default: 'cash_flow' })
+type ProfitMode = 'monthly' | 'annual' | 'cash_flow' | 'by_order'
+const mode = defineModel<ProfitMode>('mode', { default: 'monthly' })
 const orderStatusFilters = defineModel<string[]>('orderStatusFilters', { default: () => ['completed', 'invoiced', 'delivered'] })
 const orderPaymentStatusFilters = defineModel<string[]>('orderPaymentStatusFilters', { default: () => [] })
 
@@ -51,13 +52,17 @@ const compareOptions = [
 ]
 
 const modeItems = [
-  { label: 'Fluxo de Caixa', value: 'cash_flow' as const, slot: 'cash_flow' as const, icon: 'i-lucide-wallet' },
-  { label: 'Pelas OS', value: 'by_order' as const, slot: 'by_order' as const, icon: 'i-lucide-wrench' }
+  { label: 'Mensal', value: 'monthly' as const, slot: 'monthly' as const, icon: 'i-lucide-calendar-days' },
+  { label: 'Anual', value: 'annual' as const, slot: 'annual' as const, icon: 'i-lucide-calendar-range' },
+  { label: 'Entradas e saídas (caixa)', value: 'cash_flow' as const, slot: 'cash_flow' as const, icon: 'i-lucide-wallet' },
+  { label: 'Margem por OS (legado)', value: 'by_order' as const, slot: 'by_order' as const, icon: 'i-lucide-wrench' }
 ]
 
-const modeDescription: Record<'cash_flow' | 'by_order' | 'annual', string> = {
-  cash_flow: 'Dinheiro que já entrou/saiu (ou está prestes a) — tenho dinheiro no caixa?',
-  by_order: 'Receita de cada OS menos o custo de peças da própria OS — o preço do serviço cobre o custo da peça?'
+const modeDescription: Record<ProfitMode, string> = {
+  monthly: 'Lucro do mês: realizado, previsto e projetado, com as mesmas contas da Visão Geral.',
+  annual: 'Lucro mês a mês no ano, com as mesmas contas da Visão Geral. Clique no mês para abrir o detalhe.',
+  cash_flow: 'Entradas e saídas por data de vencimento. Não é o lucro do período; não use para avaliar o resultado.',
+  by_order: 'Receita de cada OS menos o custo de peças da própria OS. Não é o lucro do período (não desconta comissões nem despesas).'
 }
 </script>
 
@@ -81,7 +86,7 @@ const modeDescription: Record<'cash_flow' | 'by_order' | 'annual', string> = {
         </p>
       </div>
 
-      <div v-if="mode !== 'annual'" class="grid grid-cols-2 gap-3 space-y-3">
+      <div v-if="mode === 'cash_flow' || mode === 'by_order'" class="grid grid-cols-2 gap-3 space-y-3">
         <div>
           <p class="mb-1 text-xs font-medium text-muted">
             {{ props.dateLabel }}

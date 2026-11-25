@@ -71,7 +71,19 @@ const requestHeaders = import.meta.server ? useRequestHeaders(['cookie']) : unde
 const { dateFrom, dateTo } = useReportDateRange()
 const statusFilters = useReportQueryParam('status', ['paid'] as string[])
 const compareMode = useReportQueryParam('compare', 'no_compare')
-const mode = useReportQueryParam('mode', 'cash_flow' as 'cash_flow' | 'by_order' | 'annual')
+const mode = useReportQueryParam('mode', 'monthly' as 'monthly' | 'annual' | 'cash_flow' | 'by_order')
+// Mês da aba Mensal (dia civil BRT). Default = mês corrente; não persiste em localStorage (AC-M1.3/M1.4).
+const currentMonthBRT = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7)
+const monthParam = useReportQueryParam('month', currentMonthBRT, { persist: false })
+const monthIsValid = (v: string) => /^\d{4}-(0[1-9]|1[0-2])$/.test(v) && Number(v.slice(0, 4)) >= 2000 && Number(v.slice(0, 4)) <= 2100
+const invalidMonth = computed(() => !monthIsValid(monthParam.value))
+const effectiveMonth = computed(() => invalidMonth.value ? currentMonthBRT : monthParam.value)
+// Modo legado/URL antiga inválido: cai no Mensal.
+if (!['monthly', 'annual', 'cash_flow', 'by_order'].includes(mode.value)) mode.value = 'monthly'
+function openMonth(m: string) {
+  monthParam.value = m
+  mode.value = 'monthly'
+}
 const orderStatusFilters = useReportQueryParam('orderStatus', ['completed', 'invoiced', 'delivered'] as string[])
 const orderPaymentStatusFilters = useReportQueryParam('orderPaymentStatus', [] as string[])
 
@@ -85,8 +97,8 @@ const endpointPath = computed(() => {
 const { data, status } = await useAsyncData(
   () => `report-profit-${mode.value}-${dateFrom.value}-${dateTo.value}-${statusFilters.value.join(',')}-${orderStatusFilters.value.join(',')}-${orderPaymentStatusFilters.value.join(',')}-${compareMode.value}`,
   async () => {
-    // Modo anual tem sua própria busca (ReportsAnnualView): não buscar lucro à toa.
-    if (mode.value === 'annual') return null
+    // Mensal e Anual têm sua própria busca: não buscar lucro à toa.
+    if (mode.value === 'annual' || mode.value === 'monthly') return null
     return requestFetch<ProfitReportResponse>(endpointPath.value, {
       headers: requestHeaders,
       query: {
@@ -146,7 +158,7 @@ function variationColor(value?: VariationValue | null, invert = false) {
     </template>
 
     <template #body>
-      <div v-if="mode !== 'annual' && status === 'pending'" class="space-y-4 p-4">
+      <div v-if="(mode === 'cash_flow' || mode === 'by_order') && status === 'pending'" class="space-y-4 p-4">
         <USkeleton class="h-32 rounded-xl" />
         <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <USkeleton
@@ -170,7 +182,14 @@ function variationColor(value?: VariationValue | null, invert = false) {
           v-model:order-payment-status-filters="orderPaymentStatusFilters"
         />
 
-        <ReportsAnnualView v-if="mode === 'annual'" />
+        <ReportsProfitMonthlyView
+          v-if="mode === 'monthly'"
+          :month="effectiveMonth"
+          :invalid-month="invalidMonth"
+          @update:month="monthParam = $event"
+        />
+
+        <ReportsAnnualView v-else-if="mode === 'annual'" @open-month="openMonth" />
 
         <template v-else>
           <UCard :ui="{ body: 'p-3' }">

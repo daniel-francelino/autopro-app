@@ -10,11 +10,11 @@ Criados:
 - `supabase/migrations/20240101000128_create_report_annual_monthly_rpc.sql`: RPC `report_annual_monthly(p_organization_id, p_year, p_excluded_groups)`, SECURITY INVOKER, EXECUTE só `service_role`.
 - `server/utils/report-annual.ts`: cálculo puro (fórmulas, totais por razão das somas, acumulado, projeção, status parcial/futuro, validação de `year`).
 - `server/api/reports/annual.get.ts`: `GET /api/reports/annual?year=`.
-- `app/pages/app/reports/annual.vue`, `app/components/reports/annual/AnnualChart.vue`.
+- `app/components/reports/annual/AnnualView.vue` (conteúdo da view, renderizada em `app/pages/app/reports/profit.vue` quando `mode === 'annual'`), `app/components/reports/annual/AnnualChart.vue`. A antiga página `annual.vue` foi removida; `nuxt.config.ts` (`routeRules`) redireciona `/app/reports/annual` para `/app/reports/profit?mode=annual`.
 - `tests/fast/reports/reports-annual.test.ts` (33 testes), `tests/support/report-annual-monthly-reference.ts` (referência em memória do SQL).
 
 Alterados (mínimo):
-- `app/composables/useReportsAccess.ts`: item de menu "Acompanhamento anual" (permissão `REPORTS_VIEW`; o menu ordena sozinho).
+- Menu: sem item próprio. O relatório é a aba "Anual" do Lucro (`ProfitFilters.vue`, `mode`), permissão `REPORTS_PROFIT` / `reports.profit` (também exigida pelo endpoint). No modo anual o Lucro não busca `profit-cash-flow`/`profit-by-order` e oculta período, comparação e status.
 - `tests/support/fake-supabase.ts`: registra a RPC nova no fake (3 linhas).
 - `tests/fast/access/bl09-report-pages-permission.test.ts`: inclui a página `annual` (o teste enumera todas as páginas de relatório).
 

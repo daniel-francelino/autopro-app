@@ -6,6 +6,7 @@ import { resolveOrganizationId } from '../../utils/organization'
 import { enforceReportAccess } from '../../utils/license'
 import { roundMoney, todayKeyBRT } from '../../utils/report-helpers'
 import { EXPENSE_GROUPS } from '../../../lib/utils/expense-groups'
+import { loadProfitMonthly, type ProfitMonthly } from '../../utils/report-profit-monthly'
 import { computeOverviewCommissions } from '../../utils/report-overview-commissions'
 import {
   buildAnnualProjection,
@@ -64,14 +65,28 @@ export default defineEventHandler(async (event) => {
     projection = buildAnnualProjection((aggData ?? {}) as OverviewYearAggregates, estimatedCommissions)
   }
 
+  // Previsto do mês corrente (mesmo cálculo da aba Mensal do Lucro). Complementar: se falhar, vem null ("indisponível").
+  let currentMonthForecast: { month: number, forecast: ProfitMonthly['forecast'] } | null = null
+  if (year === Number(todayKey.slice(0, 4))) {
+    try {
+      const m = await loadProfitMonthly(supabase, organizationId, todayKey.slice(0, 7), todayKey)
+      if (m.forecast) currentMonthForecast = { month: Number(todayKey.slice(5, 7)), forecast: m.forecast }
+    } catch (err) {
+      console.error('[annual] previsto do mês corrente falhou:', err instanceof Error ? err.message : err)
+    }
+  }
+
   return {
     data: {
-      annual: buildAnnualReport({
-        year,
-        todayKey,
-        monthly: (monthlyData ?? {}) as Record<string, AnnualRpcMonth>,
-        projection
-      })
+      annual: {
+        ...buildAnnualReport({
+          year,
+          todayKey,
+          monthly: (monthlyData ?? {}) as Record<string, AnnualRpcMonth>,
+          projection
+        }),
+        currentMonthForecast
+      }
     }
   }
 })
