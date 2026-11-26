@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ActionCode } from '~/constants/action-codes'
 import { expenseGroupLabel } from '../../../../lib/utils/expense-groups'
+import { expenseBehaviorLabel } from '../../../../lib/utils/expense-behavior'
 import { formatCategoryName } from '~/utils/financial-category-options'
 
 definePageMeta({ layout: 'app' })
@@ -14,6 +15,7 @@ type Category = {
   color: string
   is_default: boolean
   expense_group?: string
+  expense_behavior?: string
   usage_count: number
 }
 
@@ -73,6 +75,7 @@ const columns = [
   { accessorKey: 'name', header: 'Nome', enableSorting: false },
   { id: 'type', header: 'Tipo', enableSorting: false },
   { id: 'group', header: 'Grupo', enableSorting: false },
+  { id: 'behavior', header: 'Comportamento', enableSorting: false },
   { id: 'origin', header: 'Origem', enableSorting: false },
   { id: 'usage', header: 'Em uso', enableSorting: false },
   { id: 'actions', header: '', enableSorting: false }
@@ -271,6 +274,17 @@ async function confirmMigration() {
             />
           </template>
 
+          <template #behavior-cell="{ row }">
+            <span v-if="(row.original as Category).type === 'income'" class="text-muted">—</span>
+            <UBadge
+              v-else
+              :label="expenseBehaviorLabel((row.original as Category).expense_behavior)"
+              :color="((row.original as Category).expense_behavior ?? 'unclassified') === 'unclassified' ? 'warning' : 'neutral'"
+              variant="subtle"
+              size="sm"
+            />
+          </template>
+
           <template #origin-cell="{ row }">
             <UBadge
               :label="(row.original as Category).is_default ? 'Padrão' : 'Personalizada'"
@@ -304,14 +318,14 @@ async function confirmMigration() {
                   @click="requestMigration(row.original as Category)"
                 />
               </UTooltip>
-              <UTooltip :text="(row.original as Category).is_default ? 'Categorias padrão não podem ser editadas' : 'Editar categoria'">
+              <UTooltip :text="(row.original as Category).is_default ? ((row.original as Category).type === 'expense' ? 'Categoria padrão: só o comportamento pode ser definido' : 'Categorias padrão não podem ser editadas') : 'Editar categoria'">
                 <UButton
                   v-if="canUpdate"
                   icon="i-lucide-pencil"
                   color="neutral"
                   variant="ghost"
                   size="xs"
-                  :disabled="(row.original as Category).is_default"
+                  :disabled="(row.original as Category).is_default && (row.original as Category).type !== 'expense'"
                   @click="openEdit(row.original as Category)"
                 />
               </UTooltip>

@@ -32,6 +32,7 @@ export interface FinancialCategory {
   color: string | null
   type: TransactionType
   expense_group?: string
+  expense_behavior?: string
   createdAt: string
 }
 
@@ -110,6 +111,7 @@ export interface CreateCategoryPayload {
   color?: string
   type: TransactionType
   expense_group?: string
+  expense_behavior?: string
 }
 
 export interface UpdateCategoryPayload {
@@ -117,6 +119,7 @@ export interface UpdateCategoryPayload {
   icon?: string
   color?: string
   expense_group?: string
+  expense_behavior?: string
 }
 
 export interface CreateIncomePayload {

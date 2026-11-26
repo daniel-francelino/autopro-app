@@ -331,15 +331,15 @@ async function setOrganizationStateFromInvoice(
 // this Deno function can't import a Node module — see
 // docs/finance/financial-categories-crud.md, sections 2.7/3.5/3.6.
 const DEFAULT_FINANCIAL_CATEGORIES = [
-  { name: 'Vendas', type: 'income', icon: 'i-lucide-shopping-cart', color: '#22c55e', expense_group: 'unclassified' },
-  { name: 'Serviços', type: 'income', icon: 'i-lucide-wrench', color: '#3b82f6', expense_group: 'unclassified' },
-  { name: 'Outros', type: 'income', icon: 'i-lucide-circle-dollar-sign', color: '#64748b', expense_group: 'unclassified' },
-  { name: 'Aluguel', type: 'expense', icon: 'i-lucide-building-2', color: '#8b5cf6', expense_group: 'facilities_utilities' },
-  { name: 'Salários', type: 'expense', icon: 'i-lucide-users', color: '#f97316', expense_group: 'personnel' },
-  { name: 'Fornecedores', type: 'expense', icon: 'i-lucide-package', color: '#22c55e', expense_group: 'parts_materials' },
-  { name: 'Impostos', type: 'expense', icon: 'i-lucide-landmark', color: '#ef4444', expense_group: 'taxes_fees' },
-  { name: 'Marketing', type: 'expense', icon: 'i-lucide-megaphone', color: '#ec4899', expense_group: 'marketing' },
-  { name: 'Outros', type: 'expense', icon: 'i-lucide-folder-open', color: '#64748b', expense_group: 'other' }
+  { name: 'Vendas', type: 'income', icon: 'i-lucide-shopping-cart', color: '#22c55e', expense_group: 'unclassified', expense_behavior: 'unclassified' },
+  { name: 'Serviços', type: 'income', icon: 'i-lucide-wrench', color: '#3b82f6', expense_group: 'unclassified', expense_behavior: 'unclassified' },
+  { name: 'Outros', type: 'income', icon: 'i-lucide-circle-dollar-sign', color: '#64748b', expense_group: 'unclassified', expense_behavior: 'unclassified' },
+  { name: 'Aluguel', type: 'expense', icon: 'i-lucide-building-2', color: '#8b5cf6', expense_group: 'facilities_utilities', expense_behavior: 'unclassified' },
+  { name: 'Salários', type: 'expense', icon: 'i-lucide-users', color: '#f97316', expense_group: 'personnel', expense_behavior: 'unclassified' },
+  { name: 'Fornecedores', type: 'expense', icon: 'i-lucide-package', color: '#22c55e', expense_group: 'parts_materials', expense_behavior: 'unclassified' },
+  { name: 'Impostos', type: 'expense', icon: 'i-lucide-landmark', color: '#ef4444', expense_group: 'taxes_fees', expense_behavior: 'unclassified' },
+  { name: 'Marketing', type: 'expense', icon: 'i-lucide-megaphone', color: '#ec4899', expense_group: 'marketing', expense_behavior: 'unclassified' },
+  { name: 'Outros', type: 'expense', icon: 'i-lucide-folder-open', color: '#64748b', expense_group: 'other', expense_behavior: 'unclassified' }
 ]
 
 async function ensureDefaultFinancialCategories(
@@ -363,6 +363,7 @@ async function ensureDefaultFinancialCategories(
       icon: category.icon,
       color: category.color,
       expense_group: category.expense_group,
+      expense_behavior: category.expense_behavior,
       is_default: true,
       created_by: createdBy
     }))

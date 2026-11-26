@@ -5,11 +5,13 @@ import { requireOrgPermission } from '../../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../../utils/organization'
 import { recordAudit } from '../../../utils/audit/record'
 import { DEFAULT_EXPENSE_GROUP, EXPENSE_GROUPS, isExpenseGroupKey } from '../../../../lib/utils/expense-groups'
+import { DEFAULT_EXPENSE_BEHAVIOR, EXPENSE_BEHAVIORS, isExpenseBehaviorKey } from '../../../../lib/utils/expense-behavior'
 
 /**
  * PUT /api/financial/categories/:id
- * Edit a custom financial category (name/icon/color/expense_group). Default categories
- * (is_default=true) can't be edited — docs/finance/financial-categories-crud.md,
+ * Edit a custom financial category (name/icon/color/expense_group/expense_behavior). Default categories
+ * (is_default=true) can't be edited, except for `expense_behavior` (fixa/variável), which only the
+ * owner can decide — docs/finance/financial-categories-crud.md,
  * section 3.3 leaves open whether name should ever be freely editable even
  * for custom categories; icon/color are always safe to edit since they
  * carry no "old transaction shows the old name" implication.
@@ -34,7 +36,10 @@ export default defineEventHandler(async (event) => {
     .maybeSingle()
 
   if (!existing) throw createError({ statusCode: 404, statusMessage: 'Categoria não encontrada' })
-  if (existing.is_default) throw createError({ statusCode: 409, statusMessage: 'Categoria padrão não pode ser editada' })
+  // Categoria padrão: só o comportamento (fixa/variável) pode ser definido; qualquer outro campo continua bloqueado.
+  if (existing.is_default && Object.keys(body ?? {}).some(key => key !== 'expense_behavior')) {
+    throw createError({ statusCode: 409, statusMessage: 'Categoria padrão não pode ser editada' })
+  }
 
   const updates: Record<string, unknown> = { updated_by: authUser.email }
 
@@ -67,6 +72,17 @@ export default defineEventHandler(async (event) => {
         throw createError({ statusCode: 400, statusMessage: `O campo "expense_group" é inválido. Valores aceitos: ${EXPENSE_GROUPS.map(g => g.key).join(', ')}` })
       }
       updates.expense_group = group
+    }
+  }
+
+  // expense_behavior: fixa/variável/sem classificação. Em income não tem significado: ignorado (segue 'unclassified').
+  if ('expense_behavior' in body) {
+    if (existing.type === 'expense') {
+      const behavior = body.expense_behavior === null || body.expense_behavior === '' ? DEFAULT_EXPENSE_BEHAVIOR : body.expense_behavior
+      if (!isExpenseBehaviorKey(behavior)) {
+        throw createError({ statusCode: 400, statusMessage: `O campo "expense_behavior" é inválido. Valores aceitos: ${EXPENSE_BEHAVIORS.map(b => b.key).join(', ')}` })
+      }
+      updates.expense_behavior = behavior
     }
   }
 

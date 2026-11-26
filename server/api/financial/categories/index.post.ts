@@ -5,6 +5,7 @@ import { requireOrgPermission } from '../../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../../utils/organization'
 import { recordAudit } from '../../../utils/audit/record'
 import { DEFAULT_EXPENSE_GROUP, EXPENSE_GROUPS, isExpenseGroupKey } from '../../../../lib/utils/expense-groups'
+import { DEFAULT_EXPENSE_BEHAVIOR, EXPENSE_BEHAVIORS, isExpenseBehaviorKey } from '../../../../lib/utils/expense-behavior'
 
 /**
  * POST /api/financial/categories
@@ -36,6 +37,15 @@ export default defineEventHandler(async (event) => {
     expenseGroup = body.expense_group
   }
 
+  // Comportamento (fixa/variável) só vale para despesa; income é sempre 'unclassified'. Ausente = 'unclassified'.
+  let expenseBehavior: string = DEFAULT_EXPENSE_BEHAVIOR
+  if (type === 'expense' && body?.expense_behavior !== undefined && body?.expense_behavior !== null && body?.expense_behavior !== '') {
+    if (!isExpenseBehaviorKey(body.expense_behavior)) {
+      throw createError({ statusCode: 400, statusMessage: `O campo "expense_behavior" é inválido. Valores aceitos: ${EXPENSE_BEHAVIORS.map(b => b.key).join(', ')}` })
+    }
+    expenseBehavior = body.expense_behavior
+  }
+
   // Matches against is_default rows too — a custom category can't shadow a
   // default one of the same name+type (docs/finance/financial-categories-crud.md,
   // section 4.1). Scoped by type because 'Outros' legitimately exists once
@@ -60,6 +70,7 @@ export default defineEventHandler(async (event) => {
       icon,
       color,
       expense_group: expenseGroup,
+      expense_behavior: expenseBehavior,
       created_by: authUser.email
     })
     .select()

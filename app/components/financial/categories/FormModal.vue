@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { DEFAULT_EXPENSE_GROUP, EXPENSE_GROUPS } from '../../../../lib/utils/expense-groups'
+import { DEFAULT_EXPENSE_BEHAVIOR, EXPENSE_BEHAVIORS } from '../../../../lib/utils/expense-behavior'
 import { DEFAULT_CATEGORY_COLOR, DEFAULT_CATEGORY_ICON, formatCategoryName } from '~/utils/financial-category-options'
 
-type Category = { id: string, name: string, type: 'income' | 'expense', icon: string, color: string, is_default: boolean, expense_group?: string }
+type Category = { id: string, name: string, type: 'income' | 'expense', icon: string, color: string, is_default: boolean, expense_group?: string, expense_behavior?: string }
 
 const props = withDefaults(defineProps<{
   open: boolean
@@ -21,16 +22,20 @@ const toast = useToast()
 const isSaving = ref(false)
 
 const isEditing = computed(() => Boolean(props.category?.id))
+// Categoria padrão: só o comportamento (fixa/variável) pode ser definido; o resto fica travado.
+const isDefaultCategory = computed(() => Boolean(props.category?.is_default))
 
 const form = reactive({
   name: '',
   type: 'expense' as 'income' | 'expense',
   icon: DEFAULT_CATEGORY_ICON as string,
   color: DEFAULT_CATEGORY_COLOR as string,
-  expense_group: DEFAULT_EXPENSE_GROUP as string
+  expense_group: DEFAULT_EXPENSE_GROUP as string,
+  expense_behavior: DEFAULT_EXPENSE_BEHAVIOR as string
 })
 
 const groupOptions = EXPENSE_GROUPS.map(group => ({ value: group.key, label: group.label, description: group.description }))
+const behaviorOptions = EXPENSE_BEHAVIORS.map(item => ({ value: item.key, label: item.label, description: item.description }))
 
 watch(
   () => props.open,
@@ -42,12 +47,14 @@ watch(
       form.icon = props.category.icon
       form.color = props.category.color
       form.expense_group = props.category.expense_group || DEFAULT_EXPENSE_GROUP
+      form.expense_behavior = props.category.expense_behavior || DEFAULT_EXPENSE_BEHAVIOR
     } else {
       form.name = ''
       form.type = props.activeType
       form.icon = DEFAULT_CATEGORY_ICON
       form.color = DEFAULT_CATEGORY_COLOR
       form.expense_group = DEFAULT_EXPENSE_GROUP
+      form.expense_behavior = DEFAULT_EXPENSE_BEHAVIOR
     }
   },
   { immediate: true }
@@ -66,13 +73,15 @@ async function save() {
     if (isEditing.value && props.category) {
       await $fetch(`/api/financial/categories/${props.category.id}`, {
         method: 'PUT',
-        body: { name, icon: form.icon, color: form.color, ...(form.type === 'expense' ? { expense_group: form.expense_group } : {}) }
+        body: isDefaultCategory.value
+          ? { expense_behavior: form.expense_behavior }
+          : { name, icon: form.icon, color: form.color, ...(form.type === 'expense' ? { expense_group: form.expense_group, expense_behavior: form.expense_behavior } : {}) }
       })
       toast.add({ title: 'Categoria atualizada', color: 'success' })
     } else {
       await $fetch('/api/financial/categories', {
         method: 'POST',
-        body: { name, type: form.type, icon: form.icon, color: form.color, ...(form.type === 'expense' ? { expense_group: form.expense_group } : {}) }
+        body: { name, type: form.type, icon: form.icon, color: form.color, ...(form.type === 'expense' ? { expense_group: form.expense_group, expense_behavior: form.expense_behavior } : {}) }
       })
       toast.add({ title: 'Categoria criada', color: 'success' })
     }
@@ -94,13 +103,18 @@ async function save() {
   <UModal
     :open="open"
     :title="isEditing ? 'Editar categoria' : 'Nova categoria'"
-    :description="isEditing ? 'Atualize o nome, ícone ou cor da categoria.' : 'Cadastre uma nova categoria personalizada.'"
+    :description="isDefaultCategory ? 'Categoria padrão: só o comportamento (fixa ou variável) pode ser definido.' : isEditing ? 'Atualize o nome, ícone ou cor da categoria.' : 'Cadastre uma nova categoria personalizada.'"
     @update:open="emit('update:open', $event)"
   >
     <template #body>
       <div class="space-y-4">
         <UFormField label="Nome" required>
-          <UInput v-model="form.name" class="w-full" placeholder="Ex: Combustível, Comissões..." />
+          <UInput
+            v-model="form.name"
+            :disabled="isDefaultCategory"
+            class="w-full"
+            placeholder="Ex: Combustível, Comissões..."
+          />
         </UFormField>
 
         <UFormField v-if="!isEditing" label="Tipo" required>
@@ -133,11 +147,22 @@ async function save() {
             :items="groupOptions"
             value-key="value"
             :search-input="false"
+            :disabled="isDefaultCategory"
             class="w-full"
           />
         </UFormField>
 
-        <div class="flex items-center gap-3 rounded-lg border border-default p-3">
+        <UFormField v-if="form.type === 'expense'" label="Comportamento" help="Fixa: valor parecido todo mês (aluguel). Variável: muda com o movimento. Usado para entender o mínimo que a oficina precisa.">
+          <USelectMenu
+            v-model="form.expense_behavior"
+            :items="behaviorOptions"
+            value-key="value"
+            :search-input="false"
+            class="w-full"
+          />
+        </UFormField>
+
+        <div v-if="!isDefaultCategory" class="flex items-center gap-3 rounded-lg border border-default p-3">
           <FinancialCategoryIconPicker v-model="form.icon" :color="form.color" />
           <FinancialCategoryColorPicker v-model="form.color" />
           <div class="min-w-0 flex-1">
