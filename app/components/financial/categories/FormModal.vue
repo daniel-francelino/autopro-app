@@ -36,7 +36,10 @@ const form = reactive({
 })
 
 const groupOptions = EXPENSE_GROUPS.map(group => ({ value: group.key, label: group.label, description: group.description }))
-const behaviorOptions = EXPENSE_BEHAVIORS.map(item => ({ value: item.key, label: item.label, description: item.description }))
+// Só Fixa ou Variável podem ser escolhidas; 'unclassified' continua válido apenas para categorias antigas ainda não definidas.
+const behaviorOptions = EXPENSE_BEHAVIORS
+  .filter(item => item.key !== 'unclassified')
+  .map(item => ({ value: item.key, label: item.label, description: item.description }))
 
 watch(
   () => props.open,
@@ -56,7 +59,7 @@ watch(
       form.icon = DEFAULT_CATEGORY_ICON
       form.color = DEFAULT_CATEGORY_COLOR
       form.expense_group = DEFAULT_EXPENSE_GROUP
-      form.expense_behavior = DEFAULT_EXPENSE_BEHAVIOR
+      form.expense_behavior = 'variable'
       form.counts_in_result = defaultCountsInResult(DEFAULT_EXPENSE_GROUP)
     }
   },
@@ -68,6 +71,10 @@ async function save() {
   const name = form.name.trim()
   if (!name) {
     toast.add({ title: 'Nome obrigatório', color: 'warning' })
+    return
+  }
+  if (form.type === 'expense' && !behaviorOptions.some(o => o.value === form.expense_behavior)) {
+    toast.add({ title: 'Escolha Fixa ou Variável', color: 'warning' })
     return
   }
 
@@ -144,7 +151,16 @@ async function save() {
           </div>
         </UFormField>
 
-        <UFormField v-if="form.type === 'expense'" label="Grupo" help="Usado para agrupar despesas nos relatórios.">
+        <UFormField v-if="form.type === 'expense'" label="Grupo">
+          <template #label>
+            Grupo
+            <UPopover :content="{ side: 'top' }" mode="hover">
+              <UButton icon="i-lucide-info" color="neutral" variant="link" size="xs" aria-label="Ajuda: Grupo" />
+              <template #content>
+                <p class="max-w-xs p-3 text-sm">Usado para agrupar despesas nos relatórios.</p>
+              </template>
+            </UPopover>
+          </template>
           <USelectMenu
             v-model="form.expense_group"
             :items="groupOptions"
@@ -156,11 +172,30 @@ async function save() {
           />
         </UFormField>
 
-        <UFormField v-if="form.type === 'expense'" label="Entra no lucro?" help="Sim: a despesa reduz o lucro nos relatórios. Não: só aparece como saída de caixa (retirada do sócio, dívidas, investimento e compra de peças que já entram pelo custo das OS). O grupo sugere uma resposta; você decide.">
-          <USwitch v-model="form.counts_in_result" :label="form.counts_in_result ? 'Entra no lucro' : 'Fora do lucro (só caixa)'" />
+        <UFormField v-if="form.type === 'expense'" >
+          <div class="flex items-center gap-2">
+            <USwitch v-model="form.counts_in_result" :label="form.counts_in_result ? 'Entra no lucro' : 'Fora do lucro (só caixa)'" />
+            <UPopover :content="{ side: 'top' }" mode="hover">
+              <UButton icon="i-lucide-info" color="neutral" variant="link" size="xs" aria-label="Ajuda: Entra no lucro?" />
+              <template #content>
+                <p class="max-w-xs p-3 text-sm">{{ form.counts_in_result
+                  ? 'Esta despesa reduz o lucro nos relatórios. O grupo sugere uma resposta; você decide.'
+                  : 'Esta despesa só aparece como saída de caixa e não reduz o lucro (retirada do sócio, dívidas, investimento e compra de peças que já entram pelo custo das OS). O grupo sugere uma resposta; você decide.' }}</p>
+              </template>
+            </UPopover>
+          </div>
         </UFormField>
 
-        <UFormField v-if="form.type === 'expense'" label="Comportamento" help="Fixa: valor parecido todo mês (aluguel). Variável: muda com o movimento. Usado para entender o mínimo que a oficina precisa.">
+        <UFormField v-if="form.type === 'expense'" label="Comportamento">
+          <template #label>
+            Comportamento
+            <UPopover :content="{ side: 'top' }" mode="hover">
+              <UButton icon="i-lucide-info" color="neutral" variant="link" size="xs" aria-label="Ajuda: Comportamento" />
+              <template #content>
+                <p class="max-w-xs p-3 text-sm">Fixa: valor parecido todo mês (aluguel). Variável: muda com o movimento. Usado para entender o mínimo que a oficina precisa.</p>
+              </template>
+            </UPopover>
+          </template>
           <USelectMenu
             v-model="form.expense_behavior"
             :items="behaviorOptions"

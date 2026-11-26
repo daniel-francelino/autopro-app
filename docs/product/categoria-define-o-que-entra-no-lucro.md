@@ -1,6 +1,6 @@
 # O que entra no lucro: definir na categoria de despesa (análise)
 
-- Data: 2026-11-26. Status: **proposta para decisão do dono**. Nada foi implementado.
+- Data: 2026-11-26. Status: **decidido e implementado no código** (o dono pediu o campo na categoria, usado por todos os relatórios; ver `docs/engineering/migracao-grupos-categorias-financeiras.md`, seção 16.8). Entrou como campo `counts_in_result` obrigatório com padrão sugerido pelo grupo (variação da opção B, sem deixar categoria sem valor). O banco local ainda precisa ser migrado.
 - Pergunta: em vez de o sistema decidir (por grupo) o que fica fora do lucro, deixar isso configurado na categoria de despesa.
 - Evidência: código (`lib/utils/expense-groups.ts`, RPCs 117, 122, 128, 129 a 134, `overview.get.ts`, `costs-profit.get.ts`, `annual.get.ts`) e consulta de leitura ao banco de dev (organização de demonstração).
 
