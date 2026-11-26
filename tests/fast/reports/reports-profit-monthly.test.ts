@@ -44,9 +44,9 @@ function world() {
     { id: 'ef1', organization_id: 'org-a', deleted_at: null, employee_id: 'e1', service_order_id: 'O1', record_type: 'commission', amount: 80, status: 'paid', financial_transaction_id: 'e2' }
   ]
   w.financial_categories = [
-    { id: 'g-pers', ...base, name: 'Salários', type: 'expense', expense_group: 'personnel' },
-    { id: 'g-rent', ...base, name: 'Aluguel', type: 'expense', expense_group: 'facilities_utilities' },
-    { id: 'g-inv', ...base, name: 'Equipamentos', type: 'expense', expense_group: 'investment' }
+    { id: 'g-pers', ...base, name: 'Salários', type: 'expense', expense_group: 'personnel', expense_behavior: 'variable' },
+    { id: 'g-rent', ...base, name: 'Aluguel', type: 'expense', expense_group: 'facilities_utilities', expense_behavior: 'fixed' },
+    { id: 'g-inv', ...base, name: 'Equipamentos', type: 'expense', expense_group: 'investment', expense_behavior: 'fixed' }
   ]
   w.financial_transactions = [
     exp('e1', 100, 'paid', 'g-rent', { due_date: '2025-01-20', payment_date: '2025-01-31' }),
@@ -61,7 +61,8 @@ function world() {
     exp('e11', 888, 'paid', 'g-rent', { due_date: '2025-01-10', payment_date: '2025-01-10' }, { deleted_at: '2025-02-01T00:00:00Z' }),
     exp('e12', 70, 'paid', 'g-rent', { due_date: '2026-03-05', payment_date: '2026-03-05' }),
     exp('e13', 30, 'pending', 'g-rent', { due_date: '2026-03-28' }),
-    exp('e14', 15, 'pending', 'g-rent', { due_date: '2026-04-10' }) // abril/2026 (futuro)
+    exp('e14', 15, 'pending', 'g-rent', { due_date: '2026-04-10' }), // abril/2026 (futuro)
+    exp('e15', 45, 'paid', null, { due_date: '2025-05-10', payment_date: '2025-05-10' }) // sem categoria: sem classificação
   ]
   return w
 }
@@ -126,6 +127,48 @@ describe('composição e exclusões (T4, T7)', () => {
     expect(f.realized.expenses).toBe(60)
     expect(f.groups.paid.some((g: any) => g.group === 'commissions')).toBe(false)
     expect(f.groups.paid.reduce((s: number, g: any) => s + g.amount, 0)).toBe(f.realized.expenses)
+  })
+  it('despesas por comportamento: fixas x variáveis x sem classificação; sem comissão e sem grupo fora do resultado', async () => {
+    const jan = await monthly('2025-01')
+    // e1 (aluguel, fixa) entra; e4 (investimento marcado fixa) fica fora do resultado; e2 (comissão) não entra em nenhum.
+    expect(jan.realized.expensesByBehavior).toEqual({ fixed: { count: 1, amount: 100 }, variable: { count: 0, amount: 0 }, unclassified: { count: 0, amount: 0 } })
+    const fev = await monthly('2025-02')
+    expect(fev.realized.expensesByBehavior).toMatchObject({ fixed: { amount: 0 }, variable: { count: 1, amount: 60 } }) // e3 salário; e2 é comissão
+    expect((await monthly('2025-05')).realized.expensesByBehavior.unclassified).toEqual({ count: 1, amount: 45 })
+  })
+  it('grupos por comportamento: pagas e a pagar fecham com os grupos já exibidos, em todos os meses e no ano', async () => {
+    const sumRows = (rows: any[]) => rows.reduce((s, r) => s + r.amount, 0)
+    for (const m of ['2025-01', '2025-02', '2025-03', '2025-05']) {
+      const r = await monthly(m)
+      const g = r.groupsByBehavior
+      const paid = sumRows(g.fixed.paid) + sumRows(g.variable.paid) + sumRows(g.unclassified.paid)
+      const pending = sumRows(g.fixed.pending) + sumRows(g.variable.pending) + sumRows(g.unclassified.pending)
+      expect(paid).toBeCloseTo(r.realized.expenses, 6)
+      expect(pending).toBeCloseTo(sumRows(r.groups.pending), 6)
+      const b = r.realized.expensesByBehavior
+      expect(b.fixed.amount + b.variable.amount + b.unclassified.amount).toBeCloseTo(r.realized.expenses, 6)
+    }
+    const year = (await getData('annual', { year: 2025 }, false)).annual.period
+    const y = year.realized.expensesByBehavior
+    expect(y.fixed.amount + y.variable.amount + y.unclassified.amount).toBeCloseTo(year.realized.expenses, 6)
+  })
+  it('Anual: colunas Despesas fixas e variáveis por mês; fixas + variáveis = despesas pagas; futuro e total', async () => {
+    const a = (await getData('annual', { year: 2025 }, false)).annual
+    const jan = a.months[0]
+    const fev = a.months[1]
+    expect(jan).toMatchObject({ fixedExpenses: 100, variableExpenses: 0, paidExpenses: 100 }) // e1 aluguel (fixa)
+    expect(fev).toMatchObject({ fixedExpenses: 0, variableExpenses: 60, paidExpenses: 60 }) // e3 salário (variável); e2 é comissão
+    for (const m of a.months.filter((x: any) => x.status !== 'future')) {
+      // sem a categoria (e15, maio) a diferença é "sem classificação", fora das duas colunas
+      expect(m.fixedExpenses + m.variableExpenses).toBeLessThanOrEqual(m.paidExpenses + 1e-9)
+    }
+    expect(a.totals.fixedExpenses).toBe(a.months.reduce((s: number, m: any) => s + (m.fixedExpenses ?? 0), 0))
+    expect(a.totals.variableExpenses).toBe(a.months.reduce((s: number, m: any) => s + (m.variableExpenses ?? 0), 0))
+  })
+  it('sem a chave da RPC (migration 134 ausente) a quebra vem null, sem zeros falsos', () => {
+    const m = buildProfitMonthly({ month: '2025-01', todayKey: '2026-03-15', agg: {}, estimatedCommissions: null, extras: {}, payments: null } as any)
+    expect(m.realized?.expensesByBehavior).toBeNull()
+    expect(m.groupsByBehavior).toBeNull()
   })
   it('soma das despesas pendentes por grupo = despesas previstas (AC-M3.2)', async () => {
     const j = await monthly('2025-01')

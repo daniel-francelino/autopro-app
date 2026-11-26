@@ -48,7 +48,13 @@ const kpiGroups = computed<KpiGroup[]>(() => {
           details: [
             { label: 'Peças das OS', value: brl(r.itemsCost) },
             { label: 'Comissões pagas (OS concluídas)', value: brl(r.commissions) },
-            { label: 'Despesas pagas (sem comissões)', value: brl(r.expenses) }
+            ...(r.expensesByBehavior
+              ? [
+                  { label: 'Despesas fixas pagas', value: brl(r.expensesByBehavior.fixed.amount) },
+                  { label: 'Despesas variáveis pagas', value: brl(r.expensesByBehavior.variable.amount) },
+                  ...(r.expensesByBehavior.unclassified.amount > 0 ? [{ label: 'Despesas sem classificação', value: brl(r.expensesByBehavior.unclassified.amount) }] : [])
+                ]
+              : [{ label: 'Despesas pagas (sem comissões)', value: brl(r.expenses) }])
           ]
         },
         { key: 'r-profit', label: 'Lucro realizado', value: brl(r.netProfit), color: profitColor(r.netProfit), icon: 'i-lucide-trophy', hint: 'Receita menos peças, comissões e despesas. A comissão conta no mês da conclusão da OS (igual à Visão Geral). Não inclui orçamentos, OS canceladas nem grupos fora do resultado.', details: [] },

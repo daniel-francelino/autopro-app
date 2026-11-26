@@ -67,6 +67,19 @@ export const costsHelp: HelpContent = {
       ]
     },
     {
+      title: 'Despesas pagas: fixas x variáveis',
+      icon: 'i-lucide-scale',
+      metrics: [
+        {
+          label: 'Despesas fixas pagas e variáveis pagas',
+          icon: 'i-lucide-scale',
+          what: 'As "Despesas pagas" do card acima separadas pelo comportamento da categoria: fixas (valor parecido todo mês, como aluguel) e variáveis (mudam com o movimento).',
+          how: 'Cada despesa segue o Comportamento da categoria dela (Financeiro > Categorias). Fixas + Variáveis = Despesas pagas. Não entram comissões nem as saídas que não são custo.',
+          read: 'As fixas mostram o mínimo que a oficina precisa pagar todo mês, mesmo com pouco movimento. Passe o mouse para ver o detalhe de cada card.'
+        }
+      ]
+    },
+    {
       title: 'A pagar e outras saídas',
       icon: 'i-lucide-arrow-left-right',
       metrics: [

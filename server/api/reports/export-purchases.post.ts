@@ -126,7 +126,7 @@ export default defineReportExportHandler('export-purchases', async (event) => {
     .filter(purchase => purchase.paymentStatus === 'paid')
     .reduce((sum: number, purchase) => sum + toNumber(purchase?.total_amount, 0), 0)
   const totalReturned = roundMoney(items.reduce((sum: number, purchase) => sum + returnedForPurchase(returnedByPurchase, purchase?.id), 0))
-  const generatedAt =formatDateTime(new Date())
+  const generatedAt = formatDateTime(new Date())
 
   const data = await buildReportDownloadData({
     format,

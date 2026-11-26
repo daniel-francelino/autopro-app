@@ -12,6 +12,7 @@ const props = defineProps<{
     paid?: Amount
     paidExpenses?: Amount
     paidCommissions?: Amount
+    paidByBehavior?: Record<'fixed' | 'variable' | 'unclassified', Amount>
     paidOutside?: Amount
     pending?: Amount
     pendingExpenses?: Amount
@@ -48,8 +49,15 @@ const pendingExpensesOnly = computed(() => ({
   count: Math.max(0, (props.summary.pending?.count ?? 0) - (props.summary.pendingCommissions?.count ?? 0))
 }))
 
+// Fixas x variáveis: as mesmas "Despesas pagas" do card ao lado (sem comissões), pelo comportamento da categoria.
+const behaviorShare = (amount: number) => {
+  const total = props.summary.paidExpenses?.amount ?? 0
+  return total > 0 ? ` · ${((amount / total) * 100).toFixed(1).replace('.', ',')}% das despesas` : ''
+}
+
 const sections = computed(() => {
   const s = props.summary
+  const behavior = s.paidByBehavior
   return [
     {
       key: 'costs',
@@ -102,6 +110,35 @@ const sections = computed(() => {
         }
       ]
     },
+    ...(behavior
+      ? [{
+          key: 'behavior',
+          title: 'Despesas pagas: fixas x variáveis',
+          icon: 'i-lucide-scale',
+          cards: [
+            {
+              key: 'fixed',
+              label: 'Despesas fixas pagas',
+              sub: `${plural(behavior.fixed.count, 'lançamento', 'lançamentos')}${behaviorShare(behavior.fixed.amount)}`,
+              value: formatCurrency(behavior.fixed.amount),
+              icon: 'i-lucide-lock',
+              color: 'text-red-500',
+              details: [] as Detail[],
+              hint: 'Despesas pagas no período em categorias marcadas como Fixa (valor parecido todo mês, como aluguel). É o que a oficina paga mesmo com pouco movimento. Sem comissões e sem as saídas que não são custo.'
+            },
+            {
+              key: 'variable',
+              label: 'Despesas variáveis pagas',
+              sub: `${plural(behavior.variable.count, 'lançamento', 'lançamentos')}${behaviorShare(behavior.variable.amount)}`,
+              value: formatCurrency(behavior.variable.amount),
+              icon: 'i-lucide-trending-up',
+              color: 'text-red-500',
+              details: [] as Detail[],
+              hint: 'Despesas pagas no período em categorias marcadas como Variável (mudam com o movimento). Sem comissões e sem as saídas que não são custo.'
+            }
+          ]
+        }]
+      : []),
     {
       key: 'other',
       title: 'A pagar e outras saídas',

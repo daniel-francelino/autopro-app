@@ -44,7 +44,27 @@ function mergeGroups(paid: { group: string, label: string, amount: number }[], p
   }
   return [...map.values()].sort((a, b) => (b.paid + b.pending) - (a.paid + a.pending) || a.label.localeCompare(b.label))
 }
-const groupTable = computed(() => monthly.value ? mergeGroups(monthly.value.groups.paid, monthly.value.groups.pending) : [])
+// Despesas separadas em fixas e variáveis (comportamento da categoria); "sem classificação" só aparece se houver valor.
+const BEHAVIOR_TITLES = { fixed: 'Despesas fixas', variable: 'Despesas variáveis', unclassified: 'Sem classificação' } as const
+// Comissões: linha própria (variável). Pagas = comissões das OS concluídas no mês; a pagar = pendentes e a lançar do previsto.
+const commissionLine = computed<GroupLine[]>(() => {
+  const m = monthly.value
+  const paid = m?.realized?.commissions ?? 0
+  const pending = m?.forecast?.commissions ?? 0
+  return paid || pending ? [{ group: 'commissions', label: 'Comissões', paid, pending }] : []
+})
+const byTotal = (a: GroupLine, b: GroupLine) => (b.paid + b.pending) - (a.paid + a.pending) || a.label.localeCompare(b.label)
+const behaviorSections = computed(() => {
+  const g = monthly.value?.groupsByBehavior
+  if (!g) return null
+  return (['fixed', 'variable', 'unclassified'] as const)
+    .map((key) => {
+      const rows = [...mergeGroups(g[key].paid, g[key].pending), ...(key === 'variable' ? commissionLine.value : [])].sort(byTotal)
+      return { key, title: BEHAVIOR_TITLES[key], rows, paid: rows.reduce((a, r) => a + r.paid, 0), pending: rows.reduce((a, r) => a + r.pending, 0) }
+    })
+    .filter(s => s.key !== 'unclassified' || s.rows.length > 0)
+})
+const groupTable = computed(() => monthly.value ? [...mergeGroups(monthly.value.groups.paid, monthly.value.groups.pending), ...commissionLine.value].sort(byTotal) : [])
 // Fora do lucro: investimento, dívidas e retirada. "Peças e materiais" fica de fora (o custo já entra pelas OS).
 const outsideTable = computed(() => {
   const o = monthly.value?.outsideResult
@@ -156,7 +176,7 @@ const outsideTable = computed(() => {
             </p>
           </div>
           <p class="text-xs text-muted">
-            Grupos que são debitados do lucro (sem comissões), seguidos dos que ficam fora do lucro.
+            Grupos que são debitados do lucro, com as comissões em linha própria (variável), separados em fixas e variáveis, seguidos dos que ficam fora do lucro.
           </p>
         </template>
         <div class="overflow-x-auto max-w-full">
@@ -178,7 +198,37 @@ const outsideTable = computed(() => {
               </tr>
             </thead>
             <tbody class="divide-y divide-default">
-              <tr v-for="g in groupTable" :key="g.group">
+              <template v-for="s in behaviorSections ?? []" :key="s.key">
+                <tr class="bg-elevated/50">
+                  <td class="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted">
+                    {{ s.title }}
+                  </td>
+                  <td class="px-3 py-2 text-right text-xs font-semibold text-muted">
+                    {{ brl(s.paid) }}
+                  </td>
+                  <td class="px-3 py-2 text-right text-xs font-semibold text-muted">
+                    {{ brl(s.pending) }}
+                  </td>
+                  <td class="px-3 py-2 text-right text-xs font-semibold text-muted">
+                    {{ brl(s.paid + s.pending) }}
+                  </td>
+                </tr>
+                <tr v-for="g in s.rows" :key="`${s.key}-${g.group}`">
+                  <td class="px-3 py-2 pl-6">
+                    {{ g.label }}
+                  </td>
+                  <td class="px-3 py-2 text-right">
+                    {{ brl(g.paid) }}
+                  </td>
+                  <td class="px-3 py-2 text-right">
+                    {{ brl(g.pending) }}
+                  </td>
+                  <td class="px-3 py-2 text-right font-medium">
+                    {{ brl(g.paid + g.pending) }}
+                  </td>
+                </tr>
+              </template>
+              <tr v-for="g in behaviorSections ? [] : groupTable" :key="g.group">
                 <td class="px-3 py-2">
                   {{ g.label }}
                 </td>
@@ -192,7 +242,7 @@ const outsideTable = computed(() => {
                   {{ brl(g.paid + g.pending) }}
                 </td>
               </tr>
-              <tr v-if="!groupTable.length">
+              <tr v-if="!groupTable.length && !behaviorSections">
                 <td colspan="4" class="px-3 py-4 text-center text-muted">
                   Sem despesas no mês.
                 </td>

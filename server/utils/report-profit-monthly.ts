@@ -43,7 +43,12 @@ export interface ProfitMonthlyExtrasRaw {
   commissionExpensesOtherGroups?: Record<string, { count?: unknown, amount?: unknown }> | null
   /** Ajuste do custo diário: -despesas de comissão (dia do pagamento) + comissões por OS (dia da competência). */
   dailyCommission?: Record<string, unknown> | null
+  /** Despesas do período por status x comportamento da categoria x grupo (migration 134). */
+  expensesByBehaviorGroup?: Array<{ status?: string, behavior?: string, group?: string, count?: unknown, amount?: unknown }> | null
 }
+
+export type ProfitBehaviorKey = 'fixed' | 'variable' | 'unclassified'
+export type ProfitGroupsByBehavior = Record<ProfitBehaviorKey, { paid: ProfitGroupRow[], pending: ProfitGroupRow[] }>
 
 export interface ProfitGroupRow { group: string, label: string, count: number, amount: number }
 
@@ -64,6 +69,8 @@ export interface ProfitMonthly {
     itemsCost: number
     commissions: number
     expenses: number
+    /** Despesas pagas (as mesmas de `expenses`) por comportamento da categoria; null se a RPC complementar não trouxe a quebra. */
+    expensesByBehavior: Record<ProfitBehaviorKey, { count: number, amount: number }> | null
     totalCosts: number
     netProfit: number
     margin: number | null
@@ -84,6 +91,8 @@ export interface ProfitMonthly {
   forecastAvailable: boolean
   projected: null | { revenue: number, totalCosts: number, profit: number, margin: number | null }
   groups: { paid: ProfitGroupRow[], pending: ProfitGroupRow[] }
+  /** Os mesmos grupos de despesa separados em fixas e variáveis (e sem classificação). null se a quebra não está disponível. */
+  groupsByBehavior: ProfitGroupsByBehavior | null
   outsideResult: { paid: number, paidCount: number, pending: number, pendingCount: number, groups: Array<ProfitGroupRow & { status: 'paid' | 'pending' }> }
   daily: Array<{ day: string, revenue: number, cost: number, accRevenue: number, accCost: number }>
   /** Recebimentos das OS concluídas no mês (report_overview_payments). Informativo; null em mês futuro ou se a RPC falhou. */
@@ -127,6 +136,30 @@ export function profitMonthStatus(month: string, todayKey: string): ProfitMonthS
 /** Margem em %: lucro ÷ receita × 100; null se receita não positiva ("—" na tela; a Visão Geral devolve 0, divergência conhecida). */
 export function profitMarginPct(profit: number, revenue: number): number | null {
   return revenue > 0 ? (profit / revenue) * 100 : null
+}
+
+/** Despesas do período por comportamento e grupo. null quando a RPC não devolveu a chave (migration 134 ausente): a tela mostra os grupos sem separar. */
+function behaviorGroups(extras: ProfitMonthlyExtrasRaw | null | undefined): ProfitGroupsByBehavior | null {
+  const raw = extras?.expensesByBehaviorGroup
+  if (!Array.isArray(raw)) return null
+  const out: ProfitGroupsByBehavior = { fixed: { paid: [], pending: [] }, variable: { paid: [], pending: [] }, unclassified: { paid: [], pending: [] } }
+  for (const r of raw) {
+    const behavior: ProfitBehaviorKey = r.behavior === 'fixed' || r.behavior === 'variable' ? r.behavior : 'unclassified'
+    const group = String(r.group ?? 'unclassified')
+    const bucket = r.status === 'paid' ? out[behavior].paid : out[behavior].pending
+    bucket.push({ group, label: expenseGroupLabel(group), count: toNumber(r.count, 0), amount: roundMoney(toNumber(r.amount, 0)) })
+  }
+  for (const b of Object.values(out)) {
+    b.paid.sort((a, c) => c.amount - a.amount || a.label.localeCompare(c.label))
+    b.pending.sort((a, c) => c.amount - a.amount || a.label.localeCompare(c.label))
+  }
+  return out
+}
+
+function behaviorTotals(g: ProfitGroupsByBehavior | null): Record<ProfitBehaviorKey, { count: number, amount: number }> | null {
+  if (!g) return null
+  const sum = (rows: ProfitGroupRow[]) => ({ count: rows.reduce((a, r) => a + r.count, 0), amount: roundMoney(rows.reduce((a, r) => a + r.amount, 0)) })
+  return { fixed: sum(g.fixed.paid), variable: sum(g.variable.paid), unclassified: sum(g.unclassified.paid) }
 }
 
 function groupRows(agg: OverviewMonthAggregates, status: 'paid' | 'pending', inResult: boolean): ProfitGroupRow[] {
@@ -181,6 +214,7 @@ export function buildProfitMonthly(input: {
   const paidGroups = comp.paidGroups
   const pendingGroups = groupRows(agg, 'pending', true)
 
+  const groupsByBehavior = behaviorGroups(extras)
   const totalCosts = roundMoney(itemsCost + commissionsPaid + expensesPaid)
   const netProfit = roundMoney(grossRevenue - totalCosts)
 
@@ -191,6 +225,7 @@ export function buildProfitMonthly(input: {
         itemsCost: roundMoney(itemsCost),
         commissions: commissionsPaid,
         expenses: expensesPaid,
+        expensesByBehavior: behaviorTotals(groupsByBehavior),
         totalCosts,
         netProfit,
         margin: profitMarginPct(netProfit, grossRevenue),
@@ -283,6 +318,7 @@ export function buildProfitMonthly(input: {
     forecastAvailable,
     projected,
     groups: { paid: paidGroups, pending: pendingGroups },
+    groupsByBehavior,
     outsideResult: {
       paid: roundMoney(sumOutside('paid', 'amount')),
       paidCount: sumOutside('paid', 'count'),

@@ -9,6 +9,7 @@ export function reportProfitMonthlyExtrasReference(tables: Record<string, Row[]>
   const org = args.p_organization_id
   const excluded = args.p_excluded_groups ?? []
   const cats = new Map((tables.financial_categories ?? []).map(c => [c.id, c.expense_group]))
+  const behaviors = new Map((tables.financial_categories ?? []).map(c => [c.id, c.expense_behavior ?? 'unclassified']))
   let orderTaxes = 0
   const prevOrders = { count: 0, amount: 0 }
   for (const o of tables.service_orders ?? []) {
@@ -71,5 +72,34 @@ export function reportProfitMonthlyExtrasReference(tables: Record<string, Row[]>
     g.count += 1
     g.amount += num(t.amount)
   }
-  return { orderTaxes, previousPendingExpenses: prevExpenses, previousOpenOrders: prevOrders, commissionsByOrder, commissionsByOrderCount, commissionExpensesOtherGroups, dailyCommission, monthlyCommission }
+  // Migration 134: despesas do período por status x comportamento x grupo (paga sem comissão; a pagar pelo vencimento; em Resultado).
+  const acc = new Map<string, { status: string, behavior: string, group: string, count: number, amount: number }>()
+  for (const t of tables.financial_transactions ?? []) {
+    if (t.organization_id !== org || t.deleted_at != null || t.type !== 'expense') continue
+    const st = String(t.status ?? '').trim().toLowerCase()
+    if (st === 'cancelled') continue
+    const paid = st === 'paid'
+    if (paid && commissionTx.has(t.id)) continue
+    const grp = cats.get(t.category_id) ?? 'unclassified'
+    if (excluded.includes(grp) || !inRange(paid ? (t.payment_date ?? t.due_date) : t.due_date)) continue
+    const behavior = behaviors.get(t.category_id) ?? 'unclassified'
+    const key = `${paid ? 'paid' : 'pending'}|${behavior}|${grp}`
+    const row = acc.get(key) ?? { status: paid ? 'paid' : 'pending', behavior, group: grp, count: 0, amount: 0 }
+    row.count += 1
+    row.amount += num(t.amount)
+    acc.set(key, row)
+  }
+  const expensesByBehaviorGroup = [...acc.values()]
+  const monthlyPaidByBehavior: Record<string, Record<string, number>> = {}
+  for (const t of tables.financial_transactions ?? []) {
+    if (t.organization_id !== org || t.deleted_at != null || t.type !== 'expense' || commissionTx.has(t.id)) continue
+    if (String(t.status ?? '').trim().toLowerCase() !== 'paid') continue
+    const day = t.payment_date ?? t.due_date
+    if (!inRange(day) || excluded.includes(cats.get(t.category_id) ?? 'unclassified')) continue
+    const m = `${String(day).slice(0, 7)}-01`
+    const bh = behaviors.get(t.category_id) ?? 'unclassified'
+    const cur = (monthlyPaidByBehavior[m] ??= {})
+    cur[bh] = (cur[bh] ?? 0) + num(t.amount)
+  }
+  return { orderTaxes, previousPendingExpenses: prevExpenses, previousOpenOrders: prevOrders, commissionsByOrder, commissionsByOrderCount, commissionExpensesOtherGroups, dailyCommission, monthlyCommission, expensesByBehaviorGroup, monthlyPaidByBehavior }
 }

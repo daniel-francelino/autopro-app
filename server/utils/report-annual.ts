@@ -33,6 +33,9 @@ export interface AnnualMonth {
   commissions: number | null
   /** Despesas pagas em Resultado, exceto comissões. */
   paidExpenses: number | null
+  /** Despesas pagas separadas pelo comportamento da categoria. null em mês futuro ou sem a quebra (migration 134). */
+  fixedExpenses: number | null
+  variableExpenses: number | null
   /** Venda − Custo OS − Comissões. */
   subtotal: number | null
   /** Subtotal − Despesas pagas (= netProfit da Visão Geral). */
@@ -52,6 +55,9 @@ export interface AnnualTotals {
   itemsCost: number
   commissions: number
   paidExpenses: number
+  /** null quando a quebra por comportamento não está disponível. */
+  fixedExpenses: number | null
+  variableExpenses: number | null
   subtotal: number
   netProfit: number
   totalCosts: number
@@ -62,6 +68,9 @@ export interface AnnualTotals {
 
 /** Comissão por competência da OS, por mês ('YYYY-MM-01'): vem de report_profit_monthly_extras (migration 132). */
 export type AnnualCommissionMonthly = Record<string, { commissionsByOrder?: unknown, commissionExpenses?: unknown }>
+
+/** Despesas pagas por mês ('YYYY-MM-01') e comportamento da categoria: vem de report_profit_monthly_extras (migration 134). */
+export type AnnualBehaviorMonthly = Record<string, { fixed?: unknown, variable?: unknown, unclassified?: unknown }>
 
 export interface AnnualReport {
   year: number
@@ -117,7 +126,8 @@ export function buildAnnualMonths(
   year: number,
   monthly: Record<string, AnnualRpcMonth> | null | undefined,
   todayKey: string,
-  commissionMonthly?: AnnualCommissionMonthly | null
+  commissionMonthly?: AnnualCommissionMonthly | null,
+  behaviorMonthly?: AnnualBehaviorMonthly | null
 ): AnnualMonth[] {
   const months: AnnualMonth[] = []
   let accRevenue = 0
@@ -126,7 +136,7 @@ export function buildAnnualMonths(
     const status = monthStatus(year, m, todayKey)
     if (status === 'future') {
       months.push({
-        month: m, status, orderCount: null, revenue: null, itemsCost: null, commissions: null, paidExpenses: null,
+        month: m, status, orderCount: null, revenue: null, itemsCost: null, commissions: null, paidExpenses: null, fixedExpenses: null, variableExpenses: null,
         subtotal: null, netProfit: null, totalCosts: null, profitMargin: null, ordersWithoutCompletionDate: null, accumulated: null
       })
       continue
@@ -141,6 +151,10 @@ export function buildAnnualMonths(
     const commissions = hasComp ? roundMoney(toNumber(comp?.commissionsByOrder, 0)) : roundMoney(toNumber(raw.commissions_paid, 0))
     // A RPC devolve as despesas pagas em Resultado INCLUINDO comissões; aqui separamos (sem dupla contagem).
     const paidExpenses = roundMoney(toNumber(raw.paid_expenses_in_result, 0) - (hasComp ? toNumber(comp?.commissionExpenses, 0) : toNumber(raw.commissions_paid, 0)))
+    const hasBehavior = behaviorMonthly !== undefined && behaviorMonthly !== null
+    const behavior = behaviorMonthly?.[monthKey(year, m)]
+    const fixedExpenses = hasBehavior ? roundMoney(toNumber(behavior?.fixed, 0)) : null
+    const variableExpenses = hasBehavior ? roundMoney(toNumber(behavior?.variable, 0)) : null
     const subtotal = roundMoney(revenue - itemsCost - commissions)
     const netProfit = roundMoney(subtotal - paidExpenses)
     accRevenue = roundMoney(accRevenue + revenue)
@@ -153,6 +167,8 @@ export function buildAnnualMonths(
       itemsCost,
       commissions,
       paidExpenses,
+      fixedExpenses,
+      variableExpenses,
       subtotal,
       netProfit,
       totalCosts: roundMoney(itemsCost + commissions + paidExpenses),
@@ -176,6 +192,8 @@ export function buildAnnualTotals(months: AnnualMonth[]): AnnualTotals {
     itemsCost: sum(m => m.itemsCost),
     commissions: sum(m => m.commissions),
     paidExpenses: sum(m => m.paidExpenses),
+    fixedExpenses: months.every(m => m.status === 'future' || m.fixedExpenses !== null) ? sum(m => m.fixedExpenses) : null,
+    variableExpenses: months.every(m => m.status === 'future' || m.variableExpenses !== null) ? sum(m => m.variableExpenses) : null,
     subtotal: sum(m => m.subtotal),
     netProfit,
     totalCosts: sum(m => m.totalCosts),
@@ -189,10 +207,11 @@ export function buildAnnualReport(input: {
   todayKey: string
   monthly: Record<string, AnnualRpcMonth> | null | undefined
   commissionMonthly?: AnnualCommissionMonthly | null
+  behaviorMonthly?: AnnualBehaviorMonthly | null
   period: ProfitMonthly | null
 }): AnnualReport {
   const { year, todayKey, monthly, period } = input
-  const months = buildAnnualMonths(year, monthly, todayKey, input.commissionMonthly)
+  const months = buildAnnualMonths(year, monthly, todayKey, input.commissionMonthly, input.behaviorMonthly)
   const totals = buildAnnualTotals(months)
   const curYear = Number(todayKey.slice(0, 4))
   const hasData = months.some(m => m.status !== 'future' && ((m.orderCount ?? 0) > 0 || (m.commissions ?? 0) !== 0 || (m.paidExpenses ?? 0) !== 0))

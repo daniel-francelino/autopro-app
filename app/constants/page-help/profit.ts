@@ -21,7 +21,7 @@ export const profitHelp: HelpContent = {
       ]
     },
     {
-      title: 'Aba Mensal: quatro grupos de cards',
+      title: 'Aba Mensal: grupos de cards',
       icon: 'i-lucide-layout-grid',
       description: 'Escolha o mês com o seletor ou com as setas (começa no mês atual). Os grupos aparecem na ordem: Realizado, Previsto, Projetado e Pagamentos.',
       images: [
@@ -36,7 +36,7 @@ export const profitHelp: HelpContent = {
           label: 'Realizado: Receita, Custos, Lucro e Margem',
           icon: 'i-lucide-banknote',
           what: 'O que as OS concluídas no mês deram de resultado até agora.',
-          how: 'Receita = soma das OS concluídas no mês. Custos = Peças + Comissões pagas dessas OS + Despesas pagas no mês (sem comissões); passe o mouse em Custos para ver a divisão. Lucro = Receita − Custos. Margem = Lucro ÷ Receita × 100.',
+          how: 'Receita = soma das OS concluídas no mês. Custos = Peças + Comissões pagas dessas OS + Despesas pagas no mês (sem comissões); passe o mouse em Custos para ver a divisão em peças, comissões, despesas fixas e despesas variáveis. Lucro = Receita − Custos. Margem = Lucro ÷ Receita × 100.',
           read: 'Receita não é dinheiro recebido. O Lucro é o mesmo da Visão Geral para o mesmo mês. Sem receita, a margem aparece como "—".'
         },
         {
@@ -95,7 +95,7 @@ export const profitHelp: HelpContent = {
           label: 'Despesas por grupo',
           icon: 'i-lucide-receipt',
           what: 'Em que grupo foram as despesas do mês, pagas e a pagar.',
-          how: 'Primeiro os grupos que contam no lucro (sem comissões: a comissão tem linha própria nos cards), depois o bloco "Fora do lucro" com os grupos que não são debitados (retirada do sócio, dívidas e investimento), só para consulta. Despesas sem categoria ou grupo aparecem como "Sem classificação".',
+          how: 'Primeiro os grupos que contam no lucro, separados em Despesas fixas e Despesas variáveis pelo Comportamento da categoria (Financeiro > Categorias), depois o bloco "Fora do lucro" com os grupos que não são debitados (retirada do sócio, dívidas e investimento), só para consulta. As comissões aparecem na linha "Comissões", em Despesas variáveis: pagas = comissões das OS concluídas no mês; a pagar = comissões pendentes e a lançar. Despesas sem categoria ou grupo aparecem como "Sem classificação".',
           read: 'Use para achar o grupo que mais pesa e comparar com o mês anterior.'
         }
       ]
@@ -132,7 +132,7 @@ export const profitHelp: HelpContent = {
         {
           label: 'Colunas da tabela',
           icon: 'i-lucide-table',
-          what: 'Nº OS, Venda total, Custo OS (peças), Comissões, Subtotal (venda − peças − comissões), Despesas pagas, Líquido, Margem %, Δ meta (pp) e Margem acumulada.',
+          what: 'Nº OS, Venda total, Custo OS (peças), Comissões, Subtotal (venda − peças − comissões), Despesas fixas, Despesas variáveis, Líquido, Margem %, Δ meta (pp) e Margem acumulada.',
           how: 'A comissão de cada mês é a das OS concluídas nele, como na aba Mensal. A Margem acumulada vai de janeiro até o mês (soma do líquido ÷ soma da venda).',
           read: 'A soma dos 12 meses da tabela bate com o Realizado dos cards. Mês atual aparece como "Parcial" e fica sem cor na meta; meses que ainda não chegaram aparecem como "Futuro".'
         },

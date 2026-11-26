@@ -10,6 +10,8 @@ interface AnnualMonth {
   itemsCost: number | null
   commissions: number | null
   paidExpenses: number | null
+  fixedExpenses: number | null
+  variableExpenses: number | null
   subtotal: number | null
   netProfit: number | null
   totalCosts: number | null
@@ -23,6 +25,8 @@ interface AnnualTotals {
   itemsCost: number
   commissions: number
   paidExpenses: number
+  fixedExpenses: number | null
+  variableExpenses: number | null
   subtotal: number
   netProfit: number
   totalCosts: number
@@ -115,7 +119,8 @@ const columns: Col[] = [
   { key: 'itemsCost', label: 'Custo OS', hint: 'Custo de peças das OS do mês.' },
   { key: 'commissions', label: 'Comissões', hint: 'Comissões pagas das OS concluídas no mês, mesmo que pagas depois. Pendentes não entram.' },
   { key: 'subtotal', label: 'Subtotal', hint: 'Venda menos custo das OS e comissões pagas.' },
-  { key: 'paidExpenses', label: 'Despesas pagas', hint: 'Despesas pagas no mês, sem nenhuma despesa de comissão e sem grupos fora do resultado (peças, dívidas, investimento, retirada). Não é o "fixo" da planilha.' },
+  { key: 'fixedExpenses', label: 'Despesas fixas', hint: 'Despesas pagas no mês em categorias marcadas como Fixa (Financeiro > Categorias). Sem comissões e sem grupos fora do resultado (peças, dívidas, investimento, retirada).' },
+  { key: 'variableExpenses', label: 'Despesas variáveis', hint: 'Despesas pagas no mês em categorias marcadas como Variável. Sem comissões e sem grupos fora do resultado. Fixas + Variáveis = despesas pagas usadas no Líquido.' },
   { key: 'netProfit', label: 'Líquido', hint: 'Igual ao Lucro da Visão Geral do mesmo período (Subtotal − Despesas pagas).' },
   { key: 'margin', label: 'Margem %', hint: 'Líquido sobre venda. No mês parcial é parcial. "—" quando não há venda.' },
   { key: 'delta', label: 'Δ meta (pp)', hint: 'Margem menos a meta, em pontos percentuais. "—" se a margem for "—".' },
@@ -273,7 +278,10 @@ function monthLabel(m: AnnualMonth) {
                   {{ brl(m.subtotal) }}
                 </td>
                 <td class="px-3 py-2 text-right">
-                  {{ brl(m.paidExpenses) }}
+                  {{ brl(m.fixedExpenses) }}
+                </td>
+                <td class="px-3 py-2 text-right">
+                  {{ brl(m.variableExpenses) }}
                 </td>
                 <td class="px-3 py-2 text-right font-medium" :class="m.netProfit !== null && m.netProfit < 0 ? 'text-red-600 dark:text-red-400' : ''">
                   {{ brl(m.netProfit) }}
@@ -311,7 +319,10 @@ function monthLabel(m: AnnualMonth) {
                   {{ isFutureYear ? EMPTY : brl(annual.totals.subtotal) }}
                 </td>
                 <td class="px-3 py-2 text-right">
-                  {{ isFutureYear ? EMPTY : brl(annual.totals.paidExpenses) }}
+                  {{ isFutureYear ? EMPTY : brl(annual.totals.fixedExpenses) }}
+                </td>
+                <td class="px-3 py-2 text-right">
+                  {{ isFutureYear ? EMPTY : brl(annual.totals.variableExpenses) }}
                 </td>
                 <td class="px-3 py-2 text-right">
                   {{ isFutureYear ? EMPTY : brl(annual.totals.netProfit) }}

@@ -38,6 +38,7 @@ interface CostsSummary {
   paid?: Amount
   paidExpenses?: Amount
   paidCommissions?: Amount
+  paidByBehavior?: Record<'fixed' | 'variable' | 'unclassified', Amount>
   paidOutside?: Amount
   pending?: Amount
   pendingExpenses?: Amount

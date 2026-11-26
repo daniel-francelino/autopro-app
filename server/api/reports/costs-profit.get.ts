@@ -79,7 +79,7 @@ export default defineEventHandler(async (event) => {
     fetchAllOrganizationRows<FinancialCategoryNameRecord>(supabase, {
       table: 'financial_categories',
       organizationId,
-      columns: 'id, name, icon, color, expense_group',
+      columns: 'id, name, icon, color, expense_group, expense_behavior',
       nullColumns: ['deleted_at']
     }),
     // Só o necessário para o custo das peças das OS (sem itens/JSON).
@@ -109,8 +109,8 @@ export default defineEventHandler(async (event) => {
     }))
   const transactions: PaymentRecord[] = [...rawTransactions, ...pendingCommissionRows]
 
-  const categoriesById = new Map<string, { name: string, icon: string, color: string, expense_group?: string | null }>(
-    categories.map(c => [c.id, { name: c.name, icon: c.icon, color: c.color, expense_group: c.expense_group }])
+  const categoriesById = new Map<string, { name: string, icon: string, color: string, expense_group?: string | null, expense_behavior?: string | null }>(
+    categories.map(c => [c.id, { name: c.name, icon: c.icon, color: c.color, expense_group: c.expense_group, expense_behavior: c.expense_behavior }])
   )
 
   const commissionTxIds = commissionTxIds0
@@ -186,6 +186,16 @@ export default defineEventHandler(async (event) => {
   const paidInCommissions = paidIn.filter(isCommission)
   const paidInExpenses = paidIn.filter(t => !isCommission(t))
   const paidOutsideRows = filteredExpenses.filter(t => isPaid(t) && outside(t))
+  // Despesas pagas (as mesmas de `paidExpenses`: dentro do resultado e sem comissões) separadas pelo comportamento da categoria.
+  const behaviorOf = (t: FinancialTransactionRecord): 'fixed' | 'variable' | 'unclassified' => {
+    const b = categoriesById.get(String(t?.category_id || ''))?.expense_behavior
+    return b === 'fixed' || b === 'variable' ? b : 'unclassified'
+  }
+  const paidByBehavior = {
+    fixed: paidInExpenses.filter(t => behaviorOf(t) === 'fixed'),
+    variable: paidInExpenses.filter(t => behaviorOf(t) === 'variable'),
+    unclassified: paidInExpenses.filter(t => behaviorOf(t) === 'unclassified')
+  }
   // A pagar = tudo o que não foi pago, pela vigência (vencimento) dentro do período, de qualquer grupo.
   const pendingAll = filteredExpenses.filter(t => !isPaid(t))
   const pendingCommissionRows2 = pendingAll.filter(isCommission)
@@ -307,6 +317,12 @@ export default defineEventHandler(async (event) => {
         paid: { amount: sumOf(paidIn), count: paidIn.length },
         paidExpenses: { amount: sumOf(paidInExpenses), count: paidInExpenses.length },
         paidCommissions: { amount: sumOf(paidInCommissions), count: paidInCommissions.length },
+        // Despesas pagas por comportamento da categoria (fixa x variável). fixed + variable + unclassified = paidExpenses.
+        paidByBehavior: {
+          fixed: { amount: sumOf(paidByBehavior.fixed), count: paidByBehavior.fixed.length },
+          variable: { amount: sumOf(paidByBehavior.variable), count: paidByBehavior.variable.length },
+          unclassified: { amount: sumOf(paidByBehavior.unclassified), count: paidByBehavior.unclassified.length }
+        },
         // Saídas pagas que não são custo da oficina (retirada, investimento, dívidas, compra de peças).
         paidOutside: { amount: sumOf(paidOutsideRows), count: paidOutsideRows.length },
         // A pagar: tudo que não foi pago pela vigência no período (despesas de qualquer grupo + comissões lançadas).

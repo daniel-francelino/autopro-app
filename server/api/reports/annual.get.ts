@@ -11,6 +11,7 @@ import { loadCommissionCompetenceRaw } from '../../utils/report-commission-compe
 import {
   buildAnnualReport,
   parseAnnualYear,
+  type AnnualBehaviorMonthly,
   type AnnualCommissionMonthly,
   type AnnualRpcMonth
 } from '../../utils/report-annual'
@@ -63,6 +64,8 @@ export default defineEventHandler(async (event) => {
           todayKey,
           monthly: (monthlyData ?? {}) as Record<string, AnnualRpcMonth>,
           commissionMonthly: (competence.monthlyCommission ?? {}) as AnnualCommissionMonthly,
+          // Sem a chave (migration 134 ausente) as colunas Fixas e Variáveis ficam "—".
+          behaviorMonthly: (competence.monthlyPaidByBehavior ?? null) as AnnualBehaviorMonthly | null,
           period
         })
       }

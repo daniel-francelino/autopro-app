@@ -35,7 +35,7 @@ describe('3.6 purchases', () => {
   })
   it('[ATUAL] por fornecedor: Alfa 1000, Beta 200, Sem fornecedor 150; por dia soma 1350', async () => {
     const { charts } = await getData('purchases')
-    expect(Object.fromEntries(charts.bySupplier.map((s: any) => [s.name, s.total]))).toEqual({ 'Auto Peças Alfa': 1000, Beta: 200, 'Sem fornecedor': 150 })
+    expect(Object.fromEntries(charts.bySupplier.map((s: any) => [s.name, s.total]))).toEqual({ 'Auto Peças Alfa': 1000, 'Beta': 200, 'Sem fornecedor': 150 })
     expect(charts.byDay.reduce((s: number, d: any) => s + d.total, 0)).toBe(1350)
   })
   it('[ATUAL] KF-43: devoluções (R1 100 completed) são ignoradas; total bruto', async () => {

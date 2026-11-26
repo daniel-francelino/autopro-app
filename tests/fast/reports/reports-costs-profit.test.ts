@@ -157,6 +157,23 @@ describe('3.5 costs-profit', () => {
       expect(costsReport.summary.paidWithoutPaymentDate).toBeGreaterThan(0) // as demais caíram no vencimento
     })
 
+    it('despesas pagas por comportamento: fixas + variáveis + sem classificação = Despesas pagas; sem comissão e sem grupo fora do resultado', async () => {
+      const t = fake.tables
+      t.financial_categories!.push(
+        { id: 'cat-fix', organization_id: org, deleted_at: null, name: 'Aluguel', type: 'expense', expense_group: 'facilities_utilities', expense_behavior: 'fixed' },
+        { id: 'cat-var', organization_id: org, deleted_at: null, name: 'Frete', type: 'expense', expense_group: 'operational', expense_behavior: 'variable' }
+      )
+      t.financial_categories!.find(c => c.id === 'cat-inv')!.expense_behavior = 'fixed' // fora do resultado: não conta
+      t.financial_categories!.find(c => c.id === 'cat-sal')!.expense_behavior = 'fixed' // categoria da comissão: a comissão não conta
+      t.financial_transactions!.push(tx('tf1', 300, { category_id: 'cat-fix' }), tx('tv1', 40, { category_id: 'cat-var' }), tx('tv2', 10, { category_id: 'cat-var' }))
+      const s = (await getData('costs-profit')).costsReport.summary
+      expect(s.paidByBehavior.fixed).toEqual({ amount: 300 + 60, count: 2 }) // aluguel + salário não ligado a comissão (60)
+      expect(s.paidByBehavior.variable).toEqual({ amount: 50, count: 2 })
+      const sum = s.paidByBehavior.fixed.amount + s.paidByBehavior.variable.amount + s.paidByBehavior.unclassified.amount
+      expect(sum).toBe(s.paidExpenses.amount)
+      expect(s.paidByBehavior.fixed.amount).not.toBeGreaterThanOrEqual(500) // investimento e comissão (100) fora
+    })
+
     it('A pagar pela vigência: comissão pendente com vigência fora do período não entra', async () => {
       const t = fake.tables
       t.employee_financial_records!.push(

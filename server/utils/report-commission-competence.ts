@@ -12,6 +12,8 @@ export interface CommissionCompetenceRaw {
   dailyCommission?: Record<string, unknown> | null
   /** 'YYYY-MM-01' -> comissões pagas das OS concluídas no mês e despesas de comissão pagas no mês. */
   monthlyCommission?: Record<string, { commissionsByOrder?: unknown, commissionExpenses?: unknown }> | null
+  /** 'YYYY-MM-01' -> despesas pagas do mês (sem comissões, em Resultado) por comportamento da categoria (migration 134). */
+  monthlyPaidByBehavior?: Record<string, { fixed?: unknown, variable?: unknown, unclassified?: unknown }> | null
 }
 
 export interface PaidGroupLike { group: string, count: number, amount: number }

@@ -156,4 +156,5 @@ export interface FinancialCategoryNameRecord {
   icon: string
   color: string
   expense_group?: string | null
+  expense_behavior?: string | null
 }
