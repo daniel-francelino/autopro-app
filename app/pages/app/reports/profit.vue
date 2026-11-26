@@ -72,6 +72,13 @@ const { dateFrom, dateTo } = useReportDateRange()
 const statusFilters = useReportQueryParam('status', ['paid'] as string[])
 const compareMode = useReportQueryParam('compare', 'no_compare')
 const mode = useReportQueryParam('mode', 'monthly' as 'monthly' | 'annual' | 'cash_flow' | 'by_order')
+const modeItems = [
+  { label: 'Mensal', value: 'monthly' as const, icon: 'i-lucide-calendar-days' },
+  { label: 'Anual', value: 'annual' as const, icon: 'i-lucide-calendar-range' }
+]
+const modeDescription: Partial<Record<typeof mode.value, string>> = {
+  annual: 'Lucro mês a mês no ano, com as mesmas contas da Visão Geral. Clique no mês para abrir o detalhe.'
+}
 // Mês da aba Mensal (dia civil BRT). Default = mês corrente; não persiste em localStorage (AC-M1.3/M1.4).
 const currentMonthBRT = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7)
 const monthParam = useReportQueryParam('month', currentMonthBRT, { persist: false })
@@ -179,6 +186,19 @@ function variationColor(value?: VariationValue | null, invert = false) {
       </div>
 
       <div v-else class="space-y-4 p-4">
+        <div>
+          <UTabs
+            v-model="mode"
+            :items="modeItems"
+            :content="false"
+            variant="link"
+            class="min-w-0 flex-1"
+          />
+          <p v-if="modeDescription[mode]" class="mt-1 text-xs text-muted">
+            {{ modeDescription[mode] }}
+          </p>
+        </div>
+
         <ReportsProfitFilters
           v-model:date-from="dateFrom"
           v-model:date-to="dateTo"

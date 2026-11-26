@@ -141,20 +141,26 @@ const kpiGroups = computed<KpiGroup[]>(() => {
   return groups
 })
 
-// Pagas + a pagar por grupo (grupos do Resultado, sem comissões). Soma = E + E_p (AC-M3.2).
-const groupTable = computed(() => {
-  const m = monthly.value
-  if (!m) return []
-  const map = new Map<string, { group: string, label: string, paid: number, pending: number }>()
-  for (const g of m.groups.paid) map.set(g.group, { group: g.group, label: g.label, paid: g.amount, pending: 0 })
-  for (const g of m.groups.pending) {
+// Pagas + a pagar por grupo. Resultado: grupos que debitam do lucro, sem comissões (soma = E + E_p, AC-M3.2).
+type GroupLine = { group: string, label: string, paid: number, pending: number }
+function mergeGroups(paid: { group: string, label: string, amount: number }[], pending: { group: string, label: string, amount: number }[]): GroupLine[] {
+  const map = new Map<string, GroupLine>()
+  for (const g of paid) map.set(g.group, { group: g.group, label: g.label, paid: g.amount, pending: 0 })
+  for (const g of pending) {
     const cur = map.get(g.group)
     if (cur) cur.pending = g.amount
     else map.set(g.group, { group: g.group, label: g.label, paid: 0, pending: g.amount })
   }
   return [...map.values()].sort((a, b) => (b.paid + b.pending) - (a.paid + a.pending) || a.label.localeCompare(b.label))
+}
+const groupTable = computed(() => monthly.value ? mergeGroups(monthly.value.groups.paid, monthly.value.groups.pending) : [])
+// Fora do lucro: investimento, dívidas e retirada. "Peças e materiais" fica de fora (o custo já entra pelas OS).
+const outsideTable = computed(() => {
+  const o = monthly.value?.outsideResult
+  if (!o) return []
+  const rows = o.groups.filter(g => g.group !== 'parts_materials')
+  return mergeGroups(rows.filter(g => g.status === 'paid'), rows.filter(g => g.status === 'pending'))
 })
-
 </script>
 
 <template>
@@ -324,7 +330,7 @@ const groupTable = computed(() => {
             </p>
           </div>
           <p class="text-xs text-muted">
-            Grupos do resultado, sem comissões (que aparecem em linha própria acima).
+            Grupos que são debitados do lucro (sem comissões), seguidos dos que ficam fora do lucro.
           </p>
         </template>
         <div class="overflow-x-auto max-w-full">
@@ -365,24 +371,31 @@ const groupTable = computed(() => {
                   Sem despesas no mês.
                 </td>
               </tr>
+              <template v-if="outsideTable.length">
+                <tr class="bg-elevated/50">
+                  <td colspan="4" class="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted">
+                    Fora do lucro (não são debitados)
+                  </td>
+                </tr>
+                <tr v-for="g in outsideTable" :key="`out-${g.group}`">
+                  <td class="px-3 py-2">
+                    {{ g.label }}
+                  </td>
+                  <td class="px-3 py-2 text-right">
+                    {{ brl(g.paid) }}
+                  </td>
+                  <td class="px-3 py-2 text-right">
+                    {{ brl(g.pending) }}
+                  </td>
+                  <td class="px-3 py-2 text-right font-medium">
+                    {{ brl(g.paid + g.pending) }}
+                  </td>
+                </tr>
+              </template>
             </tbody>
           </table>
         </div>
       </UCard>
-
-      <!-- Notas -->
-      <div class="text-xs text-muted space-y-1">
-        <p>Base: venda por data de conclusão da OS; despesas por data de pagamento; despesas a pagar por vencimento (mesmas definições da Visão Geral). Exclui orçamentos, OS canceladas e grupos fora do resultado.</p>
-        <p>Impostos das OS e taxa de cartão não são descontados do lucro (mesma definição da Visão Geral). Previsto = OS em andamento + despesas a pagar + comissões pendentes e a lançar; parcelas a receber não entram.</p>
-        <p>Valores de meses anteriores podem mudar após cancelamento ou estorno.</p>
-        <p>Sem receita no mês, a margem aparece como "—" (a Visão Geral mostra 0%).</p>
-        <p v-if="monthly.legacy.ordersWithoutCompletionDate > 0">
-          OS sem data de conclusão: {{ monthly.legacy.ordersWithoutCompletionDate }} (entram pela data de entrada).
-        </p>
-        <p v-if="monthly.legacy.paidWithoutPaymentDate > 0">
-          Despesas pagas sem data de pagamento: {{ monthly.legacy.paidWithoutPaymentDate }} (entram pelo vencimento).
-        </p>
-      </div>
     </template>
   </div>
 </template>

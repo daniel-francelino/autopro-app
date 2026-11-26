@@ -77,16 +77,6 @@ const compareOptions = [
   { label: 'Mês anterior', value: 'previous_month' },
   { label: 'Trimestre anterior', value: 'previous_quarter' }
 ]
-
-const modeItems = [
-  { label: 'Mensal', value: 'monthly' as const, slot: 'monthly' as const, icon: 'i-lucide-calendar-days' },
-  { label: 'Anual', value: 'annual' as const, slot: 'annual' as const, icon: 'i-lucide-calendar-range' }
-]
-
-const modeDescription: Partial<Record<ProfitMode, string>> = {
-  monthly: '',
-  annual: 'Lucro mês a mês no ano, com as mesmas contas da Visão Geral. Clique no mês para abrir o detalhe.'
-}
 </script>
 
 <template>
@@ -95,18 +85,6 @@ const modeDescription: Partial<Record<ProfitMode, string>> = {
       <div class="flex items-center gap-2 text-muted">
         <UIcon name="i-lucide-filter" class="size-4" />
         <span class="text-sm font-medium">Filtros</span>
-      </div>
-
-      <div>
-        <UTabs
-          v-model="mode"
-          :items="modeItems"
-          variant="link"
-          class="w-full"
-        />
-        <p v-if="modeDescription[mode]" class="mt-1 text-xs text-muted">
-          {{ modeDescription[mode] }}
-        </p>
       </div>
 
       <div v-if="mode === 'monthly' || mode === 'annual'" class="flex flex-wrap items-end gap-4">
