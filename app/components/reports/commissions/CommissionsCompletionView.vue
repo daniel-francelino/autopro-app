@@ -119,21 +119,33 @@ const stats = computed(() => {
   return [
     {
       label: 'Total lançado', value: formatCurrency(s.launchedTotal), icon: 'i-lucide-wallet', color: 'text-primary',
+      filter: 'launched' as CompletionLaunchStateValue,
       description: plural(s.ordersLaunched, 'lançamento', 'lançamentos'),
-      hint: 'Soma do que já foi lançado (pago + pendente; canceladas ficam fora) nas OS do período.',
+      hint: 'Soma do que já foi lançado (pago + pendente; canceladas ficam fora) nas OS do período. Clique para filtrar a lista só com OS que têm comissão lançada.',
       details: [
-        { label: 'Lançado', value: formatCurrency(s.launchedTotal) },
+        { label: 'OS × funcionário com lançamento', value: String(s.ordersLaunched) },
+        { label: 'Valor lançado', value: formatCurrency(s.launchedTotal) },
         { label: 'Restante a lançar (estimado)', value: formatCurrency(s.unlaunched.total) }
       ] as Detail[]
     },
     {
-      label: 'Com comissão lançada', value: formatCurrency(s.launchedTotal), icon: 'i-lucide-circle-check', color: 'text-green-600',
-      filter: 'launched' as CompletionLaunchStateValue,
-      description: plural(s.ordersLaunched, 'lançamento', 'lançamentos'),
-      hint: 'Combinações OS × funcionário com valor já lançado (pago ou pendente; canceladas ficam fora).',
+      label: 'Comissões pagas', value: formatCurrency(s.launchedPaid), icon: 'i-lucide-hand-coins', color: 'text-green-600',
+      description: 'das OS concluídas no período',
+      hint: 'Parte do lançado nas OS concluídas no período que já foi paga ao funcionário, em qualquer data de pagamento.',
       details: [
-        { label: 'OS × funcionário', value: String(s.ordersLaunched) },
-        { label: 'Valor lançado', value: formatCurrency(s.launchedTotal) }
+        { label: 'Total lançado', value: formatCurrency(s.launchedTotal) },
+        { label: 'Pago', value: formatCurrency(s.launchedPaid), sub: true },
+        { label: 'Pendente de pagamento', value: formatCurrency(s.launchedPending), sub: true }
+      ] as Detail[]
+    },
+    {
+      label: 'Comissões pendentes de pagamento', value: formatCurrency(s.launchedPending), icon: 'i-lucide-hourglass', color: 'text-amber-500',
+      description: 'das OS concluídas no período',
+      hint: 'Parte do lançado nas OS concluídas no período que ainda não foi paga ao funcionário (canceladas ficam fora).',
+      details: [
+        { label: 'Total lançado', value: formatCurrency(s.launchedTotal) },
+        { label: 'Pendente de pagamento', value: formatCurrency(s.launchedPending), sub: true },
+        { label: 'Já pago', value: formatCurrency(s.launchedPaid), sub: true }
       ] as Detail[]
     },
     {
@@ -158,19 +170,30 @@ const stats = computed(() => {
       label: estimateCard.label, value: estimateCard.value, icon: 'i-lucide-scale',
       color: estimateCard.tone === 'ok' ? 'text-green-600' : 'text-amber-500',
       description: estimateCard.description,
-      hint: estimateCard.hint,
-      details: estimateCard.details as Detail[]
+      hint: `${estimateCard.hint} Clique para listar as OS com diferença.`,
+      details: estimateCard.details as Detail[],
+      action: 'estimate' as const
     }
   ]
 })
 
-// Dois grupos: 3 em cima (o que foi lançado) e 2 embaixo (contexto e conferência do estimado).
+// Dois grupos: 3 em cima (lançado, pago e pendente) e 3 embaixo (sem comissão lançada, OS do período e estimado).
 const statGroups = computed(() => [
   { key: 'launch', title: 'Lançamentos', icon: 'i-lucide-wallet', cards: stats.value.slice(0, 3) },
   { key: 'check', title: 'Conferência', icon: 'i-lucide-scale', cards: stats.value.slice(3) }
 ])
 
+// Lista lateral (igual a Itens vendidos): OS x funcionário com diferença entre estimado e lançado.
+const estimateListOpen = ref(false)
+
 // Card clicável: aplica o filtro "Situação da comissão" correspondente (clicar de novo limpa).
+function onStatClick(stat: { filter?: CompletionLaunchStateValue, action?: 'estimate' }) {
+  if (stat.action === 'estimate') {
+    estimateListOpen.value = true
+    return
+  }
+  toggleStatFilter(stat.filter)
+}
 function toggleStatFilter(filter?: CompletionLaunchStateValue) {
   if (!filter) return
   launchState.value = launchState.value === filter ? 'all' : filter
@@ -450,15 +473,15 @@ async function exportReport(format: 'csv' | 'pdf') {
           >
             <UCard
               tabindex="0"
-              :role="stat.filter ? 'button' : undefined"
+              :role="stat.filter || stat.action ? 'button' : undefined"
               :aria-pressed="stat.filter ? launchState === stat.filter : undefined"
               :class="[
-                stat.filter ? 'cursor-pointer transition hover:bg-elevated/50' : 'cursor-help',
+                stat.filter || stat.action ? 'cursor-pointer transition hover:bg-elevated/50' : 'cursor-help',
                 stat.filter && launchState === stat.filter ? 'ring-2 ring-primary' : ''
               ]"
-              @click="toggleStatFilter(stat.filter)"
-              @keydown.enter.prevent="toggleStatFilter(stat.filter)"
-              @keydown.space.prevent="toggleStatFilter(stat.filter)"
+              @click="onStatClick(stat)"
+              @keydown.enter.prevent="onStatClick(stat)"
+              @keydown.space.prevent="onStatClick(stat)"
             >
               <div class="flex items-center gap-3">
                 <div class="size-9 shrink-0 rounded-xl flex items-center justify-center bg-elevated">
@@ -642,5 +665,13 @@ async function exportReport(format: 'csv' | 'pdf') {
         </UTooltip>
       </template>
     </AppDataTableInfinite>
+
+    <ReportsSalesItemsCommissionEstimateSlideover
+      :open="estimateListOpen"
+      :rows="items"
+      :estimate="summary.estimate ?? null"
+      :truncated="truncated"
+      @update:open="estimateListOpen = $event"
+    />
   </div>
 </template>

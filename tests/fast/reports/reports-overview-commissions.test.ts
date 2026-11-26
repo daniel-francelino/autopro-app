@@ -48,7 +48,8 @@ describe('overview.commissions', () => {
     const c2 = overview.breakdown.costs
     expect(overview.estimatedCosts).toBe(c2.pendingExpenses + c2.estimatedItemsCost + 110)
     // pagas não somam de novo no Custo bruto
-    expect(overview.totalCosts).toBe(c2.paidExpenses + c2.itemsCost)
+    // (a comissão paga entra à parte, das OS concluídas no período: breakdown.costs.commissionsPaid)
+    expect(overview.totalCosts).toBe(c2.paidExpenses + c2.commissionsPaid + c2.itemsCost)
   })
   it('OS cancelada, orçamento, OS excluída, comissão cancelada e bônus não entram; org B não vaza', async () => {
     const { overview } = await getData('overview')

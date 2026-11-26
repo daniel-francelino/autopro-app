@@ -1,11 +1,12 @@
 // Relatório de Lucro, aba Mensal (docs/product/profit-report-spec.md, seção 4): cálculo puro + carregador.
 // Não cria regra financeira: é a Visão Geral (report_overview, mig. 117 + computeOverviewCommissions) com período = um mês.
+// ATENÇÃO: diferente da Visão Geral, a comissão do Realizado é a paga das OS concluídas no mês (competência da OS).
 //   L = netProfit, L + L_p = projectedProfit, C_o + K + E = totalCosts, K_p + E_p + C_op = estimatedCosts.
 import { createError } from 'h3'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundMoney, toNumber } from './report-helpers'
-import { computeOverviewCommissions, computeCommissionsForecastByDue } from './report-overview-commissions'
-import { loadCommissionDueRule } from './service-order-commissions'
+import { computeCommissionCompetence } from './report-commission-competence'
+import { computeCommissionsForecastByOrderKind, type ForecastCommissionsByKind } from './report-overview-commissions'
 import { EXPENSE_GROUPS, expenseGroupLabel } from '../../lib/utils/expense-groups'
 
 export const PROFIT_MIN_YEAR = 2000
@@ -36,9 +37,18 @@ export interface ProfitMonthlyExtrasRaw {
   orderTaxes?: unknown
   previousPendingExpenses?: { count?: unknown, amount?: unknown } | null
   previousOpenOrders?: { count?: unknown, amount?: unknown } | null
+  /** Comissões pagas das OS concluídas no mês (competência da OS), qualquer que seja a data do pagamento. */
+  commissionsByOrder?: unknown
+  /** Despesas de comissão pagas no mês fora de 'personnel' (saem das Despesas): grupo -> {count, amount}. */
+  commissionExpensesOtherGroups?: Record<string, { count?: unknown, amount?: unknown }> | null
+  /** Ajuste do custo diário: -despesas de comissão (dia do pagamento) + comissões por OS (dia da competência). */
+  dailyCommission?: Record<string, unknown> | null
 }
 
 export interface ProfitGroupRow { group: string, label: string, count: number, amount: number }
+
+/** Período arbitrário (ex.: o ano do relatório Anual). `key` é o rótulo devolvido em `month`. */
+export interface ProfitPeriod { key: string, from: string, to: string, status: ProfitMonthStatus }
 
 export interface ProfitMonthly {
   month: string
@@ -67,12 +77,17 @@ export interface ProfitMonthly {
     expenses: number
     totalCosts: number
     profit: number
+    /** Custos previstos separados por tipo de OS (competência da OS). Despesas a pagar não pertencem a OS. */
+    completedOrders: { pendingCommissions: number, unlaunchedCommissions: number, total: number }
+    inProgressOrders: { itemsCost: number, pendingCommissions: number, unlaunchedCommissions: number, total: number }
   }
   forecastAvailable: boolean
   projected: null | { revenue: number, totalCosts: number, profit: number, margin: number | null }
   groups: { paid: ProfitGroupRow[], pending: ProfitGroupRow[] }
   outsideResult: { paid: number, paidCount: number, pending: number, pendingCount: number, groups: Array<ProfitGroupRow & { status: 'paid' | 'pending' }> }
   daily: Array<{ day: string, revenue: number, cost: number, accRevenue: number, accCost: number }>
+  /** Recebimentos das OS concluídas no mês (report_overview_payments). Informativo; null em mês futuro ou se a RPC falhou. */
+  payments: null | { received: number, pending: number, ordersPaid: number, ordersPartial: number, ordersUnpaid: number }
   /** null quando a RPC complementar falhou. */
   info: null | {
     orderTaxes: number
@@ -131,19 +146,22 @@ function groupRows(agg: OverviewMonthAggregates, status: 'paid' | 'pending', inR
 
 /**
  * Monta o mês a partir dos agregados da Visão Geral (report_overview) e das comissões previstas.
- * `estimatedCommissions` = pendentes + a lançar (computeOverviewCommissions); null = não calculadas (previsto indisponível).
+ * `estimatedCommissions` = pendentes + a lançar, das OS concluídas e das em andamento do mês; null = não calculadas (previsto indisponível).
  */
 export function buildProfitMonthly(input: {
   month: string
   todayKey: string
   agg: OverviewMonthAggregates
-  estimatedCommissions: number | null
+  estimatedCommissions: ForecastCommissionsByKind | null
   extras: ProfitMonthlyExtrasRaw | null
+  payments?: ProfitMonthly['payments']
+  /** Sobrepõe o mês de `month` (relatório Anual); sem série diária. */
+  period?: ProfitPeriod
   target?: number
 }): ProfitMonthly {
   const { month, todayKey, agg, estimatedCommissions, extras } = input
-  const { from, to } = monthBounds(month)
-  const status = profitMonthStatus(month, todayKey)
+  const { from, to } = input.period ?? monthBounds(month)
+  const status = input.period?.status ?? profitMonthStatus(month, todayKey)
 
   const grossRevenue = toNumber(agg.grossRevenue, 0)
   const estimatedRevenue = toNumber(agg.estimatedRevenue, 0)
@@ -153,13 +171,17 @@ export function buildProfitMonthly(input: {
   const pendingExpenses = toNumber(agg.pendingExpenses, 0)
 
   const paidAll = groupRows(agg, 'paid', true)
-  // K: comissões pagas = grupo sintético 'commissions' (mesmo critério da RPC 128). E = pagas − K (sem dupla contagem).
-  const commissionsPaid = roundMoney(paidAll.filter(g => g.group === 'commissions').reduce((a, g) => a + g.amount, 0))
-  const expensesPaid = roundMoney(paidExpensesInResult - commissionsPaid)
-  const paidGroups = paidAll.filter(g => g.group !== 'commissions')
+  // Mesma regra da Visão Geral (report-commission-competence.ts): comissão = paga das OS concluídas no mês; Despesas sem comissões.
+  // Sem extras (só no cálculo puro), mantém o critério antigo (comissão pelo mês do pagamento).
+  const comp = computeCommissionCompetence(paidAll, extras ?? {})
+  const commissionsPaid = extras && extras.commissionsByOrder !== undefined
+    ? comp.commissionsPaid
+    : comp.commissionExpensesPaid
+  const expensesPaid = roundMoney(paidExpensesInResult - comp.commissionExpensesPaid)
+  const paidGroups = comp.paidGroups
   const pendingGroups = groupRows(agg, 'pending', true)
 
-  const totalCosts = roundMoney(paidExpensesInResult + itemsCost)
+  const totalCosts = roundMoney(itemsCost + commissionsPaid + expensesPaid)
   const netProfit = roundMoney(grossRevenue - totalCosts)
 
   const realized = status === 'future'
@@ -176,15 +198,25 @@ export function buildProfitMonthly(input: {
       }
 
   const forecastAvailable = estimatedCommissions !== null
-  const estimatedCosts = roundMoney(pendingExpenses + estimatedItemsCost + (estimatedCommissions ?? 0))
+  const ec = estimatedCommissions
+  const completedPending = roundMoney(ec?.completed.pending ?? 0)
+  const completedUnlaunched = roundMoney(ec?.completed.unlaunched ?? 0)
+  const inProgressPending = roundMoney(ec?.inProgress.pending ?? 0)
+  const inProgressUnlaunched = roundMoney(ec?.inProgress.unlaunched ?? 0)
+  const inProgressCommissions = roundMoney(inProgressPending + inProgressUnlaunched)
+  const completedTotal = roundMoney(completedPending + completedUnlaunched)
+  const estimatedCommissionsTotal = roundMoney(completedTotal + inProgressCommissions)
+  const estimatedCosts = roundMoney(pendingExpenses + estimatedItemsCost + estimatedCommissionsTotal)
   const forecast = forecastAvailable
     ? {
         revenue: roundMoney(estimatedRevenue),
         itemsCost: roundMoney(estimatedItemsCost),
-        commissions: roundMoney(estimatedCommissions ?? 0),
+        commissions: estimatedCommissionsTotal,
         expenses: roundMoney(pendingExpenses),
         totalCosts: estimatedCosts,
-        profit: roundMoney(estimatedRevenue - estimatedCosts)
+        profit: roundMoney(estimatedRevenue - estimatedCosts),
+        completedOrders: { pendingCommissions: completedPending, unlaunchedCommissions: completedUnlaunched, total: completedTotal },
+        inProgressOrders: { itemsCost: roundMoney(estimatedItemsCost), pendingCommissions: inProgressPending, unlaunchedCommissions: inProgressUnlaunched, total: roundMoney(estimatedItemsCost + inProgressCommissions) }
       }
     : null
 
@@ -205,7 +237,7 @@ export function buildProfitMonthly(input: {
 
   // Série diária só do realizado, dos dias até hoje (dias futuros não são plotados).
   const daily: ProfitMonthly['daily'] = []
-  if (status !== 'future') {
+  if (status !== 'future' && !input.period) {
     const lastDay = status === 'partial' ? todayKey : to
     const src = agg.daily ?? {}
     let accRevenue = 0
@@ -214,7 +246,7 @@ export function buildProfitMonthly(input: {
     for (let d = Number(from.slice(8, 10)); d <= Number(to.slice(8, 10)); d++) {
       const key = `${month}-${String(d).padStart(2, '0')}`
       const revenue = toNumber(src[key]?.revenue, 0)
-      const cost = toNumber(src[key]?.cost, 0)
+      const cost = toNumber(src[key]?.cost, 0) + (comp.dailyAdjust[key] ?? 0)
       accRevenue = roundMoney(accRevenue + revenue)
       accCost = roundMoney(accCost + cost)
       if (key <= lastDay) daily.push({ day: key, revenue: roundMoney(revenue), cost: roundMoney(cost), accRevenue, accCost })
@@ -236,7 +268,7 @@ export function buildProfitMonthly(input: {
     : null
 
   const hasData = (realized !== null && (realized.orderCount > 0 || paidExpensesInResult !== 0))
-    || estimatedRevenue !== 0 || pendingExpenses !== 0 || estimatedItemsCost !== 0 || (estimatedCommissions ?? 0) !== 0
+    || estimatedRevenue !== 0 || pendingExpenses !== 0 || estimatedItemsCost !== 0 || (forecast?.commissions ?? 0) !== 0
 
   return {
     month,
@@ -259,6 +291,7 @@ export function buildProfitMonthly(input: {
       groups: outsideRows
     },
     daily,
+    payments: status === 'future' ? null : (input.payments ?? null),
     info,
     legacy: {
       ordersWithoutCompletionDate: toNumber(agg.completedWithoutCompletionDate, 0),
@@ -274,7 +307,19 @@ export async function loadProfitMonthly(
   month: string,
   todayKey: string
 ): Promise<ProfitMonthly> {
-  const { from, to } = monthBounds(month)
+  return loadProfitPeriod(supabase, organizationId, { key: month, ...monthBounds(month), status: profitMonthStatus(month, todayKey) }, todayKey)
+}
+
+/** Mesmo cálculo do Mensal para qualquer período (o Anual usa 01/01-31/12). */
+export async function loadProfitPeriod(
+  supabase: SupabaseClient,
+  organizationId: string,
+  period: ProfitPeriod,
+  todayKey: string,
+  isMonth = /^\d{4}-\d{2}$/.test(period.key)
+): Promise<ProfitMonthly> {
+  const { from, to } = period
+  const month = period.key
   const { data: aggData, error } = await supabase.rpc('report_overview', {
     p_organization_id: organizationId,
     p_from: from,
@@ -283,17 +328,10 @@ export async function loadProfitMonthly(
   })
   if (error) throw createError({ statusCode: 500, statusMessage: 'Erro ao calcular o lucro mensal' })
 
-  let estimatedCommissions: number | null = null
+  let estimatedCommissions: ForecastCommissionsByKind | null = null
   try {
-    // Previsto por VIGÊNCIA (regra da empresa); sem regra legível, mantém o critério por mês da OS (Visão Geral).
-    const rule = await loadCommissionDueRule(supabase, organizationId)
-    if (rule) {
-      const c = await computeCommissionsForecastByDue(supabase, organizationId, from, to, rule)
-      estimatedCommissions = roundMoney(c.pending + c.unlaunched)
-    } else {
-      const c = await computeOverviewCommissions(supabase, organizationId, from, to)
-      estimatedCommissions = roundMoney(c.pending + c.unlaunched)
-    }
+    // Por competência da OS: concluídas (data de conclusão) e em andamento (data de entrada) no mês.
+    estimatedCommissions = await computeCommissionsForecastByOrderKind(supabase, organizationId, from, to)
   } catch (err) {
     console.error('[profit-monthly] comissões falharam:', err instanceof Error ? err.message : err)
   }
@@ -305,8 +343,27 @@ export async function loadProfitMonthly(
     p_to: to,
     p_excluded_groups: PROFIT_EXCLUDED_GROUPS
   })
-  if (extrasError) console.error('[profit-monthly] report_profit_monthly_extras falhou:', extrasError.message)
-  else extras = (extrasData ?? {}) as ProfitMonthlyExtrasRaw
+  // Essencial: a comissão do Realizado vem daqui (por OS concluída); sem ela os custos ficariam num critério misto.
+  if (extrasError) {
+    console.error('[profit-monthly] report_profit_monthly_extras falhou:', extrasError.message)
+    throw createError({ statusCode: 500, statusMessage: 'Erro ao calcular o lucro mensal' })
+  }
+  extras = (extrasData ?? {}) as ProfitMonthlyExtrasRaw
 
-  return buildProfitMonthly({ month, todayKey, agg: (aggData ?? {}) as OverviewMonthAggregates, estimatedCommissions, extras })
+  // Recebimentos das OS concluídas (mesma RPC da Visão Geral). Complementar: falha = null, o lucro não muda.
+  let payments: ProfitMonthly['payments'] = null
+  const { data: payData, error: payError } = await supabase.rpc('report_overview_payments', { p_organization_id: organizationId, p_from: from, p_to: to })
+  if (payError) console.error('[profit-monthly] report_overview_payments falhou:', payError.message)
+  else {
+    const p = (payData ?? {}) as Record<string, unknown>
+    payments = {
+      received: roundMoney(toNumber(p.receivedCompleted, 0)),
+      pending: roundMoney(toNumber(p.pendingCompleted, 0)),
+      ordersPaid: toNumber(p.ordersPaid, 0),
+      ordersPartial: toNumber(p.ordersPartial, 0),
+      ordersUnpaid: toNumber(p.ordersUnpaid, 0)
+    }
+  }
+
+  return buildProfitMonthly({ month, todayKey, agg: (aggData ?? {}) as OverviewMonthAggregates, estimatedCommissions, extras, payments, period: isMonth ? undefined : period })
 }

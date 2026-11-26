@@ -52,7 +52,7 @@ describe('CommissionsCompletionView (estático)', () => {
 
   it('cards: 4 cards do plano 4.2 com popover de detalhes', () => {
     const src = view()
-    for (const t of ['OS concluídas no período', 'Com comissão lançada', 'Sem comissão lançada', 'Total lançado', 'Liberável agora', 'Aguardando recebimento']) {
+    for (const t of ['OS concluídas no período', 'Sem comissão lançada', 'Total lançado', 'Liberável agora', 'Aguardando recebimento']) {
       expect(src, t).toContain(t)
     }
     expect(src).toMatch(/<UPopover[\s\S]*?mode="hover"/)

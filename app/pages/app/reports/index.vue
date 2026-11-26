@@ -49,6 +49,8 @@ interface Breakdown {
   costs: {
     paidExpenses: number
     paidExpensesCount: number
+    commissionsPaid: number
+    commissionsPaidCount: number
     itemsCost: number
     itemsCostOrders: number
     completedWithoutCompletionDate: number
@@ -147,32 +149,19 @@ const kpiDetails = computed<Record<string, KpiDetail[]>>(() => {
     value: formatCurrency(g.amount),
     sub: true
   }))
-  const costLines = (orders: number, ordersCount: number, expenses: number, expensesCount: number, groups: CostGroup[], ordersLabel: string, expensesLabel: string): KpiDetail[] => {
+  const costLines = (orders: number, ordersCount: number, expenses: number, expensesCount: number, groups: CostGroup[], ordersLabel: string, expensesLabel: string, commissions?: { amount: number, count: number }): KpiDetail[] => {
     const lines: KpiDetail[] = [
       { label: ordersLabel, note: plural(ordersCount, 'ordem', 'ordens'), value: formatCurrency(orders) },
+      ...(commissions ? [{ label: 'Comissões pagas (OS concluídas)', note: plural(commissions.count, 'registro', 'registros'), value: formatCurrency(commissions.amount) }] : []),
       { label: expensesLabel, note: plural(expensesCount, 'registro', 'registros'), value: formatCurrency(expenses) },
       ...groupLines(groups.filter(g => g.inResult))
     ]
-    // Pagos que NÃO entram no lucro (investimento, dívidas, retirada do sócio, compra de peças): só informativo,
-    // para o dono não achar que esse dinheiro sumiu.
-    const outside = groups.filter(g => !g.inResult)
-    if (outside.length) {
-      lines.push(
-        {
-          label: 'Pago, mas fora do lucro',
-          note: plural(outside.reduce((a, g) => a + g.count, 0), 'registro', 'registros'),
-          value: formatCurrency(outside.reduce((a, g) => a + g.amount, 0)),
-          muted: true
-        },
-        ...groupLines(outside).map(l => ({ ...l, muted: true }))
-      )
-    }
     return lines
   }
   return {
     ...paymentDetails.value,
     revenue: statusDetails(b?.completedByStatus),
-    cost: costLines(c?.itemsCost ?? 0, c?.itemsCostOrders ?? 0, c?.paidExpenses ?? 0, c?.paidExpensesCount ?? 0, c?.paidGroups ?? [], 'Peças das ordens concluídas', 'Despesas pagas (Financeiro)')
+    cost: costLines(c?.itemsCost ?? 0, c?.itemsCostOrders ?? 0, c?.paidExpenses ?? 0, c?.paidExpensesCount ?? 0, c?.paidGroups ?? [], 'Peças das ordens concluídas', 'Despesas pagas (sem comissões)', { amount: c?.commissionsPaid ?? 0, count: c?.commissionsPaidCount ?? 0 })
   }
 })
 

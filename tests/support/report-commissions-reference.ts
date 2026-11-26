@@ -148,12 +148,13 @@ export function reportCommissionBaseReference(tables: Record<string, Row[]>, arg
     return !!day && day >= args.p_from && day <= args.p_to
   })
   const pendingInPeriod = recs.filter(r => r.norm === 'pending' && periodOrderIds.has(String(r.service_order_id || '')))
-  const launched = new Map<string, { orderId: string, employeeId: string, amount: number }>()
+  const launched = new Map<string, { orderId: string, employeeId: string, amount: number, pending: number }>()
   for (const r of recs) {
     if (r.norm === 'cancelled' || !periodOrderIds.has(String(r.service_order_id || ''))) continue
     const key = `${r.service_order_id}|${r.employee_id}`
-    const cur = launched.get(key) ?? { orderId: String(r.service_order_id), employeeId: String(r.employee_id), amount: 0 }
+    const cur = launched.get(key) ?? { orderId: String(r.service_order_id), employeeId: String(r.employee_id), amount: 0, pending: 0 }
     cur.amount += num(r.amount)
+    if (r.norm === 'pending') cur.pending += num(r.amount)
     launched.set(key, cur)
   }
   const sum = (rows: Row[]) => rows.reduce((s, r) => s + num(r.amount), 0)

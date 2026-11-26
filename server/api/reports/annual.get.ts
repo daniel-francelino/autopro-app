@@ -4,24 +4,22 @@ import { requireAuthUser } from '../../utils/require-auth'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { enforceReportAccess } from '../../utils/license'
-import { roundMoney, todayKeyBRT } from '../../utils/report-helpers'
+import { todayKeyBRT } from '../../utils/report-helpers'
 import { EXPENSE_GROUPS } from '../../../lib/utils/expense-groups'
-import { loadProfitMonthly, type ProfitMonthly } from '../../utils/report-profit-monthly'
-import { computeOverviewCommissions } from '../../utils/report-overview-commissions'
+import { loadProfitPeriod, type ProfitMonthly } from '../../utils/report-profit-monthly'
+import { loadCommissionCompetenceRaw } from '../../utils/report-commission-competence'
 import {
-  buildAnnualProjection,
   buildAnnualReport,
   parseAnnualYear,
-  type AnnualProjection,
-  type AnnualRpcMonth,
-  type OverviewYearAggregates
+  type AnnualCommissionMonthly,
+  type AnnualRpcMonth
 } from '../../utils/report-annual'
 
 // Mesma lista da Visão Geral (BL-58): grupos fora do Resultado vêm de lib/utils/expense-groups.ts (fonte única).
 const EXCLUDED_EXPENSE_GROUPS: string[] = EXPENSE_GROUPS.filter(g => !g.inResult).map(g => g.key)
 
 /**
- * GET /api/reports/annual?year=YYYY — "Acompanhamento anual": espelho mês a mês da Visão Geral.
+ * GET /api/reports/annual?year=YYYY — "Acompanhamento anual": tabela mês a mês + cards do ano (mesmo cálculo da aba Mensal).
  * Cadeia: requireAuthUser, reports.profit (aba "Anual" do Lucro), resolveOrganizationId, enforceReportAccess (spec D-12).
  */
 export default defineEventHandler(async (event) => {
@@ -42,38 +40,19 @@ export default defineEventHandler(async (event) => {
   })
   if (monthlyError) throw createError({ statusCode: 500, statusMessage: 'Erro ao calcular o acompanhamento anual' })
 
-  // Projeção do ano = Visão Geral de 01/01 a 31/12 (mesma RPC e mesmas contas). Complementar: se falhar, vem null.
-  let projection: AnnualProjection | null = null
+  // Comissão por competência da OS, por mês (mesma regra do Mensal e da Visão Geral). Essencial: falha = erro (sem critério misto).
   const from = `${year}-01-01`
   const to = `${year}-12-31`
-  const { data: aggData, error: aggError } = await supabase.rpc('report_overview', {
-    p_organization_id: organizationId,
-    p_from: from,
-    p_to: to,
-    p_excluded_groups: EXCLUDED_EXPENSE_GROUPS
-  })
-  if (aggError) {
-    console.error('[annual] report_overview falhou:', aggError.message)
-  } else {
-    let estimatedCommissions: number | null = null
-    try {
-      const c = await computeOverviewCommissions(supabase, organizationId, from, to)
-      estimatedCommissions = roundMoney(c.pending + c.unlaunched)
-    } catch (err) {
-      console.error('[annual] comissões falharam:', err instanceof Error ? err.message : err)
-    }
-    projection = buildAnnualProjection((aggData ?? {}) as OverviewYearAggregates, estimatedCommissions)
-  }
+  const competence = await loadCommissionCompetenceRaw(supabase, organizationId, from, to, EXCLUDED_EXPENSE_GROUPS)
 
-  // Previsto do mês corrente (mesmo cálculo da aba Mensal do Lucro). Complementar: se falhar, vem null ("indisponível").
-  let currentMonthForecast: { month: number, forecast: ProfitMonthly['forecast'] } | null = null
-  if (year === Number(todayKey.slice(0, 4))) {
-    try {
-      const m = await loadProfitMonthly(supabase, organizationId, todayKey.slice(0, 7), todayKey)
-      if (m.forecast) currentMonthForecast = { month: Number(todayKey.slice(5, 7)), forecast: m.forecast }
-    } catch (err) {
-      console.error('[annual] previsto do mês corrente falhou:', err instanceof Error ? err.message : err)
-    }
+  // Cards do ano = Aba Mensal com período 01/01-31/12 (Realizado, Previsto, Projetado e Pagamentos). Complementar: falha = null.
+  const curYear = Number(todayKey.slice(0, 4))
+  const status = year < curYear ? 'realized' : year === curYear ? 'partial' : 'future'
+  let period: ProfitMonthly | null = null
+  try {
+    period = await loadProfitPeriod(supabase, organizationId, { key: String(year), from, to, status }, todayKey)
+  } catch (err) {
+    console.error('[annual] cards do ano falharam:', err instanceof Error ? err.message : err)
   }
 
   return {
@@ -83,9 +62,9 @@ export default defineEventHandler(async (event) => {
           year,
           todayKey,
           monthly: (monthlyData ?? {}) as Record<string, AnnualRpcMonth>,
-          projection
-        }),
-        currentMonthForecast
+          commissionMonthly: (competence.monthlyCommission ?? {}) as AnnualCommissionMonthly,
+          period
+        })
       }
     }
   }

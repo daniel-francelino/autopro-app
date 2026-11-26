@@ -7,6 +7,7 @@ import { parseDateRange, toNumber, roundMoney, formatDateKey, formatDayLabel, to
 import { dayKeyBRT } from '../../../lib/utils/brazil-time'
 import { EXPENSE_GROUPS, expenseGroupLabel } from '../../../lib/utils/expense-groups'
 import { computeOverviewCommissions, type OverviewCommissions } from '../../utils/report-overview-commissions'
+import { computeCommissionCompetence, loadCommissionCompetenceRaw, type CommissionCompetenceRaw } from '../../utils/report-commission-competence'
 
 const COMPLETED_STATUSES = ['completed', 'invoiced', 'delivered']
 const ESTIMATED_STATUSES = ['open', 'in_progress', 'waiting_for_part']
@@ -78,6 +79,8 @@ export default defineEventHandler(async (event) => {
   // as métricas derivadas ficam aqui para a regra de negócio não ser duplicada em SQL.
   const rangeOk = !!fromKey && !!toKey
   let agg: OverviewAggregates = EMPTY_AGGREGATES
+  // Comissão por competência da OS (mesma regra do Lucro Mensal): paga das OS concluídas no período; fora das Despesas.
+  let commissionRaw: CommissionCompetenceRaw = {}
   if (rangeOk) {
     const { data: rpcData, error } = await supabase.rpc('report_overview', {
       p_organization_id: organizationId,
@@ -87,6 +90,7 @@ export default defineEventHandler(async (event) => {
     })
     if (error) throw createError({ statusCode: 500, statusMessage: 'Erro ao calcular a visão geral' })
     agg = { ...EMPTY_AGGREGATES, ...(rpcData as Partial<OverviewAggregates> | null) }
+    commissionRaw = await loadCommissionCompetenceRaw(supabase, organizationId, fromKey, toKey, EXCLUDED_EXPENSE_GROUPS)
   }
 
   // Pagamentos das OS (RPC report_overview_payments, migration 120). Complementar: se falhar, os cards de
@@ -148,11 +152,26 @@ export default defineEventHandler(async (event) => {
       console.error('[overview] report_overview_monthly falhou:', monthlyError.message)
     } else {
       const byMonth = (monthlyData ?? {}) as Record<string, { revenue?: number, cost?: number }>
-      monthlyChart = monthKeys.map(({ key, name }) => ({
-        name,
-        revenue: roundMoney(toNumber(byMonth[key]?.revenue, 0)),
-        cost: roundMoney(toNumber(byMonth[key]?.cost, 0))
-      }))
+      // Custo do gráfico segue a mesma regra da Visão Geral: comissão no mês da conclusão da OS (ajuste diário somado por mês).
+      // Complementar como o gráfico: se o ajuste falhar, o gráfico fica vazio (nunca com critério misto).
+      let adjustByMonth: Record<string, number> | null = null
+      try {
+        const raw = await loadCommissionCompetenceRaw(supabase, organizationId, monthKeys[0]!.key, defaultTo, EXCLUDED_EXPENSE_GROUPS)
+        adjustByMonth = {}
+        for (const [day, delta] of Object.entries(computeCommissionCompetence([], raw).dailyAdjust)) {
+          const k = `${day.slice(0, 7)}-01`
+          adjustByMonth[k] = (adjustByMonth[k] ?? 0) + delta
+        }
+      } catch (err) {
+        console.error('[overview] ajuste de comissão do gráfico mensal falhou:', err instanceof Error ? err.message : err)
+      }
+      if (adjustByMonth) {
+        monthlyChart = monthKeys.map(({ key, name }) => ({
+          name,
+          revenue: roundMoney(toNumber(byMonth[key]?.revenue, 0)),
+          cost: roundMoney(toNumber(byMonth[key]?.cost, 0) + (adjustByMonth![key] ?? 0))
+        }))
+      }
     }
   }
 
@@ -160,12 +179,17 @@ export default defineEventHandler(async (event) => {
   const estimatedRevenue = toNumber(agg.estimatedRevenue, 0)
   const itemsCost = toNumber(agg.itemsCost, 0)
   const estimatedItemsCost = toNumber(agg.estimatedItemsCost, 0)
-  const paidExpenses = toNumber(agg.paidExpenses, 0)
+  const comp = computeCommissionCompetence(
+    (agg.expensesByGroup ?? []).filter(r => r.status === 'paid' && r.inResult !== false).map(r => ({ group: String(r.group ?? 'unclassified'), count: toNumber(r.count, 0), amount: toNumber(r.amount, 0) })),
+    commissionRaw
+  )
+  // Despesas pagas SEM comissões; a comissão entra à parte (paga das OS concluídas no período).
+  const paidExpenses = roundMoney(toNumber(agg.paidExpenses, 0) - comp.commissionExpensesPaid)
   const pendingExpenses = toNumber(agg.pendingExpenses, 0)
   const totalOrders = toNumber(agg.totalOrders, 0)
 
-  // Custos totais = despesas pagas + custo (peças) das OS finalizadas.
-  const totalCosts = paidExpenses + itemsCost
+  // Custos totais = despesas pagas (sem comissões) + comissões pagas das OS concluídas + custo (peças) das OS finalizadas.
+  const totalCosts = paidExpenses + comp.commissionsPaid + itemsCost
   // Custo estimado = despesas a pagar + custo (peças) das OS em andamento + comissões pendentes e a lançar.
   const estimatedCosts = pendingExpenses + estimatedItemsCost + estimatedCommissions
   const projectedCosts = totalCosts + estimatedCosts
@@ -199,7 +223,14 @@ export default defineEventHandler(async (event) => {
       amount: toNumber(r.amount, 0)
     }))
     .sort((a, b) => b.amount - a.amount || a.label.localeCompare(b.label))
-  const paidGroups = groupRows('paid')
+  // Pagas: sem o grupo sintético de comissões (a comissão tem linha própria) e sem despesas de comissão de outros grupos.
+  const paidGroups = [
+    ...groupRows('paid').filter(g => g.inResult && g.group !== 'commissions').flatMap((g) => {
+      const adj = comp.paidGroups.find(x => x.group === g.group)
+      return adj ? [{ ...g, count: adj.count, amount: adj.amount }] : []
+    }),
+    ...groupRows('paid').filter(g => !g.inResult)
+  ].sort((a, b) => b.amount - a.amount || a.label.localeCompare(b.label))
   const pendingGroups = groupRows('pending')
   const outside = (groups: typeof paidGroups) => groups.filter(g => !g.inResult)
   const sumOf = (groups: typeof paidGroups, key: 'amount' | 'count') => groups.reduce((a, g) => a + g[key], 0)
@@ -208,7 +239,9 @@ export default defineEventHandler(async (event) => {
     estimatedByStatus: statusRows(ESTIMATED_STATUSES),
     costs: {
       paidExpenses,
-      paidExpensesCount: toNumber(agg.paidExpensesCount, 0),
+      paidExpensesCount: toNumber(agg.paidExpensesCount, 0) - comp.commissionExpensesCount,
+      commissionsPaid: comp.commissionsPaid,
+      commissionsPaidCount: comp.commissionsPaidCount,
       itemsCost,
       itemsCostOrders: totalOrders,
       completedWithoutCompletionDate: toNumber(agg.completedWithoutCompletionDate, 0),
@@ -216,7 +249,8 @@ export default defineEventHandler(async (event) => {
       pendingExpensesCount: toNumber(agg.pendingExpensesCount, 0),
       estimatedItemsCost,
       estimatedItemsCostOrders: estimatedOrdersCount,
-      commissions,
+      // Pagas = das OS concluídas no período (mesma regra do Lucro Mensal), não pela data do pagamento.
+      commissions: commissions ? { ...commissions, paid: comp.commissionsPaid, paidCount: comp.commissionsPaidCount } : commissions,
       paidGroups,
       pendingGroups,
       // Fora do Resultado: só informativo (não soma em custos/lucros).
@@ -236,7 +270,7 @@ export default defineEventHandler(async (event) => {
     chartData.push({
       name: formatDayLabel(key),
       revenue: toNumber(daily[key]?.revenue, 0),
-      cost: toNumber(daily[key]?.cost, 0)
+      cost: toNumber(daily[key]?.cost, 0) + (comp.dailyAdjust[key] ?? 0)
     })
     cursor.setDate(cursor.getDate() + 1)
   }

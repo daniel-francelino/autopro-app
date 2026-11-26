@@ -42,7 +42,7 @@ export const profitHelp: HelpContent = {
           label: 'Custos (realizado)',
           icon: 'i-lucide-receipt',
           what: 'O que a oficina gastou no mês.',
-          how: 'Peças das OS finalizadas + comissões pagas + despesas pagas (por data de pagamento). Passe o mouse para ver a divisão entre os três.',
+          how: 'Peças das OS finalizadas + comissões pagas dessas OS + despesas pagas no mês (por data de pagamento, sem comissões). A comissão conta no mês em que a OS foi concluída, mesmo que seja paga depois. Passe o mouse para ver a divisão entre os três.',
           read: 'Peças e materiais, Investimento, Retirada do sócio e Dívidas e financiamentos ficam fora do custo.'
         },
         {
@@ -113,8 +113,8 @@ export const profitHelp: HelpContent = {
       images: [
         {
           src: '/help/reports/profit-anual-resumo.png',
-          alt: 'Cards de venda do ano, líquido, margem do ano contra a meta, melhor e pior mês, e projeção do ano.',
-          caption: 'Os cards de topo (realizado) e a projeção do ano logo abaixo.'
+          alt: 'Cartões do ano: realizado, previsto, projetado e pagamentos.',
+          caption: 'Os cartões do ano, iguais aos da aba Mensal.'
         },
         {
           src: '/help/reports/profit-anual-tabela.png',
@@ -124,27 +124,17 @@ export const profitHelp: HelpContent = {
       ],
       metrics: [
         {
-          label: 'Venda do ano e Líquido do ano',
+          label: 'Cartões do ano',
           icon: 'i-lucide-wallet',
-          what: 'Soma da venda e do lucro dos meses já realizados (inclui o mês atual parcial; meses futuros não somam).',
-          how: 'Líquido = Venda − Custo das OS − Comissões pagas − Despesas pagas.'
+          what: 'Os mesmos cartões da aba Mensal, somando o ano inteiro: Realizado, Previsto, Projetado e Pagamentos.',
+          how: 'Líquido = Venda − Peças − Comissões pagas das OS concluídas − Despesas pagas (sem comissões). O mês atual entra parcial; meses futuros não somam.',
+          read: 'A comissão conta no mês em que a OS foi concluída, mesmo que seja paga depois.'
         },
         {
           label: 'Margem do ano vs meta',
           icon: 'i-lucide-percent',
           what: 'Quanto da venda do ano virou lucro, comparado à meta.',
           how: 'Soma do líquido ÷ soma da venda (não é a média das margens mensais).'
-        },
-        {
-          label: 'Melhor / pior mês',
-          icon: 'i-lucide-medal',
-          what: 'Meses com maior e menor margem entre os meses fechados com venda. O mês parcial não entra.'
-        },
-        {
-          label: 'Projeção do ano',
-          icon: 'i-lucide-telescope',
-          what: 'Estimativa do ano inteiro: realizado + OS em andamento + despesas pendentes.',
-          read: 'Não é previsão mês a mês. Não há projeção para meses futuros na tabela.'
         },
         {
           label: 'Colunas da tabela',
@@ -156,7 +146,7 @@ export const profitHelp: HelpContent = {
         {
           label: 'Gráficos do ano',
           icon: 'i-lucide-bar-chart-2',
-          what: 'Venda x custos por mês com margem contra a meta; custos empilhados (peças, comissões e despesas) por mês; cascata do ano; margem do ano contra a meta.',
+          what: 'Venda x custos por mês com margem contra a meta, e a margem do ano contra a meta.',
           read: 'Meses futuros não aparecem nos gráficos.'
         }
       ]

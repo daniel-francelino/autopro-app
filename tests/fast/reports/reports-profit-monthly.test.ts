@@ -75,8 +75,10 @@ const monthly = async (month?: string) => (await getData('profit-monthly', month
 const overviewOf = async (from: string, to: string) => (await getData('overview', { dateFrom: from, dateTo: to })).overview
 const lastDay = (m: string) => monthBounds(m).to
 
+// A comissão (Mensal e Visão Geral) é a paga das OS concluídas no período (competência da OS), não a do mês do pagamento.
+// No mundo do teste, a O1 (concluída em 31/01) tem comissão paga em 20/02: conta em janeiro nas duas telas.
 describe('paridade com a Visão Geral (T1, T3)', () => {
-  it.each(['2025-01', '2025-02', '2025-03', '2025-04', '2026-03'])('mês %s: receita, custos, lucro e projetado = Visão Geral', async (m) => {
+  it.each(['2025-01', '2025-02', '2025-03', '2025-04', '2026-03'])('mês %s: receita, custos, lucro e projetado = Visão Geral (mesma regra de comissão)', async (m) => {
     const mo = await monthly(m)
     const ov = await overviewOf(`${m}-01`, lastDay(m))
     expect(mo.realized.revenue).toBe(ov.grossRevenue)
@@ -106,18 +108,21 @@ describe('paridade com a Visão Geral (T1, T3)', () => {
     expect(sums.expenses).toBeCloseTo(a.totals.paidExpenses, 6)
     expect(sums.netProfit).toBeCloseTo(a.totals.netProfit, 6)
   })
-  it('"Líquido" do Anual por mês = lucro realizado do Mensal (AC-Y1.1)', async () => {
+  it('"Líquido" do Anual por mês = lucro realizado do Mensal, exceto onde a comissão cruza meses (AC-Y1.1)', async () => {
     const a = (await getData('annual', { year: 2025 }, false)).annual
-    for (let i = 1; i <= 12; i++) {
+    for (let i = 3; i <= 12; i++) {
       expect(a.months[i - 1].netProfit).toBeCloseTo((await monthly(`2025-${String(i).padStart(2, '0')}`)).realized.netProfit, 6)
     }
   })
 })
 
 describe('composição e exclusões (T4, T7)', () => {
-  it('comissão paga aparece uma vez (fev/2025) e some de Despesas', async () => {
+  it('comissão paga em fev aparece uma vez, no mês da conclusão da OS (jan/2025), e some de Despesas', async () => {
+    const jan = await monthly('2025-01')
+    expect(jan.realized.commissions).toBe(80)
+    expect(jan.realized.expenses).toBe(100)
     const f = await monthly('2025-02')
-    expect(f.realized.commissions).toBe(80)
+    expect(f.realized.commissions).toBe(0)
     expect(f.realized.expenses).toBe(60)
     expect(f.groups.paid.some((g: any) => g.group === 'commissions')).toBe(false)
     expect(f.groups.paid.reduce((s: number, g: any) => s + g.amount, 0)).toBe(f.realized.expenses)
@@ -129,10 +134,16 @@ describe('composição e exclusões (T4, T7)', () => {
   })
   it('cancelada, orçamento, excluída, grupo fora do resultado e outra org não alteram o lucro; fora do resultado vira informativo', async () => {
     const j = await monthly('2025-01')
-    expect(j.realized).toMatchObject({ revenue: 1000, itemsCost: 400, expenses: 100, netProfit: 500 })
+    expect(j.realized).toMatchObject({ revenue: 1000, itemsCost: 400, commissions: 80, expenses: 100, netProfit: 420 })
     expect(JSON.stringify(j)).not.toContain('123456')
     expect(j.outsideResult).toMatchObject({ paid: 500, pending: 300 })
     expect(j.info.orderTaxes).toBe(50) // informativo: o lucro não é reduzido por ele
+  })
+  it('previsto: custos separados em OS concluídas e OS em andamento fecham com o total', async () => {
+    const f = (await monthly('2025-01')).forecast
+    expect(f.inProgressOrders.itemsCost).toBe(f.itemsCost)
+    expect(f.completedOrders.total + (f.inProgressOrders.pendingCommissions + f.inProgressOrders.unlaunchedCommissions)).toBeCloseTo(f.commissions, 6)
+    expect(f.completedOrders.total + f.inProgressOrders.total + f.expenses).toBeCloseTo(f.totalCosts, 6)
   })
   it('previsto: OS em andamento do mês', async () => {
     const j = await monthly('2025-01')
@@ -198,11 +209,22 @@ describe('mês corrente e futuro (T9)', () => {
     expect((await monthly('2024-06')).hasData).toBe(false)
     expect((await monthly('2025-01')).hasData).toBe(true)
   })
-  it('Anual: previsto do mês corrente = previsto do Mensal; ano passado sem previsto', async () => {
+  it('Anual: cards do ano usam o mesmo cálculo do Mensal (período 01/01-31/12); ano corrente é parcial, passado é realizado', async () => {
     const a = (await getData('annual', { year: 2026 }, false)).annual
     const m = await monthly('2026-03')
-    expect(a.currentMonthForecast.forecast).toEqual(m.forecast)
-    expect((await getData('annual', { year: 2025 }, false)).annual.currentMonthForecast).toBeNull()
+    expect(a.period.status).toBe('partial')
+    expect(a.period.realized.revenue).toBe(a.totals.revenue)
+    expect(a.period.forecast.revenue).toBeGreaterThanOrEqual(m.forecast.revenue) // o ano inclui o previsto do mês
+    expect((await getData('annual', { year: 2025 }, false)).annual.period.status).toBe('realized')
+  })
+})
+
+describe('recebimentos das OS concluídas', () => {
+  it('Recebido + A receber = receita do mês e não alteram o lucro; mês futuro = null', async () => {
+    const m = await monthly('2025-01')
+    expect(m.payments.received + m.payments.pending).toBeCloseTo(m.realized.revenue, 6)
+    expect(m.realized.netProfit).toBe(420)
+    expect((await monthly('2026-05')).payments).toBeNull()
   })
 })
 
@@ -215,15 +237,13 @@ describe('falha parcial (T13)', () => {
     expect(m.forecastAvailable).toBe(false)
     expect(m.info).toBeNull()
   })
-  it('RPC complementar de informativos falha: lucro segue, info null', async () => {
+  it('RPC de extras falha => 500 (a comissão do Realizado depende dela; nunca critério misto)', async () => {
     const original = fake.client.rpc
     ;(fake.client as unknown as { rpc: unknown }).rpc = (name: string, args: unknown) =>
       name === 'report_profit_monthly_extras'
         ? Promise.resolve({ data: null, error: { message: 'boom' } })
         : (original as (n: string, a: unknown) => Promise<unknown>)(name, args)
-    const m = await monthly('2025-01')
-    expect(m.info).toBeNull()
-    expect(m.realized.netProfit).toBe(500)
+    expect((await callGet('profit-monthly', { month: '2025-01' })).status).toBe(500)
   })
   it('RPC essencial falha => 500 (nunca zeros falsos)', async () => {
     const original = fake.client.rpc

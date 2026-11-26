@@ -76,6 +76,9 @@ export interface CompletionSummary {
   ordersLaunched: number
   ordersUnlaunched: number
   launchedTotal: number
+  /** Do lançado nas OS do período: já pago e ainda pendente de pagamento (paid + pending = launchedTotal). */
+  launchedPaid: number
+  launchedPending: number
   unlaunched: { total: number, orders: number, releasableNow: number, awaitingReceipt: number }
   estimate: CommissionEstimate
 }
@@ -183,9 +186,11 @@ export function summarizeCompletionRows(rows: UnlaunchedRow[]): CompletionSummar
   const fold = foldUnlaunchedRows(rows)
   const orderIds = new Set(rows.map(r => r.orderId))
   let launchedTotal = 0
+  let launchedPending = 0
   let ordersLaunched = 0
   for (const r of rows) {
     launchedTotal += r.launched
+    launchedPending += r.launchedPending
     if (r.launched > 0) ordersLaunched += 1
   }
   return {
@@ -193,6 +198,8 @@ export function summarizeCompletionRows(rows: UnlaunchedRow[]): CompletionSummar
     ordersLaunched,
     ordersUnlaunched: fold.completed.orders,
     launchedTotal: roundMoney(launchedTotal),
+    launchedPaid: roundMoney(launchedTotal - launchedPending),
+    launchedPending: roundMoney(launchedPending),
     unlaunched: {
       total: fold.completed.total,
       orders: fold.completed.orders,
@@ -274,6 +281,7 @@ export async function buildCommissionCompletionReport(
   const allRows = await computeUnlaunchedRows(supabase, organizationId, {
     orders,
     launched: base.launched,
+    launchedPending: base.launchedPending,
     orderStates: base.orderStates,
     activeEmployeeIds: new Set(employees.map(e => String(e.id)))
   })

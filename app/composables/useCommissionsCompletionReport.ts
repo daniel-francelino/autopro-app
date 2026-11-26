@@ -24,6 +24,8 @@ export interface CompletionReportSummary {
   ordersLaunched: number
   ordersUnlaunched: number
   launchedTotal: number
+  launchedPaid: number
+  launchedPending: number
   unlaunched: { total: number, orders: number, releasableNow: number, awaitingReceipt: number }
   estimate: CommissionEstimateData
 }
@@ -54,6 +56,8 @@ export const EMPTY_COMPLETION_SUMMARY: CompletionReportSummary = {
   ordersLaunched: 0,
   ordersUnlaunched: 0,
   launchedTotal: 0,
+  launchedPaid: 0,
+  launchedPending: 0,
   unlaunched: { total: 0, orders: 0, releasableNow: 0, awaitingReceipt: 0 },
   estimate: EMPTY_COMMISSION_ESTIMATE
 }

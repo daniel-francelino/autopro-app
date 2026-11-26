@@ -402,12 +402,12 @@ describe('DF-19: front (estático; sem browser)', () => {
   const filters = () => read('app/components/reports/commissions/CommissionsFilters.vue')
   const stats = () => read('app/components/reports/commissions/CommissionsStats.vue')
 
-  it('página tem abas UTabs variant="link" ligadas a `view` (useReportQueryParam("view", "payment"))', () => {
+  it('página tem abas UTabs variant="link" ligadas a `view` (useReportQueryParam("view", "completion"))', () => {
     const src = page()
-    // 3º argumento: { persist: false } — a aba padrão é sempre "Por pagamento" (não lembra a última escolha).
-    expect(src).toMatch(/useReportQueryParam(<string>)?\('view', 'payment', \{ persist: false \}\)/)
+    // 3º argumento: { persist: false } — a aba padrão é sempre "Por conclusão da OS" (não lembra a última escolha).
+    expect(src).toMatch(/useReportQueryParam(<string>)?\('view', 'completion', \{ persist: false \}\)/)
     expect(src).toMatch(/<UTabs[\s\S]*?v-model="view"[\s\S]*?variant="link"/)
-    expect([...src.matchAll(/value: '(payment|completion|custom)' as const/g)].map(m => m[1])).toEqual(['payment', 'completion', 'custom'])
+    expect([...src.matchAll(/value: '(payment|completion|custom)' as const/g)].map(m => m[1])).toEqual(['completion', 'payment', 'custom'])
     expect(src).toContain('Por pagamento')
     expect(src).toContain('Por conclusão da OS')
     expect(src).toContain('Personalizado')

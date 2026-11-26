@@ -46,17 +46,17 @@ const canExport = computed(() => can(ActionCode.REPORTS_COMMISSIONS))
 
 const { dateFrom, dateTo, selectedEmployees } = useReportDateRange()
 
-// Visão do relatório: 'payment' (padrão) ou 'completion' (Por conclusão da OS). Valor inválido cai em 'payment'.
+// Visão do relatório: 'completion' (Por conclusão da OS, padrão) ou 'payment'. Valor inválido cai em 'payment'.
 // persist: false — não lembra a última aba no localStorage (a chave 'view' também é usada por outros relatórios);
-// ao abrir o relatório a aba é sempre "Por pagamento", salvo link com ?view=completion.
-const viewParam = useReportQueryParam<string>('view', 'payment', { persist: false })
+// ao abrir o relatório a aba é sempre "Por conclusão da OS", salvo link com ?view=payment.
+const viewParam = useReportQueryParam<string>('view', 'completion', { persist: false })
 const view = computed<CommissionView>({
   get: () => normalizeCommissionView(viewParam.value),
   set: (value) => { viewParam.value = normalizeCommissionView(value) }
 })
 const viewItems = [
-  { label: 'Por pagamento', value: 'payment' as const, icon: 'i-lucide-credit-card' },
   { label: 'Por conclusão da OS', value: 'completion' as const, icon: 'i-lucide-clipboard-check' },
+  { label: 'Por pagamento', value: 'payment' as const, icon: 'i-lucide-credit-card' },
   { label: 'Personalizado', value: 'custom' as const, icon: 'i-lucide-sliders-horizontal' }
 ]
 

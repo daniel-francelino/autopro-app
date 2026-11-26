@@ -104,6 +104,8 @@ export interface UnlaunchedInput {
   orders: CommissionOrderRow[]
   /** Já lançado (pago + pendente) por `${orderId}|${employeeId}`; vem de report_commission_base. */
   launched: Map<string, number>
+  /** Parte do lançado que está PENDENTE de pagamento (mesma chave). Ausente = 0. */
+  launchedPending?: Map<string, number>
   /** Estado de liberação por OS (modo/recebido/plano), de report_commission_base. */
   orderStates?: Map<string, CommissionOrderState>
   activeEmployeeIds: Set<string>
@@ -119,6 +121,8 @@ export interface UnlaunchedRow {
   entitled: number
   /** Já lançado (pago + pendente). */
   launched: number
+  /** Parte do lançado ainda pendente de pagamento (launched - launchedPending = já pago). */
+  launchedPending: number
   /** max(0, direito - lançado). */
   remaining: number
   /** Parte do restante que o modo da OS já permite lançar agora. */
@@ -193,17 +197,19 @@ export async function computeUnlaunchedRows(
       if (employeeFilter && !employeeFilter.has(ent.employeeId)) continue
       seen.add(ent.employeeId)
       const already = launched.get(`${order.id}|${ent.employeeId}`) ?? 0
+      const alreadyPending = input.launchedPending?.get(`${order.id}|${ent.employeeId}`) ?? 0
       const remaining = Math.max(0, ent.totalAmount - already)
       // Liberável agora = o que o modo da OS já permite (total x razão) menos o já lançado; o resto aguarda recebimento.
       const releasable = Math.min(remaining, Math.max(0, roundMoney(Math.min(ent.totalAmount, ent.totalAmount * ratio)) - already))
-      rows.push({ order, orderId: String(order.id), employeeId: ent.employeeId, entitled: ent.totalAmount, launched: already, remaining, releasable, finished, releaseMode, hasEntitlement: true })
+      rows.push({ order, orderId: String(order.id), employeeId: ent.employeeId, entitled: ent.totalAmount, launched: already, launchedPending: alreadyPending, remaining, releasable, finished, releaseMode, hasEntitlement: true })
     }
     for (const employeeId of launchedByOrder.get(String(order.id)) ?? []) {
       if (seen.has(employeeId)) continue
       if (employeeFilter && !employeeFilter.has(employeeId)) continue
       const already = launched.get(`${order.id}|${employeeId}`) ?? 0
+      const alreadyPending = input.launchedPending?.get(`${order.id}|${employeeId}`) ?? 0
       if (already <= 0) continue
-      rows.push({ order, orderId: String(order.id), employeeId, entitled: 0, launched: already, remaining: 0, releasable: 0, finished, releaseMode, hasEntitlement: false })
+      rows.push({ order, orderId: String(order.id), employeeId, entitled: 0, launched: already, launchedPending: alreadyPending, remaining: 0, releasable: 0, finished, releaseMode, hasEntitlement: false })
     }
   }
   return rows
@@ -266,6 +272,7 @@ export interface OverviewCommissionBase {
   pendingCount: number
   orderIds: string[]
   launched: Map<string, number>
+  launchedPending: Map<string, number>
   orderStates: Map<string, CommissionOrderState>
 }
 
@@ -291,10 +298,14 @@ export async function loadCommissionBase(
     pendingCount?: number
     orderIds?: string[]
     orderStates?: { orderId: string, mode: string | null, total: number, received: number, hasPlan: boolean }[]
-    launched?: { orderId: string, employeeId: string, amount: number }[]
+    launched?: { orderId: string, employeeId: string, amount: number, pending?: number }[]
   }
   const launched = new Map<string, number>()
-  for (const l of d.launched ?? []) launched.set(`${l.orderId}|${l.employeeId}`, toNumber(l.amount, 0))
+  const launchedPending = new Map<string, number>()
+  for (const l of d.launched ?? []) {
+    launched.set(`${l.orderId}|${l.employeeId}`, toNumber(l.amount, 0))
+    launchedPending.set(`${l.orderId}|${l.employeeId}`, toNumber(l.pending, 0))
+  }
   const orderStates = new Map<string, CommissionOrderState>()
   for (const o of d.orderStates ?? []) {
     orderStates.set(String(o.orderId), { mode: o.mode, total: toNumber(o.total, 0), received: toNumber(o.received, 0), hasPlan: !!o.hasPlan })
@@ -306,6 +317,7 @@ export async function loadCommissionBase(
     pendingCount: toNumber(d.pendingCount, 0),
     orderIds: (d.orderIds ?? []).map(String),
     launched,
+    launchedPending,
     orderStates
   }
 }
@@ -479,4 +491,35 @@ export async function computeCommissionsForecastByDue(
     activeEmployeeIds: new Set(employees.map(e => String(e.id)))
   })
   return { pending: roundMoney(pending), pendingCount, unlaunched: u.unlaunched, unlaunchedOrders: u.unlaunchedOrders }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Previsto de comissões da aba Mensal do Lucro, por TIPO de OS (competência da OS, não vigência):
+//   - OS concluídas no período (conclusão): pendentes (já lançadas) + a lançar (direito ainda não lançado).
+//   - OS em andamento com entrada no período: pendentes + a lançar (estimativa).
+// ---------------------------------------------------------------------------------------------------------------
+
+const IN_PROGRESS_STATUSES = ['open', 'in_progress', 'waiting_for_part']
+
+export interface ForecastCommissionsByKind {
+  completed: { pending: number, unlaunched: number }
+  inProgress: { pending: number, unlaunched: number }
+}
+
+export async function computeCommissionsForecastByOrderKind(
+  supabase: SupabaseClient,
+  organizationId: string,
+  fromKey: string,
+  toKey: string
+): Promise<ForecastCommissionsByKind> {
+  const employees = await fetchAllOrganizationRows<{ id: string }>(supabase, { table: 'employees', organizationId, columns: 'id', nullColumns: ['deleted_at'] })
+  const activeEmployeeIds = new Set(employees.map(e => String(e.id)))
+  const one = async (statuses: string[]) => {
+    const base = await loadCommissionBase(supabase, organizationId, fromKey, toKey, statuses)
+    const orders = await fetchCommissionOrdersByIds(supabase, organizationId, base.orderIds)
+    const u = await computeUnlaunchedCommissions(supabase, organizationId, { orders, launched: base.launched, orderStates: base.orderStates, activeEmployeeIds })
+    return { pending: base.pending, unlaunched: roundMoney(u.unlaunched) }
+  }
+  const [completed, inProgress] = await Promise.all([one(FINISHED_STATUSES), one(IN_PROGRESS_STATUSES)])
+  return { completed, inProgress }
 }

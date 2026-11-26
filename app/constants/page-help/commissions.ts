@@ -139,10 +139,10 @@ export const commissionsHelp: HelpContent = {
       ],
       metrics: [
         {
-          label: 'Total lançado e Com comissão lançada',
+          label: 'Total lançado',
           icon: 'i-lucide-circle-check',
           what: 'Soma do que já foi lançado (pago + pendente) nas OS do período, e quantas combinações OS × funcionário têm lançamento.',
-          read: 'Clique em "Com comissão lançada" para filtrar a lista.'
+          read: 'Clique em "Total lançado" para filtrar a lista só com OS que têm comissão lançada.'
         },
         {
           label: 'Sem comissão lançada',

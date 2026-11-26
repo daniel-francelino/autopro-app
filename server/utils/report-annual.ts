@@ -1,8 +1,9 @@
 // Relatório "Acompanhamento anual" (docs/product/annual-report-spec.md): cálculo puro, sem acesso a banco.
-// Entrada: linhas mensais da RPC report_annual_monthly (migration 128) + agregados do ano de report_overview (117).
-// Não cria regra financeira nova: é o espelho mês a mês da Visão Geral (mesmos critérios, paridade exata).
+// Entrada: linhas mensais da RPC report_annual_monthly (migration 128) + quebra de comissão por competência (migration 132);
+// os cards do ano vêm do mesmo cálculo do Mensal (loadProfitPeriod). Não cria regra financeira nova.
 import { createError } from 'h3'
 import { roundMoney, toNumber } from './report-helpers'
+import type { ProfitMonthly } from './report-profit-monthly'
 
 export const ANNUAL_MIN_YEAR = 2000
 export const ANNUAL_MAX_YEAR = 2100
@@ -59,26 +60,8 @@ export interface AnnualTotals {
   ordersWithoutCompletionDate: number
 }
 
-export interface AnnualProjection {
-  projectedRevenue: number
-  projectedProfit: number
-  projectedProfitMargin: number
-  pendingExpenses: number
-  /** Receita das OS em andamento (projectedRevenue = realizado + estimatedRevenue). */
-  estimatedRevenue: number
-  /** false quando as comissões pendentes/a lançar não puderam ser calculadas (projeção sem elas). */
-  commissionsIncluded: boolean
-}
-
-/** Agregados do ano devolvidos por report_overview (subconjunto usado aqui). */
-export interface OverviewYearAggregates {
-  grossRevenue?: unknown
-  estimatedRevenue?: unknown
-  itemsCost?: unknown
-  estimatedItemsCost?: unknown
-  paidExpenses?: unknown
-  pendingExpenses?: unknown
-}
+/** Comissão por competência da OS, por mês ('YYYY-MM-01'): vem de report_profit_monthly_extras (migration 132). */
+export type AnnualCommissionMonthly = Record<string, { commissionsByOrder?: unknown, commissionExpenses?: unknown }>
 
 export interface AnnualReport {
   year: number
@@ -88,7 +71,8 @@ export interface AnnualReport {
   hasData: boolean
   months: AnnualMonth[]
   totals: AnnualTotals
-  projection: AnnualProjection | null
+  /** Mesmos números do Mensal para o ano inteiro (cards). null = indisponível. */
+  period: ProfitMonthly | null
   excludedGroupsNote: string
 }
 
@@ -129,7 +113,12 @@ export function monthStatus(year: number, month: number, todayKey: string): Annu
 const monthKey = (year: number, month: number) => `${year}-${String(month).padStart(2, '0')}-01`
 
 /** Constrói os 12 meses com as fórmulas da seção 4 da spec. */
-export function buildAnnualMonths(year: number, monthly: Record<string, AnnualRpcMonth> | null | undefined, todayKey: string): AnnualMonth[] {
+export function buildAnnualMonths(
+  year: number,
+  monthly: Record<string, AnnualRpcMonth> | null | undefined,
+  todayKey: string,
+  commissionMonthly?: AnnualCommissionMonthly | null
+): AnnualMonth[] {
   const months: AnnualMonth[] = []
   let accRevenue = 0
   let accProfit = 0
@@ -145,9 +134,13 @@ export function buildAnnualMonths(year: number, monthly: Record<string, AnnualRp
     const raw = monthly?.[monthKey(year, m)] ?? {}
     const revenue = roundMoney(toNumber(raw.revenue, 0))
     const itemsCost = roundMoney(toNumber(raw.items_cost, 0))
-    const commissions = roundMoney(toNumber(raw.commissions_paid, 0))
+    // Mesma regra do Mensal e da Visão Geral: comissão = paga das OS concluídas no mês (competência da OS) e as despesas pagas
+    // excluem toda despesa de comissão. Sem a quebra de competência (cálculo puro), cai no critério antigo (mês do pagamento).
+    const comp = commissionMonthly?.[monthKey(year, m)]
+    const hasComp = commissionMonthly !== undefined && commissionMonthly !== null
+    const commissions = hasComp ? roundMoney(toNumber(comp?.commissionsByOrder, 0)) : roundMoney(toNumber(raw.commissions_paid, 0))
     // A RPC devolve as despesas pagas em Resultado INCLUINDO comissões; aqui separamos (sem dupla contagem).
-    const paidExpenses = roundMoney(toNumber(raw.paid_expenses_in_result, 0) - toNumber(raw.commissions_paid, 0))
+    const paidExpenses = roundMoney(toNumber(raw.paid_expenses_in_result, 0) - (hasComp ? toNumber(comp?.commissionExpenses, 0) : toNumber(raw.commissions_paid, 0)))
     const subtotal = roundMoney(revenue - itemsCost - commissions)
     const netProfit = roundMoney(subtotal - paidExpenses)
     accRevenue = roundMoney(accRevenue + revenue)
@@ -191,41 +184,15 @@ export function buildAnnualTotals(months: AnnualMonth[]): AnnualTotals {
   }
 }
 
-/**
- * Projeção do ano = mesmas contas da Visão Geral para 01/01-31/12 (overview.get.ts):
- *   estimatedCosts = pendingExpenses + estimatedItemsCost + (comissões pendentes + a lançar)
- *   projectedRevenue = grossRevenue + estimatedRevenue; projectedProfit = netProfit + (estimatedRevenue − estimatedCosts)
- */
-export function buildAnnualProjection(agg: OverviewYearAggregates, estimatedCommissions: number | null): AnnualProjection {
-  const grossRevenue = toNumber(agg.grossRevenue, 0)
-  const estimatedRevenue = toNumber(agg.estimatedRevenue, 0)
-  const itemsCost = toNumber(agg.itemsCost, 0)
-  const estimatedItemsCost = toNumber(agg.estimatedItemsCost, 0)
-  const paidExpenses = toNumber(agg.paidExpenses, 0)
-  const pendingExpenses = toNumber(agg.pendingExpenses, 0)
-  const totalCosts = paidExpenses + itemsCost
-  const estimatedCosts = pendingExpenses + estimatedItemsCost + (estimatedCommissions ?? 0)
-  const netProfit = grossRevenue - totalCosts
-  const projectedRevenue = grossRevenue + estimatedRevenue
-  const projectedProfit = netProfit + (estimatedRevenue - estimatedCosts)
-  return {
-    projectedRevenue,
-    projectedProfit,
-    projectedProfitMargin: projectedRevenue > 0 ? (projectedProfit / projectedRevenue) * 100 : 0,
-    pendingExpenses,
-    estimatedRevenue,
-    commissionsIncluded: estimatedCommissions !== null
-  }
-}
-
 export function buildAnnualReport(input: {
   year: number
   todayKey: string
   monthly: Record<string, AnnualRpcMonth> | null | undefined
-  projection: AnnualProjection | null
+  commissionMonthly?: AnnualCommissionMonthly | null
+  period: ProfitMonthly | null
 }): AnnualReport {
-  const { year, todayKey, monthly, projection } = input
-  const months = buildAnnualMonths(year, monthly, todayKey)
+  const { year, todayKey, monthly, period } = input
+  const months = buildAnnualMonths(year, monthly, todayKey, input.commissionMonthly)
   const totals = buildAnnualTotals(months)
   const curYear = Number(todayKey.slice(0, 4))
   const hasData = months.some(m => m.status !== 'future' && ((m.orderCount ?? 0) > 0 || (m.commissions ?? 0) !== 0 || (m.paidExpenses ?? 0) !== 0))
@@ -237,7 +204,7 @@ export function buildAnnualReport(input: {
     hasData,
     months,
     totals,
-    projection,
+    period,
     excludedGroupsNote: EXCLUDED_GROUPS_NOTE
   }
 }

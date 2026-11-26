@@ -1,28 +1,6 @@
 <script setup lang="ts">
 // Aba "Mensal" do Lucro (docs/product/profit-report-spec.md). Mesma definição de lucro da Visão Geral com período = um mês.
-type MonthStatus = 'realized' | 'partial' | 'future'
-interface GroupRow { group: string, label: string, count: number, amount: number }
-interface Monthly {
-  month: string
-  from: string
-  to: string
-  asOf: string
-  status: MonthStatus
-  hasData: boolean
-  realized: null | { revenue: number, itemsCost: number, commissions: number, expenses: number, totalCosts: number, netProfit: number, margin: number | null, orderCount: number }
-  forecast: null | { revenue: number, itemsCost: number, commissions: number, expenses: number, totalCosts: number, profit: number }
-  forecastAvailable: boolean
-  projected: null | { revenue: number, totalCosts: number, profit: number, margin: number | null }
-  groups: { paid: GroupRow[], pending: GroupRow[] }
-  outsideResult: { paid: number, paidCount: number, pending: number, pendingCount: number, groups: Array<GroupRow & { status: 'paid' | 'pending' }> }
-  daily: Array<{ day: string, revenue: number, cost: number, accRevenue: number, accCost: number }>
-  info: null | {
-    orderTaxes: number
-    previousPendingExpenses: { count: number, amount: number }
-    previousOpenOrders: { count: number, amount: number }
-  }
-  legacy: { ordersWithoutCompletionDate: number, paidWithoutPaymentDate: number }
-}
+import type { Monthly } from '~/types/profit-period'
 
 const props = defineProps<{ month: string, target: number, invalidMonth?: boolean }>()
 const target = computed(() => props.target)
@@ -49,97 +27,10 @@ function monthTitle(m: string) {
 }
 const EMPTY = '—'
 const brl = (v: number | null | undefined) => v === null || v === undefined ? EMPTY : v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
-const pct = (v: number | null | undefined) => v === null || v === undefined ? EMPTY : `${v.toFixed(1).replace('.', ',')}%`
 const dayLabel = (key?: string) => key ? `${key.slice(8, 10)}/${key.slice(5, 7)}` : ''
 
 const isPartial = computed(() => monthly.value?.status === 'partial')
 const isFuture = computed(() => monthly.value?.status === 'future')
-
-// KPIs agrupados como na Visão Geral: cada grupo é uma seção com cartões; o detalhe abre em popover.
-const canHover = useMediaQuery('(hover: hover)')
-interface KpiDetail { label: string, value: string }
-interface Kpi { key: string, label: string, value: string, color: string, icon: string, hint: string, sub?: string, details: KpiDetail[] }
-interface KpiGroup { key: string, title: string, icon: string, iconColor: string, note?: string, items: Kpi[] }
-const profitColor = (v: number | null | undefined) => v === null || v === undefined ? '' : v < 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'
-
-const kpiGroups = computed<KpiGroup[]>(() => {
-  const m = monthly.value
-  if (!m || !m.hasData) return []
-  const r = m.realized
-  const f = m.forecast
-  const p = m.projected
-  const groups: KpiGroup[] = []
-
-  if (r) {
-    groups.push({
-      key: 'realized',
-      title: 'Realizado',
-      icon: 'i-lucide-circle-check',
-      iconColor: 'text-success',
-      note: isPartial.value ? `Parcial até ${dayLabel(m.asOf)}: despesas do mês podem ainda não estar pagas.` : undefined,
-      items: [
-        { key: 'r-revenue', label: 'Receita', value: brl(r.revenue), color: 'text-primary', icon: 'i-lucide-banknote', sub: `${r.orderCount} OS concluídas`, hint: 'OS concluídas, faturadas ou entregues no mês, por data de conclusão. Não é recebimento em caixa.', details: [] },
-        {
-          key: 'r-costs',
-          label: 'Custos',
-          value: brl(r.totalCosts),
-          color: 'text-orange-500',
-          icon: 'i-lucide-receipt',
-          hint: 'Peças das OS + comissões pagas + despesas pagas no mês (data de pagamento). Exclui grupos fora do resultado.',
-          details: [
-            { label: 'Peças das OS', value: brl(r.itemsCost) },
-            { label: 'Comissões pagas', value: brl(r.commissions) },
-            { label: 'Despesas pagas', value: brl(r.expenses) }
-          ]
-        },
-        { key: 'r-profit', label: 'Lucro realizado', value: brl(r.netProfit), color: profitColor(r.netProfit), icon: 'i-lucide-trophy', hint: 'Receita menos peças, comissões e despesas. Igual ao Lucro da Visão Geral do mesmo mês. Não inclui orçamentos, OS canceladas nem grupos fora do resultado.', details: [] },
-        { key: 'r-margin', label: 'Margem realizada', value: pct(r.margin), color: profitColor(r.margin), icon: 'i-lucide-percent', hint: 'Lucro ÷ receita. Aparece "—" quando não há receita no mês.', details: [] }
-      ]
-    })
-  }
-
-  groups.push({
-    key: 'forecast',
-    title: isFuture.value ? 'Previsto (lançado)' : 'Previsto',
-    icon: 'i-lucide-calendar-clock',
-    iconColor: 'text-warning',
-    items: f
-      ? [
-          { key: 'f-revenue', label: 'Receita (OS em andamento)', value: brl(f.revenue), color: 'text-primary', icon: 'i-lucide-banknote', hint: 'OS em andamento do mês. Estimativa; não é recebimento.', details: [] },
-          {
-            key: 'f-costs',
-            label: 'Custos previstos',
-            value: brl(f.totalCosts),
-            color: 'text-orange-500',
-            icon: 'i-lucide-receipt',
-            hint: 'Peças das OS em andamento + comissões pendentes e a lançar + despesas a pagar com vencimento no mês.',
-            details: [
-              { label: 'Peças das OS', value: brl(f.itemsCost) },
-              { label: 'Comissões previstas', value: brl(f.commissions) },
-              { label: 'Despesas a pagar', value: brl(f.expenses) }
-            ]
-          },
-          { key: 'f-profit', label: 'Lucro previsto', value: brl(f.profit), color: profitColor(f.profit), icon: 'i-lucide-trophy', hint: 'Receita prevista menos custos previstos.', details: [] }
-        ]
-      : [{ key: 'f-na', label: 'Previsto', value: 'Indisponível', color: 'text-muted', icon: 'i-lucide-triangle-alert', hint: 'As comissões previstas não puderam ser calculadas. Use "Tentar novamente" acima. O realizado não é afetado.', details: [] }]
-  })
-
-  if (p) {
-    groups.push({
-      key: 'projected',
-      title: 'Projetado (realizado + previsto)',
-      icon: 'i-lucide-telescope',
-      iconColor: 'text-primary',
-      items: [
-        { key: 'p-revenue', label: 'Receita', value: brl(p.revenue), color: 'text-primary', icon: 'i-lucide-banknote', hint: 'Receita realizada + receita prevista.', details: [] },
-        { key: 'p-costs', label: 'Custos', value: brl(p.totalCosts), color: 'text-orange-500', icon: 'i-lucide-receipt', hint: 'Custos realizados + custos previstos.', details: [] },
-        { key: 'p-profit', label: 'Lucro projetado', value: brl(p.profit), color: profitColor(p.profit), icon: 'i-lucide-trophy', hint: 'Estimativa de fechamento do mês: lucro realizado + lucro previsto.', details: [] },
-        { key: 'p-margin', label: 'Margem projetada', value: pct(p.margin), color: profitColor(p.margin), icon: 'i-lucide-percent', hint: 'Lucro projetado ÷ receita projetada.', details: [] }
-      ]
-    })
-  }
-  return groups
-})
 
 // Pagas + a pagar por grupo. Resultado: grupos que debitam do lucro, sem comissões (soma = E + E_p, AC-M3.2).
 type GroupLine = { group: string, label: string, paid: number, pending: number }
@@ -227,72 +118,7 @@ const outsideTable = computed(() => {
         description="Realizado indisponível. O previsto mostra só o que já foi lançado (não é projeção)."
       />
 
-      <!-- KPIs: Realizado / Previsto / Projetado (mesmo padrão da Visão Geral) -->
-      <section
-        v-for="group in kpiGroups"
-        :key="group.key"
-        class="space-y-2"
-      >
-        <div class="flex items-center gap-2 text-muted">
-          <UIcon :name="group.icon" class="size-4 shrink-0" :class="group.iconColor" />
-          <h2 class="text-xs font-semibold uppercase tracking-wide">
-            {{ group.title }}
-          </h2>
-        </div>
-        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <UPopover
-            v-for="kpi in group.items"
-            :key="kpi.key"
-            :mode="canHover ? 'hover' : 'click'"
-            :open-delay="150"
-            :content="{ side: 'bottom' }"
-            :ui="{ content: 'max-w-sm' }"
-          >
-            <UCard tabindex="0" class="cursor-help">
-              <div class="flex items-center gap-3">
-                <div class="size-9 rounded-xl flex items-center justify-center bg-elevated shrink-0">
-                  <UIcon :name="kpi.icon" class="size-5" :class="kpi.color" />
-                </div>
-                <div class="min-w-0">
-                  <p class="text-base font-bold leading-tight tabular-nums" :class="kpi.color">
-                    {{ kpi.value }}
-                  </p>
-                  <p class="text-xs font-medium leading-tight">
-                    {{ kpi.label }}
-                  </p>
-                  <p v-if="kpi.sub" class="text-[11px] text-muted leading-tight line-clamp-2">
-                    {{ kpi.sub }}
-                  </p>
-                </div>
-              </div>
-            </UCard>
-
-            <template #content>
-              <div class="p-3 space-y-2 text-sm">
-                <p class="font-semibold">
-                  {{ kpi.label }}
-                </p>
-                <ul v-if="kpi.details.length" class="divide-y divide-default">
-                  <li
-                    v-for="d in kpi.details"
-                    :key="d.label"
-                    class="flex items-baseline justify-between gap-4 py-1"
-                  >
-                    <span>{{ d.label }}</span>
-                    <span class="font-medium tabular-nums">{{ d.value }}</span>
-                  </li>
-                </ul>
-                <p class="text-xs text-muted">
-                  {{ kpi.hint }}
-                </p>
-              </div>
-            </template>
-          </UPopover>
-        </div>
-        <p v-if="group.note" class="text-xs text-muted">
-          {{ group.note }}
-        </p>
-      </section>
+      <ReportsProfitKpiGroups v-if="monthly.hasData" :monthly="monthly" />
 
       <!-- Margem vs meta (bullet) -->
       <UCard v-if="monthly.hasData">

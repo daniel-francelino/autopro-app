@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { Monthly } from '~/types/profit-period'
+
 type MonthStatus = 'realized' | 'partial' | 'future'
 interface AnnualMonth {
   month: number
@@ -27,14 +29,6 @@ interface AnnualTotals {
   profitMargin: number | null
   ordersWithoutCompletionDate: number
 }
-interface AnnualProjection {
-  projectedRevenue: number
-  projectedProfit: number
-  projectedProfitMargin: number
-  pendingExpenses: number
-  estimatedRevenue: number
-  commissionsIncluded: boolean
-}
 interface AnnualReport {
   year: number
   asOf: string
@@ -43,9 +37,8 @@ interface AnnualReport {
   hasData: boolean
   months: AnnualMonth[]
   totals: AnnualTotals
-  projection: AnnualProjection | null
+  period: Monthly | null
   excludedGroupsNote: string
-  currentMonthForecast?: { month: number, forecast: { revenue: number, totalCosts: number, profit: number } | null } | null
 }
 
 const emit = defineEmits<{ 'open-month': [month: string] }>()
@@ -103,28 +96,6 @@ const months = computed(() => annual.value?.months ?? [])
 const currentPartial = computed(() => months.value.find(m => m.status === 'partial'))
 const isFutureYear = computed(() => months.value.length > 0 && months.value.every(m => m.status === 'future'))
 
-// Melhor e pior mês de margem entre meses realizados com venda (mês parcial fora: margem incompleta).
-const ranked = computed(() => months.value.filter(m => m.status === 'realized' && m.profitMargin !== null))
-const bestMonth = computed(() => ranked.value.reduce<AnnualMonth | null>((b, m) => (!b || m.profitMargin! > b.profitMargin! ? m : b), null))
-const worstMonth = computed(() => ranked.value.reduce<AnnualMonth | null>((w, m) => (!w || m.profitMargin! < w.profitMargin! ? m : w), null))
-
-// Custos empilhados por mês (Custo OS, Comissões, Despesas); futuros não plotados.
-const stackItems = computed(() => months.value.map(m => m.status === 'future' ? null : m.itemsCost))
-const stackCommissions = computed(() => months.value.map(m => m.status === 'future' ? null : m.commissions))
-const stackExpenses = computed(() => months.value.map(m => m.status === 'future' ? null : m.paidExpenses))
-// Cascata do ano: venda -> peças -> comissões -> despesas -> lucro (meses realizados + parcial).
-const yearSteps = computed(() => {
-  const t = annual.value?.totals
-  if (!t) return []
-  return [
-    { label: 'Venda do ano', value: t.revenue, kind: 'total' as const },
-    { label: 'Peças', value: -t.itemsCost, kind: 'delta' as const },
-    { label: 'Comissões', value: -t.commissions, kind: 'delta' as const },
-    { label: 'Despesas', value: -t.paidExpenses, kind: 'delta' as const },
-    { label: 'Lucro do ano', value: t.netProfit, kind: 'total' as const }
-  ]
-})
-const forecastCurrent = computed(() => annual.value?.currentMonthForecast ?? null)
 function openMonth(m: AnnualMonth) {
   if (m.status === 'future' || !annual.value) return
   emit('open-month', `${annual.value.year}-${String(m.month).padStart(2, '0')}`)
@@ -142,9 +113,9 @@ const columns: Col[] = [
   { key: 'orders', label: 'Nº OS', hint: 'Quantidade de OS concluídas, faturadas ou entregues no mês.' },
   { key: 'revenue', label: 'Venda total', hint: 'Faturamento por data de conclusão da OS. Não é o recebido.' },
   { key: 'itemsCost', label: 'Custo OS', hint: 'Custo de peças das OS do mês.' },
-  { key: 'commissions', label: 'Comissões', hint: 'Comissões pagas no mês do pagamento. Pendentes não entram.' },
+  { key: 'commissions', label: 'Comissões', hint: 'Comissões pagas das OS concluídas no mês, mesmo que pagas depois. Pendentes não entram.' },
   { key: 'subtotal', label: 'Subtotal', hint: 'Venda menos custo das OS e comissões pagas.' },
-  { key: 'paidExpenses', label: 'Despesas pagas', hint: 'Despesas pagas no mês, exceto comissões e grupos fora do resultado (peças, dívidas, investimento, retirada). Não é o "fixo" da planilha.' },
+  { key: 'paidExpenses', label: 'Despesas pagas', hint: 'Despesas pagas no mês, sem nenhuma despesa de comissão e sem grupos fora do resultado (peças, dívidas, investimento, retirada). Não é o "fixo" da planilha.' },
   { key: 'netProfit', label: 'Líquido', hint: 'Igual ao Lucro da Visão Geral do mesmo período (Subtotal − Despesas pagas).' },
   { key: 'margin', label: 'Margem %', hint: 'Líquido sobre venda. No mês parcial é parcial. "—" quando não há venda.' },
   { key: 'delta', label: 'Δ meta (pp)', hint: 'Margem menos a meta, em pontos percentuais. "—" se a margem for "—".' },
@@ -194,114 +165,17 @@ function monthLabel(m: AnnualMonth) {
         :title="`Nenhuma OS concluída ou despesa paga em ${annual.year}`"
       />
 
-      <!-- Cartões de topo -->
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <UTooltip text="Soma das vendas dos meses realizados (inclui o mês parcial). Meses futuros não somam.">
-          <UCard class="cursor-help" tabindex="0">
-            <p class="text-xs text-muted">
-              Venda do ano (realizado)
-            </p>
-            <p class="text-lg font-bold">
-              {{ isFutureYear ? EMPTY : brl(annual.totals.revenue) }}
-            </p>
-          </UCard>
-        </UTooltip>
-        <UTooltip text="Soma do líquido dos meses realizados. Igual ao Lucro da Visão Geral de 01/01 a 31/12 (até hoje).">
-          <UCard class="cursor-help" tabindex="0">
-            <p class="text-xs text-muted">
-              Líquido do ano
-            </p>
-            <p class="text-lg font-bold" :class="annual.totals.netProfit < 0 ? 'text-red-600 dark:text-red-400' : ''">
-              {{ isFutureYear ? EMPTY : brl(annual.totals.netProfit) }}
-            </p>
-          </UCard>
-        </UTooltip>
-        <UTooltip text="Soma do líquido ÷ soma da venda do ano (não é a média das margens mensais), comparada com a meta.">
-          <UCard class="cursor-help" tabindex="0">
-            <p class="text-xs text-muted">
-              Margem do ano vs meta ({{ target.toLocaleString('pt-BR') }}%)
-            </p>
-            <p class="text-lg font-bold">
-              {{ pct(annual.totals.profitMargin) }}
-            </p>
-            <p class="text-xs" :class="deltaView(annual.totals.profitMargin).cls">
-              {{ pp(annual.totals.profitMargin) }} {{ deltaView(annual.totals.profitMargin).label }}
-            </p>
-          </UCard>
-        </UTooltip>
-        <UTooltip text="Melhor e pior margem entre os meses realizados com venda (o mês parcial não entra).">
-          <UCard class="cursor-help" tabindex="0">
-            <p class="text-xs text-muted">
-              Melhor / pior mês (margem)
-            </p>
-            <p class="text-sm font-semibold">
-              <span v-if="bestMonth">{{ monthLabel(bestMonth) }} · {{ pct(bestMonth.profitMargin) }}</span>
-              <span v-else>{{ EMPTY }}</span>
-            </p>
-            <p class="text-sm font-semibold text-muted">
-              <span v-if="worstMonth">{{ monthLabel(worstMonth) }} · {{ pct(worstMonth.profitMargin) }}</span>
-              <span v-else>{{ EMPTY }}</span>
-            </p>
-          </UCard>
-        </UTooltip>
-      </div>
-
-      <!-- Projeção do ano (Visão Geral), separada do realizado -->
-      <UCard>
-        <template #header>
-          <div class="flex items-center gap-2">
-            <UIcon name="i-lucide-telescope" class="size-4 text-primary shrink-0" />
-            <p class="text-sm font-semibold">
-              Projeção do ano (Visão Geral)
-            </p>
-          </div>
-        </template>
-        <div v-if="annual.projection" class="space-y-2">
-          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <div>
-              <p class="text-xs text-muted">
-                Venda projetada
-              </p>
-              <p class="text-base font-bold">
-                {{ brl(annual.projection.projectedRevenue) }}
-              </p>
-            </div>
-            <div>
-              <p class="text-xs text-muted">
-                Lucro projetado
-              </p>
-              <p class="text-base font-bold">
-                {{ brl(annual.projection.projectedProfit) }}
-              </p>
-            </div>
-            <div>
-              <p class="text-xs text-muted">
-                Margem projetada
-              </p>
-              <p class="text-base font-bold">
-                {{ pct(annual.projection.projectedProfitMargin) }}
-              </p>
-            </div>
-            <div>
-              <p class="text-xs text-muted">
-                A pagar (pendente)
-              </p>
-              <p class="text-base font-bold">
-                {{ brl(annual.projection.pendingExpenses) }}
-              </p>
-            </div>
-          </div>
-          <p class="text-xs text-muted">
-            Estimativa da Visão Geral (realizado + OS em andamento + pendências). Não é previsão mensal.
-          </p>
-          <p v-if="!annual.projection.commissionsIncluded" class="text-xs text-amber-600 dark:text-amber-400">
-            Comissões pendentes e a lançar não puderam ser calculadas; a projeção as desconsidera.
-          </p>
-        </div>
-        <p v-else class="text-sm text-muted">
-          Projeção indisponível no momento. O realizado acima não é afetado.
-        </p>
-      </UCard>
+      <!-- Cartões do ano: os mesmos da aba Mensal (Realizado, Previsto, Projetado, Pagamentos), com o período = ano -->
+      <ReportsProfitKpiGroups v-if="annual.period?.hasData" :monthly="annual.period" period-word="ano" />
+      <UAlert
+        v-else-if="!annual.period"
+        color="warning"
+        variant="subtle"
+        icon="i-lucide-triangle-alert"
+        title="Cartões do ano indisponíveis."
+        description="A tabela e o gráfico abaixo não são afetados."
+        :actions="[{ label: 'Tentar novamente', color: 'warning', variant: 'outline', onClick: () => refresh() }]"
+      />
 
       <!-- Gráfico -->
       <UCard>
@@ -326,48 +200,14 @@ function monthLabel(m: AnnualMonth) {
         </p>
       </UCard>
 
-      <!-- Custos empilhados por mês + margem vs meta -->
-      <UCard>
+      <UCard v-if="plotted.some(Boolean)">
         <template #header>
-          <div class="flex items-center gap-2">
-            <UIcon name="i-lucide-chart-column-stacked" class="size-4 text-primary shrink-0" />
-            <p class="text-sm font-semibold">
-              Custos por mês e margem ({{ annual.year }})
-            </p>
-          </div>
+          <p class="text-sm font-semibold">
+            Margem do ano vs meta
+          </p>
         </template>
-        <ReportsAnnualCostsChart
-          v-if="plotted.some(Boolean)"
-          :categories="chartCategories"
-          :items-cost="stackItems"
-          :commissions="stackCommissions"
-          :expenses="stackExpenses"
-          :margin="chartMargin"
-          :target="target"
-        />
-        <p v-else class="text-sm text-muted py-6 text-center">
-          Sem meses realizados para exibir.
-        </p>
+        <ReportsProfitBullet label="Margem do ano" :margin="annual.totals.profitMargin" :target="target" />
       </UCard>
-
-      <div v-if="plotted.some(Boolean)" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <UCard>
-          <template #header>
-            <p class="text-sm font-semibold">
-              Cascata do ano
-            </p>
-          </template>
-          <ReportsProfitWaterfall :steps="yearSteps" :height="260" />
-        </UCard>
-        <UCard>
-          <template #header>
-            <p class="text-sm font-semibold">
-              Margem do ano vs meta
-            </p>
-          </template>
-          <ReportsProfitBullet label="Margem do ano" :margin="annual.totals.profitMargin" :target="target" />
-        </UCard>
-      </div>
 
       <!-- Tabela (scroll horizontal só dentro do contêiner) -->
       <UCard :ui="{ body: 'p-0 sm:p-0' }">
@@ -500,20 +340,9 @@ function monthLabel(m: AnnualMonth) {
         :title="`Parcial até ${asOfLabel(annual.asOf)}`"
         description="Despesas do mês podem ainda não estar pagas; a margem é parcial."
       />
-      <UAlert
-        v-if="currentPartial && annual.currentMonthForecast !== undefined"
-        color="neutral"
-        variant="subtle"
-        icon="i-lucide-telescope"
-        :title="`Mês corrente: Realizado + Previsto (${monthLabel(currentPartial)})`"
-        :description="forecastCurrent?.forecast
-          ? `Previsto: receita ${brl(forecastCurrent.forecast.revenue)}, custos ${brl(forecastCurrent.forecast.totalCosts)}, lucro ${brl(forecastCurrent.forecast.profit)}. Mesmo cálculo da aba Mensal.`
-          : 'Previsto indisponível no momento. O realizado não é afetado.'"
-      />
-
       <!-- Notas de definição -->
       <div class="text-xs text-muted space-y-1">
-        <p>Ano civil. Venda por data de conclusão da OS; custos e comissões por data de pagamento (mesmas definições da Visão Geral).</p>
+        <p>Ano civil. Venda e comissões por data de conclusão da OS (a comissão é a paga das OS concluídas no mês); despesas por data de pagamento, sem comissões. Mesmas definições da aba Mensal e da Visão Geral.</p>
         <p>Impostos das OS não são descontados (mesma definição da Visão Geral).</p>
         <p>{{ annual.excludedGroupsNote }}</p>
         <p v-if="annual.totals.ordersWithoutCompletionDate > 0">

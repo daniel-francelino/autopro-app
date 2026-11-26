@@ -195,6 +195,7 @@ describe('GET /api/reports/commissions-by-completion', () => {
     // Restante: O1 40 + O3 25 + O4(e1) 40 + O8 40 + O9 40 = 185; liberável: 0+0+0+20+40 = 60.
     expect(d.summary).toMatchObject({
       orders: 6, ordersLaunched: 3, ordersUnlaunched: 5, launchedTotal: 65,
+      launchedPaid: 40, launchedPending: 25, // r2 paga (40); r3 (15) e r4 (10) pendentes; a cancelada não conta
       unlaunched: { total: 185, orders: 5, releasableNow: 60, awaitingReceipt: 125 }
     })
     expect(d.truncated).toBe(false)

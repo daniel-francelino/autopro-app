@@ -15,7 +15,7 @@ installNitroGlobals()
 await installServerUtilsGlobals()
 
 const {
-  parseAnnualYear, marginPct, deltaVsTarget, monthStatus, buildAnnualMonths, buildAnnualTotals, buildAnnualProjection, DEFAULT_TARGET_MARGIN
+  parseAnnualYear, marginPct, deltaVsTarget, monthStatus, buildAnnualMonths, buildAnnualTotals, DEFAULT_TARGET_MARGIN
 } = await import('../../../server/utils/report-annual')
 
 beforeAll(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-03-25T12:00:00') }) })
@@ -81,17 +81,18 @@ describe('fórmulas por mês (spec seção 4)', () => {
   it('Subtotal = Venda − Custo OS − Comissões; Líquido = Subtotal − Despesas; Margem = Líquido ÷ Venda', async () => {
     const a = await annual(2025)
     const jan = monthOf(a, 1)
-    expect(jan).toMatchObject({ status: 'realized', orderCount: 1, revenue: 1000, itemsCost: 400, commissions: 0, paidExpenses: 100, subtotal: 600, netProfit: 500, totalCosts: 500 })
-    expect(jan.profitMargin).toBeCloseTo(50, 10)
+    // Comissão de 80 = paga das OS concluídas em janeiro (O1), mesmo paga em fevereiro.
+    expect(jan).toMatchObject({ status: 'realized', orderCount: 1, revenue: 1000, itemsCost: 400, commissions: 80, paidExpenses: 100, subtotal: 520, netProfit: 420, totalCosts: 580 })
+    expect(jan.profitMargin).toBeCloseTo(42, 10)
     const feb = monthOf(a, 2)
-    // Fev: O2 (500) + O3 legado (200); comissão paga 80 em fev (mês do pagamento); salário 60 em Despesas pagas.
-    expect(feb).toMatchObject({ orderCount: 2, revenue: 700, itemsCost: 150, commissions: 80, paidExpenses: 60, subtotal: 470, netProfit: 410, ordersWithoutCompletionDate: 1 })
-    expect(feb.profitMargin).toBeCloseTo((410 / 700) * 100, 10)
+    // Fev: O2 (500) + O3 legado (200); sem comissão de OS concluídas em fev; salário 60 em Despesas pagas (a comissão paga em fev sai das Despesas).
+    expect(feb).toMatchObject({ orderCount: 2, revenue: 700, itemsCost: 150, commissions: 0, paidExpenses: 60, subtotal: 550, netProfit: 490, ordersWithoutCompletionDate: 1 })
+    expect(feb.profitMargin).toBeCloseTo((490 / 700) * 100, 10)
   })
-  it('comissão cai no mês do pagamento (não da OS); pendente e fora do Resultado não entram', async () => {
+  it('comissão cai no mês da conclusão da OS (não do pagamento); pendente e fora do Resultado não entram', async () => {
     const a = await annual(2025)
-    expect(monthOf(a, 1).commissions).toBe(0) // OS O1 é de janeiro, comissão paga em fevereiro
-    expect(monthOf(a, 2).commissions).toBe(80) // e10 pendente (55) fora
+    expect(monthOf(a, 1).commissions).toBe(80) // OS O1 concluída em janeiro, comissão paga em fevereiro
+    expect(monthOf(a, 2).commissions).toBe(0) // e10 pendente (55) fora
     expect(monthOf(a, 1).paidExpenses).toBe(100) // e4 investimento (500) e e5 pendente (40) fora
   })
   it('legado: OS sem conclusão entra pela entrada e é contada; pagamento sem data cai no vencimento', async () => {
@@ -165,20 +166,30 @@ describe('paridade com a Visão Geral (invariantes)', () => {
       else expect(row.profitMargin).toBeNull()
     }
   })
-  it('Comissões do relatório = grupo "Comissões" das despesas pagas da Visão Geral do mês', async () => {
-    const ov = await overviewOf('2025-02-01', '2025-02-28')
-    const g = ov.breakdown.costs.paidGroups.find((x: any) => x.group === 'commissions')
-    expect((await annual(2025)).months[1].commissions).toBe(g.amount)
+  it('Comissões do relatório = comissões pagas das OS concluídas da Visão Geral do mês', async () => {
+    for (const [from, to, idx] of [['2025-01-01', '2025-01-31', 0], ['2025-02-01', '2025-02-28', 1]] as const) {
+      const ov = await overviewOf(from, to)
+      expect((await annual(2025)).months[idx].commissions).toBe(ov.breakdown.costs.commissionsPaid)
+    }
   })
-  it('projeção do ano = Visão Geral 01/01-31/12 e projectedRevenue − venda realizada = estimatedRevenue', async () => {
+  it('cards do ano (period) = Visão Geral 01/01-31/12 e = Σ da tabela', async () => {
     const a = await annual(2025)
     const ov = await overviewOf('2025-01-01', '2025-12-31')
-    expect(a.projection).toMatchObject({ projectedRevenue: ov.projectedRevenue, projectedProfit: ov.projectedProfit, pendingExpenses: ov.breakdown.costs.pendingExpenses })
-    expect(a.projection.projectedProfitMargin).toBeCloseTo(ov.projectedProfitMargin, 10)
-    expect(a.projection.projectedRevenue - a.totals.revenue).toBe(a.projection.estimatedRevenue)
-    expect(a.projection.estimatedRevenue).toBe(9999)
-    expect(a.totals.revenue).toBe(ov.grossRevenue)
+    expect(a.period).toMatchObject({ month: '2025', from: '2025-01-01', to: '2025-12-31', status: 'realized' })
+    expect(a.period.projected.revenue).toBeCloseTo(ov.projectedRevenue, 6)
+    expect(a.period.projected.profit).toBeCloseTo(ov.projectedProfit, 6)
+    expect(a.period.forecast.expenses).toBeCloseTo(ov.breakdown.costs.pendingExpenses, 6)
+    expect(a.period.forecast.revenue).toBe(9999)
+    expect(a.period.realized.revenue).toBe(a.totals.revenue)
+    expect(a.period.realized.commissions).toBe(a.totals.commissions)
+    expect(a.period.realized.expenses).toBe(a.totals.paidExpenses)
+    expect(a.period.realized.netProfit).toBeCloseTo(a.totals.netProfit, 6)
     expect(a.totals.netProfit).toBeCloseTo(ov.netProfit, 6)
+  })
+  it('a resposta não traz mais projeção nem previsto do mês corrente (agora em period)', async () => {
+    const a = await annual(2025)
+    expect(a.projection).toBeUndefined()
+    expect(a.currentMonthForecast).toBeUndefined()
   })
 })
 
@@ -231,10 +242,6 @@ describe('funções puras', () => {
     expect(deltaVsTarget(30, 35)).toBe(-5)
     expect(deltaVsTarget(40.5, 35)).toBe(5.5)
     expect(deltaVsTarget(null, 35)).toBeNull()
-  })
-  it('projeção sem comissões calculadas sinaliza commissionsIncluded=false', () => {
-    const p = buildAnnualProjection({ grossRevenue: 100, estimatedRevenue: 50, itemsCost: 10, estimatedItemsCost: 5, paidExpenses: 20, pendingExpenses: 7 }, null)
-    expect(p).toMatchObject({ projectedRevenue: 150, projectedProfit: 70 + (50 - 12), pendingExpenses: 7, commissionsIncluded: false })
   })
 })
 
