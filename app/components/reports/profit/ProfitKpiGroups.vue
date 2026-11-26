@@ -51,7 +51,7 @@ const kpiGroups = computed<KpiGroup[]>(() => {
             { label: 'Despesas pagas (sem comissões)', value: brl(r.expenses) }
           ]
         },
-        { key: 'r-profit', label: 'Lucro realizado', value: brl(r.netProfit), color: profitColor(r.netProfit), icon: 'i-lucide-trophy', hint: 'Receita menos peças, comissões e despesas. A comissão conta no mês da conclusão da OS (pode diferir da Visão Geral). Não inclui orçamentos, OS canceladas nem grupos fora do resultado.', details: [] },
+        { key: 'r-profit', label: 'Lucro realizado', value: brl(r.netProfit), color: profitColor(r.netProfit), icon: 'i-lucide-trophy', hint: 'Receita menos peças, comissões e despesas. A comissão conta no mês da conclusão da OS (igual à Visão Geral). Não inclui orçamentos, OS canceladas nem grupos fora do resultado.', details: [] },
         { key: 'r-margin', label: 'Margem realizada', value: pct(r.margin), color: profitColor(r.margin), icon: 'i-lucide-percent', hint: 'Lucro ÷ receita. Aparece "—" quando não há receita no mês.', details: [] }
       ]
     })
@@ -111,7 +111,6 @@ const kpiGroups = computed<KpiGroup[]>(() => {
       title: 'Pagamentos (OS concluídas no mês)',
       icon: 'i-lucide-hand-coins',
       iconColor: 'text-success',
-      note: 'Informativo: não altera lucro nem margem (que seguem por competência).',
       items: [
         { key: 'r-received', label: 'Recebido', value: brl(pay.received), color: 'text-emerald-600 dark:text-emerald-400', icon: 'i-lucide-hand-coins', sub: `${pay.ordersPaid} quitadas · ${pay.ordersPartial} parciais · ${pay.ordersUnpaid} sem pagamento`, hint: 'Quanto já foi recebido das OS concluídas no mês (qualquer data de recebimento). Informativo: não altera o lucro.', details: [] },
         { key: 'r-receivable', label: 'A receber', value: brl(pay.pending), color: 'text-amber-600 dark:text-amber-400', icon: 'i-lucide-hourglass', hint: 'Falta receber das OS concluídas no mês (total da OS − recebido). Informativo: o lucro e a margem continuam por competência.', details: [] }

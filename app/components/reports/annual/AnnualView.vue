@@ -340,16 +340,6 @@ function monthLabel(m: AnnualMonth) {
         :title="`Parcial até ${asOfLabel(annual.asOf)}`"
         description="Despesas do mês podem ainda não estar pagas; a margem é parcial."
       />
-      <!-- Notas de definição -->
-      <div class="text-xs text-muted space-y-1">
-        <p>Ano civil. Venda e comissões por data de conclusão da OS (a comissão é a paga das OS concluídas no mês); despesas por data de pagamento, sem comissões. Mesmas definições da aba Mensal e da Visão Geral.</p>
-        <p>Impostos das OS não são descontados (mesma definição da Visão Geral).</p>
-        <p>{{ annual.excludedGroupsNote }}</p>
-        <p v-if="annual.totals.ordersWithoutCompletionDate > 0">
-          OS sem data de conclusão: {{ annual.totals.ordersWithoutCompletionDate }} (entram pela data de entrada).
-        </p>
-        <p>Este relatório não replica a planilha manual: segue as contas do sistema, e pode diferir dela.</p>
-      </div>
     </template>
   </div>
 </template>

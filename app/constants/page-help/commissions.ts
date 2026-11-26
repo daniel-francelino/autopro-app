@@ -11,8 +11,8 @@ export const commissionsHelp: HelpContent = {
       icon: 'i-lucide-layout-list',
       tone: 'info',
       items: [
-        'Por pagamento (padrão): lista as comissões já lançadas, filtradas pela vigência, que é o prazo para pagar a comissão. Aqui você paga, edita a vigência e exclui.',
-        'Por conclusão da OS: olha as OS concluídas no período e confere o que já foi lançado de comissão e o que ainda falta lançar.',
+        'Por conclusão da OS (padrão): olha as OS concluídas no período e confere o que já foi lançado de comissão, quanto já foi pago, quanto está pendente de pagamento e o que ainda falta lançar.',
+        'Por pagamento: lista as comissões já lançadas, filtradas pela vigência, que é o prazo para pagar a comissão. Aqui você paga, edita a vigência e exclui.',
         'Personalizado: a mesma lista de "Por pagamento", mas você escolhe a base da data (vigência, pagamento, conclusão ou entrada da OS) e filtra por status, pagamento e forma de pagamento da OS, e busca por nome ou número.',
         'Canceladas ficam fora dos totais. Bônus aparecem na lista, mas não entram nos cards nem nos gráficos (só comissões).'
       ]
@@ -29,7 +29,70 @@ export const commissionsHelp: HelpContent = {
       ]
     },
     {
-      title: 'Filtros e cards (Por pagamento)',
+      title: 'Visão "Por conclusão da OS"',
+      icon: 'i-lucide-clipboard-check',
+      description: 'Conferência: para cada OS concluída no período, compara o que o plano de comissão prevê com o que foi lançado, e mostra quanto do lançado já foi pago. Os cards ficam em dois grupos: Lançamentos (em cima) e Conferência (embaixo).',
+      images: [
+        {
+          src: '/help/reports/commissions-conclusao-cards.png',
+          alt: 'Filtros da visão Por conclusão da OS e os cards de Lançamentos e Conferência.',
+          caption: 'Filtros e cards da visão Por conclusão da OS: Lançamentos (em cima) e Conferência (embaixo).'
+        },
+        {
+          src: '/help/reports/commissions-conclusao-estimativa.png',
+          alt: 'Painel lateral Comissão estimada x lançada, com os totais e a lista de OS com diferença.',
+          caption: 'O painel que abre ao clicar em Comissão estimada: estimado, lançado e diferença por OS e funcionário.'
+        }
+      ],
+      metrics: [
+        {
+          label: 'Total lançado',
+          icon: 'i-lucide-wallet',
+          what: 'Soma do que já foi lançado (pago + pendente) nas OS do período, e quantas combinações OS × funcionário têm lançamento.',
+          how: 'O detalhe mostra também o restante a lançar (estimado).',
+          read: 'Clique no card para filtrar a lista só com OS que têm comissão lançada.'
+        },
+        {
+          label: 'Comissões pagas',
+          icon: 'i-lucide-hand-coins',
+          what: 'Quanto do total lançado já foi pago, nas OS concluídas no período.',
+          read: 'Conta pela conclusão da OS, não pelo dia do pagamento: uma OS concluída em novembro com comissão paga em dezembro aparece aqui em novembro. É o mesmo valor de comissão que entra no custo do Relatório de Lucro.'
+        },
+        {
+          label: 'Comissões pendentes de pagamento',
+          icon: 'i-lucide-hourglass',
+          what: 'Quanto do total lançado ainda não foi pago, nas OS concluídas no período.',
+          read: 'Pagas + Pendentes = Total lançado. No Relatório de Lucro, entram no Previsto.'
+        },
+        {
+          label: 'Sem comissão lançada',
+          icon: 'i-lucide-alert-triangle',
+          what: 'Valor estimado ainda não lançado, e em quantas OS. Fica em Conferência.',
+          how: 'Estimado pelas regras vigentes menos o já lançado. O detalhe separa o "Liberável agora" do "Aguardando recebimento" (conforme o modo de liberação da OS).',
+          read: 'Valor estimado: muda se a OS ou o plano mudar. Clique no card para filtrar.'
+        },
+        {
+          label: 'OS concluídas no período',
+          icon: 'i-lucide-clipboard-check',
+          what: 'OS Concluídas, Faturadas ou Entregues com conclusão no período que têm ao menos um funcionário com comissão a conferir.'
+        },
+        {
+          label: 'Comissão estimada',
+          icon: 'i-lucide-scale',
+          what: 'Quanto de comissão as regras indicam para essas OS, comparado com o lançado.',
+          how: 'Diferença = lançado − estimado.',
+          read: 'Verde quando bate (ou só falta receber). Laranja quando há comissão liberável sem lançar, lançada acima do estimado ou lançada sem regra calculada: vale conferir. Clique no card para abrir o painel lateral com as OS que têm diferença, e ver quanto cada uma difere.'
+        },
+        {
+          label: 'Tabela por OS',
+          icon: 'i-lucide-table',
+          what: 'Uma linha por OS (clique para expandir os funcionários) com Concluída em, Estimado, Lançado e Situação: Lançada, Parcial ou Não lançada.',
+          read: 'Lançado acima do estimado costuma vir de custo ou desconto da OS alterado depois do lançamento. Reveja a OS e recalcule a comissão se for o caso.'
+        }
+      ]
+    },
+    {
+      title: 'Visão "Por pagamento": filtros e cards',
       icon: 'i-lucide-filter',
       images: [
         {
@@ -127,50 +190,6 @@ export const commissionsHelp: HelpContent = {
       ]
     },
     {
-      title: 'Visão "Por conclusão da OS"',
-      icon: 'i-lucide-clipboard-check',
-      description: 'Conferência: para cada OS concluída no período, compara o que o plano de comissão prevê com o que foi lançado.',
-      images: [
-        {
-          src: '/help/reports/commissions-conclusao-cards.png',
-          alt: 'Filtros da visão Por conclusão da OS e os cards de lançamentos e conferência.',
-          caption: 'Filtros e cards da visão Por conclusão da OS: Lançamentos (em cima) e Conferência (embaixo).'
-        }
-      ],
-      metrics: [
-        {
-          label: 'Total lançado',
-          icon: 'i-lucide-circle-check',
-          what: 'Soma do que já foi lançado (pago + pendente) nas OS do período, e quantas combinações OS × funcionário têm lançamento.',
-          read: 'Clique em "Total lançado" para filtrar a lista só com OS que têm comissão lançada.'
-        },
-        {
-          label: 'Sem comissão lançada',
-          icon: 'i-lucide-alert-triangle',
-          what: 'Valor estimado ainda não lançado, e em quantas OS.',
-          how: 'Estimado pelas regras vigentes menos o já lançado. O detalhe separa o "Liberável agora" do "Aguardando recebimento" (conforme o modo de liberação da OS).',
-          read: 'Valor estimado: muda se a OS ou o plano mudar. Clique no card para filtrar.'
-        },
-        {
-          label: 'OS concluídas no período',
-          icon: 'i-lucide-clipboard-check',
-          what: 'OS Concluídas, Faturadas ou Entregues com conclusão no período que têm ao menos um funcionário com comissão a conferir.'
-        },
-        {
-          label: 'Comissão estimada',
-          icon: 'i-lucide-scale',
-          what: 'Quanto de comissão as regras indicam para essas OS, comparado com o lançado.',
-          how: 'Diferença = lançado − estimado.',
-          read: 'Verde quando bate (ou só falta receber). Laranja quando há comissão liberável sem lançar, lançada acima do estimado ou lançada sem regra calculada: vale conferir.'
-        },
-        {
-          label: 'Tabela por OS',
-          icon: 'i-lucide-table',
-          what: 'Uma linha por OS (clique para expandir os funcionários) com Concluída em, Estimado, Lançado e Situação: Lançada, Parcial ou Não lançada.'
-        }
-      ]
-    },
-    {
       title: 'O que você aprende sobre o negócio',
       icon: 'i-lucide-lightbulb',
       tone: 'success',
@@ -186,7 +205,7 @@ export const commissionsHelp: HelpContent = {
       tone: 'warning',
       items: [
         'Na aba Por pagamento o período filtra a vigência. "Pagas no período" não quer dizer pagas dentro do período, e sim com prazo dentro dele.',
-        'Comissão não é lucro: ela é custo. No Relatório de Lucro, só entra como custo a comissão paga no mês do pagamento; as pendentes entram no previsto.',
+        'Comissão não é lucro: ela é custo. No Relatório de Lucro e na Visão Geral, entra como custo a comissão paga das OS concluídas no período (pela conclusão da OS, mesmo que paga depois); as pendentes e a lançar entram no previsto. Por isso o valor pode diferir do que você pagou no mês na visão Por pagamento.',
         'O valor "estimado" é uma conferência e não altera nada: ajustes são feitos nos planos de comissão e nas OS.',
         'Os cards não mudam com a seleção de linhas na tabela, só com os filtros.'
       ]
