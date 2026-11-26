@@ -1,4 +1,6 @@
 // Implementação de REFERÊNCIA (em memória) da RPC SQL `report_profit_monthly_extras` (migrations 129 e 130).
+import { categoryCountsInResult } from '../../lib/utils/expense-groups'
+
 type Row = Record<string, any>
 const num = (v: unknown) => {
   const n = Number(v)
@@ -7,8 +9,8 @@ const num = (v: unknown) => {
 
 export function reportProfitMonthlyExtrasReference(tables: Record<string, Row[]>, args: { p_organization_id: string, p_from: string, p_to: string, p_excluded_groups?: string[] }) {
   const org = args.p_organization_id
-  const excluded = args.p_excluded_groups ?? []
   const cats = new Map((tables.financial_categories ?? []).map(c => [c.id, c.expense_group]))
+  const outside = (categoryId: unknown) => !categoryCountsInResult((tables.financial_categories ?? []).find(c => c.id === categoryId))
   const behaviors = new Map((tables.financial_categories ?? []).map(c => [c.id, c.expense_behavior ?? 'unclassified']))
   let orderTaxes = 0
   const prevOrders = { count: 0, amount: 0 }
@@ -28,7 +30,7 @@ export function reportProfitMonthlyExtrasReference(tables: Record<string, Row[]>
     const st = String(t.status ?? '').trim().toLowerCase()
     if (st === 'paid' || st === 'cancelled') continue
     if (!t.due_date || String(t.due_date).slice(0, 10) >= args.p_from) continue
-    if (excluded.includes(cats.get(t.category_id) ?? 'unclassified')) continue
+    if (outside(t.category_id)) continue
     prevExpenses.count += 1
     prevExpenses.amount += num(t.amount)
   }
@@ -64,7 +66,7 @@ export function reportProfitMonthlyExtrasReference(tables: Record<string, Row[]>
     if (String(t.status ?? '').trim().toLowerCase() !== 'paid') continue
     const day = t.payment_date ?? t.due_date
     const grp = cats.get(t.category_id) ?? 'unclassified'
-    if (!inRange(day) || excluded.includes(grp)) continue
+    if (!inRange(day) || outside(t.category_id)) continue
     addDaily(day, -num(t.amount))
     addMonthly(day, 'commissionExpenses', num(t.amount))
     if (grp === 'personnel') continue
@@ -81,7 +83,7 @@ export function reportProfitMonthlyExtrasReference(tables: Record<string, Row[]>
     const paid = st === 'paid'
     if (paid && commissionTx.has(t.id)) continue
     const grp = cats.get(t.category_id) ?? 'unclassified'
-    if (excluded.includes(grp) || !inRange(paid ? (t.payment_date ?? t.due_date) : t.due_date)) continue
+    if (outside(t.category_id) || !inRange(paid ? (t.payment_date ?? t.due_date) : t.due_date)) continue
     const behavior = behaviors.get(t.category_id) ?? 'unclassified'
     const key = `${paid ? 'paid' : 'pending'}|${behavior}|${grp}`
     const row = acc.get(key) ?? { status: paid ? 'paid' : 'pending', behavior, group: grp, count: 0, amount: 0 }
@@ -95,7 +97,7 @@ export function reportProfitMonthlyExtrasReference(tables: Record<string, Row[]>
     if (t.organization_id !== org || t.deleted_at != null || t.type !== 'expense' || commissionTx.has(t.id)) continue
     if (String(t.status ?? '').trim().toLowerCase() !== 'paid') continue
     const day = t.payment_date ?? t.due_date
-    if (!inRange(day) || excluded.includes(cats.get(t.category_id) ?? 'unclassified')) continue
+    if (!inRange(day) || outside(t.category_id)) continue
     const m = `${String(day).slice(0, 7)}-01`
     const bh = behaviors.get(t.category_id) ?? 'unclassified'
     const cur = (monthlyPaidByBehavior[m] ??= {})

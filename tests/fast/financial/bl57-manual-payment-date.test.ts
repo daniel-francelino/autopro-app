@@ -105,13 +105,13 @@ describe.each(PROCESS_TIME_ZONES)('BL-57 L4/L5 payment_date [TZ do processo=%s]'
     const base = { description: 'Novo', amount: 10, due_date: '2026-05-01', type: 'expense', category_id: 'cat-x' }
     const created = (r: { body?: unknown }) => (r.body as Row)
 
-    it("status 'paid' sem payment_date => hoje BRT", async () => {
+    it('status \'paid\' sem payment_date => hoje BRT', async () => {
       const r = await run(H.create, { body: { ...base, status: 'paid' } })
       expect(r.status).toBe(200)
       expect(created(r).payment_date).toBe(TODAY_BRT)
     })
 
-    it("status 'paid' com body.payment_date => usa o informado", async () => {
+    it('status \'paid\' com body.payment_date => usa o informado', async () => {
       const r = await run(H.create, { body: { ...base, status: 'paid', payment_date: '2026-11-01' } })
       expect(created(r).payment_date).toBe('2026-11-01')
     })
@@ -128,7 +128,7 @@ describe.each(PROCESS_TIME_ZONES)('BL-57 L4/L5 payment_date [TZ do processo=%s]'
     const base = { description: 'Série', amount: 10, due_date: '2026-05-01', type: 'expense', category_id: 'cat-x' }
     const series = () => fake.tables.financial_transactions!.filter(t => t.description === 'Série')
 
-    it("recorrência: ocorrências 'paid' gravam payment_date (informado ou hoje BRT); 'pending' fica null; sem extrato", async () => {
+    it('recorrência: ocorrências \'paid\' gravam payment_date (informado ou hoje BRT); \'pending\' fica null; sem extrato', async () => {
       const r = await run(H.create, { body: { ...base, recurrence: 'monthly', occurrences: [
         { number: 1, amount: 10, due_date: '2026-05-01', status: 'paid' },
         { number: 2, amount: 10, due_date: '2026-06-01', status: 'paid', payment_date: '2026-11-02T15:00:00Z' },
@@ -142,7 +142,7 @@ describe.each(PROCESS_TIME_ZONES)('BL-57 L4/L5 payment_date [TZ do processo=%s]'
       expect(stmts()).toHaveLength(0)
     })
 
-    it("parcelamento: parcelas 'paid' gravam payment_date; 'pending' fica null; sem extrato", async () => {
+    it('parcelamento: parcelas \'paid\' gravam payment_date; \'pending\' fica null; sem extrato', async () => {
       const r = await run(H.create, { body: { ...base, is_installment: true, installments: [
         { number: 1, amount: 10, due_date: '2026-05-01', status: 'paid' },
         { number: 2, amount: 10, due_date: '2026-06-01', status: 'paid', payment_date: '2026-11-01' },
@@ -159,12 +159,12 @@ describe.each(PROCESS_TIME_ZONES)('BL-57 L4/L5 payment_date [TZ do processo=%s]'
   describe('financial/[id].put', () => {
     const put = (id: string, body: Row) => run(H.put, { method: 'PUT', params: { id }, body })
 
-    it("virar 'paid' grava payment_date = hoje BRT", async () => {
+    it('virar \'paid\' grava payment_date = hoje BRT', async () => {
       expect((await put('exp1', { status: 'paid' })).status).toBe(200)
       expect(tx('exp1').payment_date).toBe(TODAY_BRT)
     })
 
-    it("virar 'paid' com payment_date informado usa o informado", async () => {
+    it('virar \'paid\' com payment_date informado usa o informado', async () => {
       await put('exp1', { status: 'paid', payment_date: '2026-11-02' })
       expect(tx('exp1').payment_date).toBe('2026-11-02')
     })

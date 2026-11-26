@@ -62,14 +62,12 @@ export async function loadCommissionCompetenceRaw(
   supabase: SupabaseClient,
   organizationId: string,
   from: string,
-  to: string,
-  excludedGroups: string[]
+  to: string
 ): Promise<CommissionCompetenceRaw> {
   const { data, error } = await supabase.rpc('report_profit_monthly_extras', {
     p_organization_id: organizationId,
     p_from: from,
-    p_to: to,
-    p_excluded_groups: excludedGroups
+    p_to: to
   })
   if (error) {
     console.error('[commission-competence] report_profit_monthly_extras falhou:', error.message)

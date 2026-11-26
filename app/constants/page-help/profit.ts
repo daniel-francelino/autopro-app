@@ -15,7 +15,7 @@ export const profitHelp: HelpContent = {
         'Custos = Peças das OS + Comissões pagas das OS concluídas + Despesas pagas (sem comissões).',
         'A comissão conta no mês em que a OS foi concluída, mesmo que seja paga depois. Uma OS concluída em novembro com comissão paga em dezembro pesa no lucro de novembro.',
         'Despesas pagas entram pela data de pagamento (as antigas sem essa data usam o vencimento). Despesas a pagar entram pelo vencimento. Nenhuma despesa de comissão entra em Despesas: a comissão aparece só na própria linha.',
-        'Orçamentos, OS canceladas e despesas canceladas ficam fora. Peças e materiais, Investimento, Retirada do sócio e Dívidas e financiamentos também ficam fora do custo.',
+        'Orçamentos, OS canceladas e despesas canceladas ficam fora. Categorias marcadas como "fora do lucro" também ficam fora do custo (campo "Entra no lucro?" em Financeiro > Categorias; por padrão: Peças e materiais, Investimento, Retirada do sócio e Dívidas e financiamentos).',
         'Mês atual é "Parcial até dd/mm": as despesas do mês podem ainda não ter sido pagas, então o lucro e a margem ainda mudam. Mês futuro mostra "—" no realizado e só o que já foi lançado no previsto.',
         'A meta de margem (padrão 35%) é só para comparação e fica salva neste navegador: ao voltar, a meta que você definiu continua lá.'
       ]

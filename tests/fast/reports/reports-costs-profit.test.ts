@@ -174,6 +174,18 @@ describe('3.5 costs-profit', () => {
       expect(s.paidByBehavior.fixed.amount).not.toBeGreaterThanOrEqual(500) // investimento e comissão (100) fora
     })
 
+    it('o campo da categoria decide o que é custo: aluguel marcado "fora" vai para Outras saídas; investimento marcado "entra" vira custo', async () => {
+      const t = fake.tables
+      t.financial_categories!.push({ id: 'cat-rent', organization_id: org, deleted_at: null, name: 'Aluguel', type: 'expense', expense_group: 'facilities_utilities', counts_in_result: false })
+      t.financial_categories!.find(c => c.id === 'cat-inv')!.counts_in_result = true
+      t.financial_transactions!.push(tx('trent', 300, { category_id: 'cat-rent' }))
+      const { summary: s, expensesByGroup } = (await getData('costs-profit')).costsReport
+      expect(s.paidOutside.amount).toBe(300) // aluguel fora (o investimento de 500 agora entra)
+      expect(s.paidExpenses.amount).toBeGreaterThanOrEqual(500)
+      expect(expensesByGroup.paid.find((g: any) => g.group === 'facilities_utilities')).toMatchObject({ inResult: false, amount: 300 })
+      expect(expensesByGroup.paid.find((g: any) => g.group === 'investment')).toMatchObject({ inResult: true, amount: 500 })
+    })
+
     it('A pagar pela vigência: comissão pendente com vigência fora do período não entra', async () => {
       const t = fake.tables
       t.employee_financial_records!.push(

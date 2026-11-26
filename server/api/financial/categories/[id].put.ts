@@ -4,14 +4,14 @@ import { requireAuthUser } from '../../../utils/require-auth'
 import { requireOrgPermission } from '../../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../../utils/organization'
 import { recordAudit } from '../../../utils/audit/record'
-import { DEFAULT_EXPENSE_GROUP, EXPENSE_GROUPS, isExpenseGroupKey } from '../../../../lib/utils/expense-groups'
+import { DEFAULT_EXPENSE_GROUP, EXPENSE_GROUPS, defaultCountsInResult, isExpenseGroupKey } from '../../../../lib/utils/expense-groups'
 import { DEFAULT_EXPENSE_BEHAVIOR, EXPENSE_BEHAVIORS, isExpenseBehaviorKey } from '../../../../lib/utils/expense-behavior'
 
 /**
  * PUT /api/financial/categories/:id
  * Edit a custom financial category (name/icon/color/expense_group/expense_behavior). Default categories
- * (is_default=true) can't be edited, except for `expense_behavior` (fixa/variável), which only the
- * owner can decide — docs/finance/financial-categories-crud.md,
+ * (is_default=true) can't be edited, except for `expense_behavior` (fixa/variável) and `counts_in_result`
+ * (entra no lucro), which only the owner can decide — docs/finance/financial-categories-crud.md,
  * section 3.3 leaves open whether name should ever be freely editable even
  * for custom categories; icon/color are always safe to edit since they
  * carry no "old transaction shows the old name" implication.
@@ -36,8 +36,8 @@ export default defineEventHandler(async (event) => {
     .maybeSingle()
 
   if (!existing) throw createError({ statusCode: 404, statusMessage: 'Categoria não encontrada' })
-  // Categoria padrão: só o comportamento (fixa/variável) pode ser definido; qualquer outro campo continua bloqueado.
-  if (existing.is_default && Object.keys(body ?? {}).some(key => key !== 'expense_behavior')) {
+  // Categoria padrão: só o comportamento (fixa/variável) e "entra no lucro" podem ser definidos; qualquer outro campo continua bloqueado.
+  if (existing.is_default && Object.keys(body ?? {}).some(key => key !== 'expense_behavior' && key !== 'counts_in_result')) {
     throw createError({ statusCode: 409, statusMessage: 'Categoria padrão não pode ser editada' })
   }
 
@@ -72,6 +72,19 @@ export default defineEventHandler(async (event) => {
         throw createError({ statusCode: 400, statusMessage: `O campo "expense_group" é inválido. Valores aceitos: ${EXPENSE_GROUPS.map(g => g.key).join(', ')}` })
       }
       updates.expense_group = group
+    }
+  }
+
+  // counts_in_result: a despesa da categoria entra no lucro? Em income não tem significado (ignorado). Se o grupo mudar sem o campo,
+  // segue o padrão do novo grupo (o dono pode sobrescrever enviando o campo).
+  if (existing.type === 'expense') {
+    if ('counts_in_result' in body && body.counts_in_result !== null && body.counts_in_result !== undefined) {
+      if (typeof body.counts_in_result !== 'boolean') {
+        throw createError({ statusCode: 400, statusMessage: 'O campo "counts_in_result" deve ser verdadeiro ou falso' })
+      }
+      updates.counts_in_result = body.counts_in_result
+    } else if (typeof updates.expense_group === 'string' && updates.expense_group !== existing.expense_group) {
+      updates.counts_in_result = defaultCountsInResult(updates.expense_group)
     }
   }
 

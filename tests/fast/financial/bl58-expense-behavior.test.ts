@@ -128,3 +128,43 @@ describe('BL-58 Comportamento: defaults semeados', () => {
     expect(rows().every(r => r.expense_behavior === 'unclassified')).toBe(true)
   })
 })
+
+describe('Entra no lucro (counts_in_result): categoria decide o que sai do lucro', () => {
+  it('POST: padrão vem do grupo; o dono pode sobrescrever; income = true; valor não booleano = 400', async () => {
+    seed()
+    await post({ name: 'Retirada', type: 'expense', expense_group: 'owner_withdrawal' })
+    await post({ name: 'Pró-labore como custo', type: 'expense', expense_group: 'owner_withdrawal', counts_in_result: true })
+    await post({ name: 'Aluguel loja', type: 'expense', expense_group: 'facilities_utilities' })
+    await post({ name: 'Receita', type: 'income', counts_in_result: false })
+    expect(rows().map(r => r.counts_in_result)).toEqual([false, true, true, true])
+    seed()
+    const bad = await post({ name: 'X', type: 'expense', counts_in_result: 'sim' })
+    expect(bad.status).toBe(400)
+    expect(rows()).toHaveLength(0)
+  })
+
+  it('PUT: altera na personalizada; trocar o grupo sem o campo segue o padrão do novo grupo; com o campo, vale o do dono', async () => {
+    seed([cat('c1')])
+    expect((await put('c1', { counts_in_result: false })).status).toBe(200)
+    expect(rows()[0]!.counts_in_result).toBe(false)
+    await put('c1', { expense_group: 'facilities_utilities' })
+    expect(rows()[0]!.counts_in_result).toBe(true)
+    await put('c1', { expense_group: 'debt_financing', counts_in_result: true })
+    expect(rows()[0]).toMatchObject({ expense_group: 'debt_financing', counts_in_result: true })
+    expect((await put('c1', { counts_in_result: 'x' })).status).toBe(400)
+  })
+
+  it('categoria padrão: aceita counts_in_result (e comportamento), nada além disso', async () => {
+    seed([cat('d1', { is_default: true, name: 'Fornecedores', expense_group: 'parts_materials', counts_in_result: false })])
+    expect((await put('d1', { counts_in_result: true, expense_behavior: 'variable' })).status).toBe(200)
+    expect(rows()[0]).toMatchObject({ counts_in_result: true, expense_behavior: 'variable' })
+    expect((await put('d1', { counts_in_result: false, name: 'Outro' })).status).toBe(409)
+    expect(rows()[0]!.counts_in_result).toBe(true)
+  })
+
+  it('defaults semeados: só Fornecedores (peças) nasce fora do lucro', () => {
+    const out = DEFAULT_FINANCIAL_CATEGORIES.filter(c => c.type === 'expense' && !c.counts_in_result).map(c => c.name)
+    expect(out).toEqual(['Fornecedores'])
+    expect(DEFAULT_FINANCIAL_CATEGORIES.filter(c => c.type === 'income').every(c => c.counts_in_result)).toBe(true)
+  })
+})

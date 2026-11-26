@@ -16,6 +16,7 @@ type Category = {
   is_default: boolean
   expense_group?: string
   expense_behavior?: string
+  counts_in_result?: boolean
   usage_count: number
 }
 
@@ -76,6 +77,7 @@ const columns = [
   { id: 'type', header: 'Tipo', enableSorting: false },
   { id: 'group', header: 'Grupo', enableSorting: false },
   { id: 'behavior', header: 'Comportamento', enableSorting: false },
+  { id: 'inResult', header: 'No lucro', enableSorting: false },
   { id: 'origin', header: 'Origem', enableSorting: false },
   { id: 'usage', header: 'Em uso', enableSorting: false },
   { id: 'actions', header: '', enableSorting: false }
@@ -280,6 +282,17 @@ async function confirmMigration() {
               v-else
               :label="expenseBehaviorLabel((row.original as Category).expense_behavior)"
               :color="((row.original as Category).expense_behavior ?? 'unclassified') === 'unclassified' ? 'warning' : 'neutral'"
+              variant="subtle"
+              size="sm"
+            />
+          </template>
+
+          <template #inResult-cell="{ row }">
+            <span v-if="(row.original as Category).type === 'income'" class="text-muted">—</span>
+            <UBadge
+              v-else
+              :label="(row.original as Category).counts_in_result === false ? 'Fora do lucro' : 'Entra'"
+              :color="(row.original as Category).counts_in_result === false ? 'neutral' : 'success'"
               variant="subtle"
               size="sm"
             />

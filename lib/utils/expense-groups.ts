@@ -17,6 +17,17 @@ export const EXPENSE_GROUPS = [
   { key: 'unclassified', label: 'Sem classificação', description: 'Ainda não classificada', inResult: true }
 ] as const
 
+/** Padrão sugerido para "entra no lucro?" de uma categoria nova, a partir do grupo. O valor que vale é o da categoria (counts_in_result). */
+export function defaultCountsInResult(group: string | null | undefined): boolean {
+  return EXPENSE_GROUPS.find(g => g.key === group)?.inResult !== false
+}
+
+/** A despesa desta categoria entra no lucro? Usa o campo da categoria; sem ele (dados antigos/testes), o padrão do grupo. */
+export function categoryCountsInResult(cat: { counts_in_result?: boolean | null, expense_group?: string | null } | null | undefined): boolean {
+  if (typeof cat?.counts_in_result === 'boolean') return cat.counts_in_result
+  return defaultCountsInResult(cat?.expense_group ?? 'unclassified')
+}
+
 export type ExpenseGroupKey = typeof EXPENSE_GROUPS[number]['key']
 
 export const DEFAULT_EXPENSE_GROUP: ExpenseGroupKey = 'unclassified'

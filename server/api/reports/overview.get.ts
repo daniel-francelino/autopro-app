@@ -5,14 +5,13 @@ import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { parseDateRange, toNumber, roundMoney, formatDateKey, formatDayLabel, todayKeyBRT } from '../../utils/report-helpers'
 import { dayKeyBRT } from '../../../lib/utils/brazil-time'
-import { EXPENSE_GROUPS, expenseGroupLabel } from '../../../lib/utils/expense-groups'
+import { expenseGroupLabel } from '../../../lib/utils/expense-groups'
 import { computeOverviewCommissions, type OverviewCommissions } from '../../utils/report-overview-commissions'
 import { computeCommissionCompetence, loadCommissionCompetenceRaw, type CommissionCompetenceRaw } from '../../utils/report-commission-competence'
 
 const COMPLETED_STATUSES = ['completed', 'invoiced', 'delivered']
 const ESTIMATED_STATUSES = ['open', 'in_progress', 'waiting_for_part']
 // Grupos de despesa fora do Resultado (BL-58): vêm de lib/utils/expense-groups.ts (fonte única).
-const EXCLUDED_EXPENSE_GROUPS: string[] = EXPENSE_GROUPS.filter(g => !g.inResult).map(g => g.key)
 
 interface ExpenseGroupAggregate { status: 'paid' | 'pending', group: string, count: number, amount: number, inResult: boolean }
 interface OverviewPayments {
@@ -85,12 +84,11 @@ export default defineEventHandler(async (event) => {
     const { data: rpcData, error } = await supabase.rpc('report_overview', {
       p_organization_id: organizationId,
       p_from: fromKey,
-      p_to: toKey,
-      p_excluded_groups: EXCLUDED_EXPENSE_GROUPS
+      p_to: toKey
     })
     if (error) throw createError({ statusCode: 500, statusMessage: 'Erro ao calcular a visão geral' })
     agg = { ...EMPTY_AGGREGATES, ...(rpcData as Partial<OverviewAggregates> | null) }
-    commissionRaw = await loadCommissionCompetenceRaw(supabase, organizationId, fromKey, toKey, EXCLUDED_EXPENSE_GROUPS)
+    commissionRaw = await loadCommissionCompetenceRaw(supabase, organizationId, fromKey, toKey)
   }
 
   // Pagamentos das OS (RPC report_overview_payments, migration 120). Complementar: se falhar, os cards de
@@ -145,8 +143,7 @@ export default defineEventHandler(async (event) => {
     const { data: monthlyData, error: monthlyError } = await supabase.rpc('report_overview_monthly', {
       p_organization_id: organizationId,
       p_from: monthKeys[0]!.key,
-      p_to: defaultTo,
-      p_excluded_groups: EXCLUDED_EXPENSE_GROUPS
+      p_to: defaultTo
     })
     if (monthlyError) {
       console.error('[overview] report_overview_monthly falhou:', monthlyError.message)
@@ -156,7 +153,7 @@ export default defineEventHandler(async (event) => {
       // Complementar como o gráfico: se o ajuste falhar, o gráfico fica vazio (nunca com critério misto).
       let adjustByMonth: Record<string, number> | null = null
       try {
-        const raw = await loadCommissionCompetenceRaw(supabase, organizationId, monthKeys[0]!.key, defaultTo, EXCLUDED_EXPENSE_GROUPS)
+        const raw = await loadCommissionCompetenceRaw(supabase, organizationId, monthKeys[0]!.key, defaultTo)
         adjustByMonth = {}
         for (const [day, delta] of Object.entries(computeCommissionCompetence([], raw).dailyAdjust)) {
           const k = `${day.slice(0, 7)}-01`

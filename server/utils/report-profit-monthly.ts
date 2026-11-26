@@ -7,13 +7,11 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundMoney, toNumber } from './report-helpers'
 import { computeCommissionCompetence } from './report-commission-competence'
 import { computeCommissionsForecastByOrderKind, type ForecastCommissionsByKind } from './report-overview-commissions'
-import { EXPENSE_GROUPS, expenseGroupLabel } from '../../lib/utils/expense-groups'
+import { expenseGroupLabel } from '../../lib/utils/expense-groups'
 
 export const PROFIT_MIN_YEAR = 2000
 export const PROFIT_MAX_YEAR = 2100
 export const DEFAULT_PROFIT_TARGET = 35
-/** Grupos fora do Resultado (mesma lista da Visão Geral e do Anual; fonte única em lib/utils/expense-groups.ts). */
-export const PROFIT_EXCLUDED_GROUPS: string[] = EXPENSE_GROUPS.filter(g => !g.inResult).map(g => g.key)
 
 export type ProfitMonthStatus = 'realized' | 'partial' | 'future'
 
@@ -359,8 +357,7 @@ export async function loadProfitPeriod(
   const { data: aggData, error } = await supabase.rpc('report_overview', {
     p_organization_id: organizationId,
     p_from: from,
-    p_to: to,
-    p_excluded_groups: PROFIT_EXCLUDED_GROUPS
+    p_to: to
   })
   if (error) throw createError({ statusCode: 500, statusMessage: 'Erro ao calcular o lucro mensal' })
 
@@ -376,8 +373,7 @@ export async function loadProfitPeriod(
   const { data: extrasData, error: extrasError } = await supabase.rpc('report_profit_monthly_extras', {
     p_organization_id: organizationId,
     p_from: from,
-    p_to: to,
-    p_excluded_groups: PROFIT_EXCLUDED_GROUPS
+    p_to: to
   })
   // Essencial: a comissão do Realizado vem daqui (por OS concluída); sem ela os custos ficariam num critério misto.
   if (extrasError) {

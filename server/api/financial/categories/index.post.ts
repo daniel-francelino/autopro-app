@@ -4,7 +4,7 @@ import { requireAuthUser } from '../../../utils/require-auth'
 import { requireOrgPermission } from '../../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../../utils/organization'
 import { recordAudit } from '../../../utils/audit/record'
-import { DEFAULT_EXPENSE_GROUP, EXPENSE_GROUPS, isExpenseGroupKey } from '../../../../lib/utils/expense-groups'
+import { DEFAULT_EXPENSE_GROUP, EXPENSE_GROUPS, defaultCountsInResult, isExpenseGroupKey } from '../../../../lib/utils/expense-groups'
 import { DEFAULT_EXPENSE_BEHAVIOR, EXPENSE_BEHAVIORS, isExpenseBehaviorKey } from '../../../../lib/utils/expense-behavior'
 
 /**
@@ -35,6 +35,19 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 400, statusMessage: `O campo "expense_group" é inválido. Valores aceitos: ${EXPENSE_GROUPS.map(g => g.key).join(', ')}` })
     }
     expenseGroup = body.expense_group
+  }
+
+  // "Entra no lucro?" só vale para despesa (income = true, sem efeito). Ausente = padrão sugerido pelo grupo.
+  let countsInResult = true
+  if (type === 'expense') {
+    if (body?.counts_in_result !== undefined && body?.counts_in_result !== null) {
+      if (typeof body.counts_in_result !== 'boolean') {
+        throw createError({ statusCode: 400, statusMessage: 'O campo "counts_in_result" deve ser verdadeiro ou falso' })
+      }
+      countsInResult = body.counts_in_result
+    } else {
+      countsInResult = defaultCountsInResult(expenseGroup)
+    }
   }
 
   // Comportamento (fixa/variável) só vale para despesa; income é sempre 'unclassified'. Ausente = 'unclassified'.
@@ -71,6 +84,7 @@ export default defineEventHandler(async (event) => {
       color,
       expense_group: expenseGroup,
       expense_behavior: expenseBehavior,
+      counts_in_result: countsInResult,
       created_by: authUser.email
     })
     .select()

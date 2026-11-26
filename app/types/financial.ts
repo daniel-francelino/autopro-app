@@ -33,6 +33,7 @@ export interface FinancialCategory {
   type: TransactionType
   expense_group?: string
   expense_behavior?: string
+  counts_in_result?: boolean
   createdAt: string
 }
 
@@ -112,6 +113,7 @@ export interface CreateCategoryPayload {
   type: TransactionType
   expense_group?: string
   expense_behavior?: string
+  counts_in_result?: boolean
 }
 
 export interface UpdateCategoryPayload {
@@ -120,6 +122,7 @@ export interface UpdateCategoryPayload {
   color?: string
   expense_group?: string
   expense_behavior?: string
+  counts_in_result?: boolean
 }
 
 export interface CreateIncomePayload {

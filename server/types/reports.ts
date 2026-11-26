@@ -157,4 +157,5 @@ export interface FinancialCategoryNameRecord {
   color: string
   expense_group?: string | null
   expense_behavior?: string | null
+  counts_in_result?: boolean | null
 }

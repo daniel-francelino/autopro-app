@@ -1,6 +1,8 @@
 // Implementação de REFERÊNCIA (em memória) da RPC SQL `report_annual_monthly` (migration 128).
 // Serve ao Supabase falso dos testes: mesma semântica do SQL (e de report_overview 117 / report_overview_monthly 122).
 // Esta referência NÃO foi conferida contra um Postgres real (a migration não foi aplicada em nenhum banco).
+import { categoryCountsInResult } from '../../lib/utils/expense-groups'
+
 type Row = Record<string, any>
 
 const COMPLETED = ['completed', 'invoiced', 'delivered']
@@ -14,7 +16,6 @@ interface Bucket { revenue: number, items_cost: number, commissions_paid: number
 
 export function reportAnnualMonthlyReference(tables: Record<string, Row[]>, args: { p_organization_id: string, p_year: number, p_excluded_groups?: string[] }) {
   const org = args.p_organization_id
-  const excluded = args.p_excluded_groups ?? []
   const from = `${args.p_year}-01-01`
   const to = `${args.p_year}-12-31`
   const inRange = (day: string | null) => !!day && day >= from && day <= to
@@ -38,8 +39,8 @@ export function reportAnnualMonthlyReference(tables: Record<string, Row[]>, args
     const raw = t.payment_date ?? t.due_date
     const day = raw ? String(raw).slice(0, 10) : null
     if (!inRange(day)) continue
+    if (!categoryCountsInResult((tables.financial_categories ?? []).find(c => c.id === t.category_id))) continue
     const group = (tables.financial_categories ?? []).find(c => c.id === t.category_id)?.expense_group ?? 'unclassified'
-    if (excluded.includes(group)) continue
     const b = bucket(monthOf(day!))
     b.paid_expenses_in_result += num(t.amount)
     const isCommission = group === 'personnel' && (tables.employee_financial_records ?? []).some(r =>

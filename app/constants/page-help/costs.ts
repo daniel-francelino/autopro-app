@@ -100,7 +100,7 @@ export const costsHelp: HelpContent = {
           label: 'Outras saídas pagas',
           icon: 'i-lucide-arrow-up-right',
           what: 'Dinheiro que saiu no período mas não é custo do serviço.',
-          how: 'Despesas pagas nos grupos Retirada do sócio, Investimento, Dívidas e financiamentos e Peças e materiais.',
+          how: 'Despesas pagas em categorias marcadas como fora do lucro (campo "Entra no lucro?" em Financeiro > Categorias). Por padrão: Retirada do sócio, Investimento, Dívidas e financiamentos e Peças e materiais.',
           read: 'É informativo e não entra no Custo total pago. Abra o card para ver o valor por grupo.'
         }
       ]
@@ -152,7 +152,7 @@ export const costsHelp: HelpContent = {
           label: 'Card de categoria',
           icon: 'i-lucide-layout-grid',
           what: 'O valor de cada categoria de despesa no período.',
-          how: 'Total = pago + a pagar. "% do total" é a parte da categoria sobre tudo o que o relatório lista (inclusive saídas que não são custo). A etiqueta mostra o grupo; "Não é custo" marca grupos fora do resultado.',
+          how: 'Total = pago + a pagar. "% do total" é a parte da categoria sobre tudo o que o relatório lista (inclusive saídas que não são custo). A etiqueta mostra o grupo; "Não é custo" marca categorias fora do lucro.',
           read: 'Use "Buscar" (categoria ou descrição) e a ordenação para achar o que mais pesa. Comissões de funcionários aparecem como categoria própria.'
         },
         {

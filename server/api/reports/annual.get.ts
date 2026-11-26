@@ -5,7 +5,6 @@ import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { enforceReportAccess } from '../../utils/license'
 import { todayKeyBRT } from '../../utils/report-helpers'
-import { EXPENSE_GROUPS } from '../../../lib/utils/expense-groups'
 import { loadProfitPeriod, type ProfitMonthly } from '../../utils/report-profit-monthly'
 import { loadCommissionCompetenceRaw } from '../../utils/report-commission-competence'
 import {
@@ -15,9 +14,6 @@ import {
   type AnnualCommissionMonthly,
   type AnnualRpcMonth
 } from '../../utils/report-annual'
-
-// Mesma lista da Visão Geral (BL-58): grupos fora do Resultado vêm de lib/utils/expense-groups.ts (fonte única).
-const EXCLUDED_EXPENSE_GROUPS: string[] = EXPENSE_GROUPS.filter(g => !g.inResult).map(g => g.key)
 
 /**
  * GET /api/reports/annual?year=YYYY — "Acompanhamento anual": tabela mês a mês + cards do ano (mesmo cálculo da aba Mensal).
@@ -36,15 +32,14 @@ export default defineEventHandler(async (event) => {
   // Linhas mensais (RPC report_annual_monthly, migration 128). Essencial: se falhar, o relatório falha (sem zeros falsos).
   const { data: monthlyData, error: monthlyError } = await supabase.rpc('report_annual_monthly', {
     p_organization_id: organizationId,
-    p_year: year,
-    p_excluded_groups: EXCLUDED_EXPENSE_GROUPS
+    p_year: year
   })
   if (monthlyError) throw createError({ statusCode: 500, statusMessage: 'Erro ao calcular o acompanhamento anual' })
 
   // Comissão por competência da OS, por mês (mesma regra do Mensal e da Visão Geral). Essencial: falha = erro (sem critério misto).
   const from = `${year}-01-01`
   const to = `${year}-12-31`
-  const competence = await loadCommissionCompetenceRaw(supabase, organizationId, from, to, EXCLUDED_EXPENSE_GROUPS)
+  const competence = await loadCommissionCompetenceRaw(supabase, organizationId, from, to)
 
   // Cards do ano = Aba Mensal com período 01/01-31/12 (Realizado, Previsto, Projetado e Pagamentos). Complementar: falha = null.
   const curYear = Number(todayKey.slice(0, 4))

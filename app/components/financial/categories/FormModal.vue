@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { DEFAULT_EXPENSE_GROUP, EXPENSE_GROUPS } from '../../../../lib/utils/expense-groups'
+import { DEFAULT_EXPENSE_GROUP, EXPENSE_GROUPS, defaultCountsInResult } from '../../../../lib/utils/expense-groups'
 import { DEFAULT_EXPENSE_BEHAVIOR, EXPENSE_BEHAVIORS } from '../../../../lib/utils/expense-behavior'
 import { DEFAULT_CATEGORY_COLOR, DEFAULT_CATEGORY_ICON, formatCategoryName } from '~/utils/financial-category-options'
 
-type Category = { id: string, name: string, type: 'income' | 'expense', icon: string, color: string, is_default: boolean, expense_group?: string, expense_behavior?: string }
+type Category = { id: string, name: string, type: 'income' | 'expense', icon: string, color: string, is_default: boolean, expense_group?: string, expense_behavior?: string, counts_in_result?: boolean }
 
 const props = withDefaults(defineProps<{
   open: boolean
@@ -31,7 +31,8 @@ const form = reactive({
   icon: DEFAULT_CATEGORY_ICON as string,
   color: DEFAULT_CATEGORY_COLOR as string,
   expense_group: DEFAULT_EXPENSE_GROUP as string,
-  expense_behavior: DEFAULT_EXPENSE_BEHAVIOR as string
+  expense_behavior: DEFAULT_EXPENSE_BEHAVIOR as string,
+  counts_in_result: true
 })
 
 const groupOptions = EXPENSE_GROUPS.map(group => ({ value: group.key, label: group.label, description: group.description }))
@@ -48,6 +49,7 @@ watch(
       form.color = props.category.color
       form.expense_group = props.category.expense_group || DEFAULT_EXPENSE_GROUP
       form.expense_behavior = props.category.expense_behavior || DEFAULT_EXPENSE_BEHAVIOR
+      form.counts_in_result = props.category.counts_in_result ?? defaultCountsInResult(form.expense_group)
     } else {
       form.name = ''
       form.type = props.activeType
@@ -55,6 +57,7 @@ watch(
       form.color = DEFAULT_CATEGORY_COLOR
       form.expense_group = DEFAULT_EXPENSE_GROUP
       form.expense_behavior = DEFAULT_EXPENSE_BEHAVIOR
+      form.counts_in_result = defaultCountsInResult(DEFAULT_EXPENSE_GROUP)
     }
   },
   { immediate: true }
@@ -74,14 +77,14 @@ async function save() {
       await $fetch(`/api/financial/categories/${props.category.id}`, {
         method: 'PUT',
         body: isDefaultCategory.value
-          ? { expense_behavior: form.expense_behavior }
-          : { name, icon: form.icon, color: form.color, ...(form.type === 'expense' ? { expense_group: form.expense_group, expense_behavior: form.expense_behavior } : {}) }
+          ? { expense_behavior: form.expense_behavior, counts_in_result: form.counts_in_result }
+          : { name, icon: form.icon, color: form.color, ...(form.type === 'expense' ? { expense_group: form.expense_group, expense_behavior: form.expense_behavior, counts_in_result: form.counts_in_result } : {}) }
       })
       toast.add({ title: 'Categoria atualizada', color: 'success' })
     } else {
       await $fetch('/api/financial/categories', {
         method: 'POST',
-        body: { name, type: form.type, icon: form.icon, color: form.color, ...(form.type === 'expense' ? { expense_group: form.expense_group, expense_behavior: form.expense_behavior } : {}) }
+        body: { name, type: form.type, icon: form.icon, color: form.color, ...(form.type === 'expense' ? { expense_group: form.expense_group, expense_behavior: form.expense_behavior, counts_in_result: form.counts_in_result } : {}) }
       })
       toast.add({ title: 'Categoria criada', color: 'success' })
     }
@@ -149,7 +152,12 @@ async function save() {
             :search-input="false"
             :disabled="isDefaultCategory"
             class="w-full"
+            @update:model-value="form.counts_in_result = defaultCountsInResult(String($event))"
           />
+        </UFormField>
+
+        <UFormField v-if="form.type === 'expense'" label="Entra no lucro?" help="Sim: a despesa reduz o lucro nos relatórios. Não: só aparece como saída de caixa (retirada do sócio, dívidas, investimento e compra de peças que já entram pelo custo das OS). O grupo sugere uma resposta; você decide.">
+          <USwitch v-model="form.counts_in_result" :label="form.counts_in_result ? 'Entra no lucro' : 'Fora do lucro (só caixa)'" />
         </UFormField>
 
         <UFormField v-if="form.type === 'expense'" label="Comportamento" help="Fixa: valor parecido todo mês (aluguel). Variável: muda com o movimento. Usado para entender o mínimo que a oficina precisa.">

@@ -165,6 +165,21 @@ describe('composição e exclusões (T4, T7)', () => {
     expect(a.totals.fixedExpenses).toBe(a.months.reduce((s: number, m: any) => s + (m.fixedExpenses ?? 0), 0))
     expect(a.totals.variableExpenses).toBe(a.months.reduce((s: number, m: any) => s + (m.variableExpenses ?? 0), 0))
   })
+  it('o campo da categoria manda no lucro: investimento marcado "entra" soma; aluguel marcado "fora" some (Lucro, Visão Geral e Anual iguais)', async () => {
+    const jan = await monthly('2025-01')
+    expect(jan.realized.expenses).toBe(100) // padrão do grupo: e1 aluguel entra; e4 investimento (500) fora
+    const cats = fake.tables.financial_categories!
+    cats.find(c => c.id === 'g-inv')!.counts_in_result = true
+    cats.find(c => c.id === 'g-rent')!.counts_in_result = false
+    const jan2 = await monthly('2025-01')
+    expect(jan2.realized.expenses).toBe(500) // agora só o investimento entra
+    expect(jan2.outsideResult.paid).toBe(100) // e o aluguel vira "fora do lucro"
+    const ov = await overviewOf('2025-01-01', '2025-01-31')
+    expect(ov.netProfit).toBeCloseTo(jan2.realized.netProfit, 6)
+    const annualJan = (await getData('annual', { year: 2025 }, false)).annual.months[0]
+    expect(annualJan.paidExpenses).toBe(500)
+    expect(annualJan.netProfit).toBeCloseTo(jan2.realized.netProfit, 6)
+  })
   it('sem a chave da RPC (migration 134 ausente) a quebra vem null, sem zeros falsos', () => {
     const m = buildProfitMonthly({ month: '2025-01', todayKey: '2026-03-15', agg: {}, estimatedCommissions: null, extras: {}, payments: null } as any)
     expect(m.realized?.expensesByBehavior).toBeNull()

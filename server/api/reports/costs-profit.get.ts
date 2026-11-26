@@ -8,7 +8,7 @@ import type { FinancialCategoryNameRecord, FinancialTransactionRecord } from '..
 import { assertValidDateRange, roundMoney, todayKeyBRT, toNumber, qArr, normalizeStatusFilters, paginate, sortFactor, normalizeReportStatus } from '../../utils/report-helpers'
 import { enforceReportAccess } from '../../utils/license'
 import { dayKeyBRT } from '../../../lib/utils/brazil-time'
-import { DEFAULT_EXPENSE_GROUP, EXPENSE_GROUPS, expenseGroupLabel, isExpenseGroupKey } from '../../../lib/utils/expense-groups'
+import { DEFAULT_EXPENSE_GROUP, categoryCountsInResult, expenseGroupLabel, isExpenseGroupKey } from '../../../lib/utils/expense-groups'
 
 const UNCATEGORIZED_KEY = 'uncategorized'
 const UNCATEGORIZED_META = { name: 'Sem categoria', icon: 'i-lucide-circle-help', color: '#64748b' }
@@ -17,8 +17,7 @@ const UNCATEGORIZED_META = { name: 'Sem categoria', icon: 'i-lucide-circle-help'
 // como na Visão Geral: Pessoal não duplica as comissões e o total não muda.
 const COMMISSIONS_KEY = 'commissions'
 const COMMISSIONS_META = { name: 'Comissões', icon: 'i-lucide-hand-coins', color: '#8b5cf6' }
-// Grupos fora do Resultado: listados e somados à parte (mesma lista da Visão Geral).
-const EXCLUDED_GROUPS: string[] = EXPENSE_GROUPS.filter(g => !g.inResult).map(g => g.key)
+// Fora do Resultado: categorias com "entra no lucro" = não (campo da categoria; padrão sugerido pelo grupo). Listadas e somadas à parte.
 
 type PaymentRecord = FinancialTransactionRecord & { payment_date?: string | null, commission_record?: boolean }
 type CommissionRecord = {
@@ -79,7 +78,7 @@ export default defineEventHandler(async (event) => {
     fetchAllOrganizationRows<FinancialCategoryNameRecord>(supabase, {
       table: 'financial_categories',
       organizationId,
-      columns: 'id, name, icon, color, expense_group, expense_behavior',
+      columns: 'id, name, icon, color, expense_group, expense_behavior, counts_in_result',
       nullColumns: ['deleted_at']
     }),
     // Só o necessário para o custo das peças das OS (sem itens/JSON).
@@ -109,8 +108,8 @@ export default defineEventHandler(async (event) => {
     }))
   const transactions: PaymentRecord[] = [...rawTransactions, ...pendingCommissionRows]
 
-  const categoriesById = new Map<string, { name: string, icon: string, color: string, expense_group?: string | null, expense_behavior?: string | null }>(
-    categories.map(c => [c.id, { name: c.name, icon: c.icon, color: c.color, expense_group: c.expense_group, expense_behavior: c.expense_behavior }])
+  const categoriesById = new Map<string, { name: string, icon: string, color: string, expense_group?: string | null, expense_behavior?: string | null, counts_in_result?: boolean | null }>(
+    categories.map(c => [c.id, { name: c.name, icon: c.icon, color: c.color, expense_group: c.expense_group, expense_behavior: c.expense_behavior, counts_in_result: c.counts_in_result }])
   )
 
   const commissionTxIds = commissionTxIds0
@@ -179,7 +178,7 @@ export default defineEventHandler(async (event) => {
   // somado à parte e só informativo. Mesmas regras da Visão Geral. totalCosts = tudo o que o filtro mostra.
   const num = (t: FinancialTransactionRecord) => toNumber(t?.amount, 0)
   const isPaid = (t: FinancialTransactionRecord) => normalizeReportStatus(t?.status) === 'paid'
-  const outside = (t: FinancialTransactionRecord) => EXCLUDED_GROUPS.includes(rawGroupOf(t))
+  const outside = (t: FinancialTransactionRecord) => !(t as PaymentRecord).commission_record && !categoryCountsInResult(categoriesById.get(String(t?.category_id || '')) ?? { expense_group: DEFAULT_EXPENSE_GROUP })
   const sumOf = (rows: FinancialTransactionRecord[]) => roundMoney(rows.reduce((a, t) => a + num(t), 0))
   const isCommission = (t: FinancialTransactionRecord) => keyOf(t) === COMMISSIONS_KEY
   const paidIn = filteredExpenses.filter(t => isPaid(t) && !outside(t))
@@ -221,12 +220,13 @@ export default defineEventHandler(async (event) => {
     : null
 
   // Despesas por grupo, pagas x pendentes. Comissões aparecem como grupo próprio (fora de Pessoal).
-  const groupAcc = new Map<string, { status: 'paid' | 'pending', group: string, count: number, amount: number }>()
+  const groupAcc = new Map<string, { status: 'paid' | 'pending', group: string, inResult: boolean, count: number, amount: number }>()
   for (const t of filteredExpenses) {
     const group = keyOf(t) === COMMISSIONS_KEY ? COMMISSIONS_KEY : rawGroupOf(t)
     const status = isPaid(t) ? 'paid' : 'pending'
-    const key = `${status}:${group}`
-    const row = groupAcc.get(key) ?? { status, group, count: 0, amount: 0 }
+    const inResult = group === COMMISSIONS_KEY ? true : !outside(t)
+    const key = `${status}:${group}:${inResult}`
+    const row = groupAcc.get(key) ?? { status, group, inResult, count: 0, amount: 0 }
     row.count += 1
     row.amount += num(t)
     groupAcc.set(key, row)
@@ -236,7 +236,7 @@ export default defineEventHandler(async (event) => {
     .map(r => ({
       group: r.group,
       label: r.group === COMMISSIONS_KEY ? COMMISSIONS_META.name : expenseGroupLabel(r.group),
-      inResult: r.group === COMMISSIONS_KEY ? true : EXPENSE_GROUPS.find(g => g.key === r.group)?.inResult !== false,
+      inResult: r.inResult,
       count: r.count,
       amount: r.amount
     }))
@@ -267,7 +267,7 @@ export default defineEventHandler(async (event) => {
       color: meta.color,
       group,
       groupLabel: group === COMMISSIONS_KEY ? 'Pessoal' : expenseGroupLabel(group),
-      inResult: group === COMMISSIONS_KEY ? true : !EXCLUDED_GROUPS.includes(group),
+      inResult: categoryKey === COMMISSIONS_KEY || categoryKey === UNCATEGORIZED_KEY ? true : categoryCountsInResult(categoriesById.get(categoryKey) ?? { expense_group: DEFAULT_EXPENSE_GROUP }),
       amount: acc.amount,
       paid: acc.paid,
       pending: acc.pending,

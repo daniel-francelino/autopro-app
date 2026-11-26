@@ -1,5 +1,7 @@
 // Implementação de REFERÊNCIA (em memória) da RPC SQL `report_overview_monthly` (migration 122).
 // Serve ao Supabase falso dos testes L2; o banco real executa o SQL (validado contra o Postgres local).
+import { categoryCountsInResult } from '../../lib/utils/expense-groups'
+
 type Row = Record<string, any>
 
 const COMPLETED = ['completed', 'invoiced', 'delivered']
@@ -11,7 +13,6 @@ const monthOf = (day: string) => `${day.slice(0, 7)}-01`
 
 export function reportOverviewMonthlyReference(tables: Record<string, Row[]>, args: { p_organization_id: string, p_from: string, p_to: string, p_excluded_groups?: string[] }) {
   const org = args.p_organization_id
-  const excluded = args.p_excluded_groups ?? []
   const inRange = (day: string | null) => !!day && day >= args.p_from && day <= args.p_to
   const out: Record<string, { revenue: number, cost: number }> = {}
   const bucket = (month: string) => (out[month] ??= { revenue: 0, cost: 0 })
@@ -31,8 +32,7 @@ export function reportOverviewMonthlyReference(tables: Record<string, Row[]>, ar
     const raw = t.payment_date ?? t.due_date
     const day = raw ? String(raw).slice(0, 10) : null
     if (!inRange(day)) continue
-    const group = (tables.financial_categories ?? []).find(c => c.id === t.category_id)?.expense_group ?? 'unclassified'
-    if (excluded.includes(group)) continue
+    if (!categoryCountsInResult((tables.financial_categories ?? []).find(c => c.id === t.category_id))) continue
     bucket(monthOf(day!)).cost += num(t.amount)
   }
   return out

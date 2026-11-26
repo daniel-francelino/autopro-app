@@ -27,7 +27,7 @@ export default defineEventHandler(async (event) => {
 
   const { data: categories, error } = await supabase
     .from('financial_categories')
-    .select('id, name, type, icon, color, is_default, expense_group, expense_behavior')
+    .select('id, name, type, icon, color, is_default, expense_group, expense_behavior, counts_in_result')
     .eq('organization_id', organizationId)
     .is('deleted_at', null)
     .order('is_default', { ascending: false })

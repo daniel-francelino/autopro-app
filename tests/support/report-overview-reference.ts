@@ -2,6 +2,7 @@
 // Serve ao Supabase falso dos testes L2: o banco real executa o SQL; aqui replicamos a mesma
 // semântica sobre as tabelas em memória para os testes do handler continuarem verificando as regras.
 // A equivalência com o SQL real é conferida contra o banco local (ver docs/testing).
+import { categoryCountsInResult } from '../../lib/utils/expense-groups'
 import { dayKeyBRT } from '../../lib/utils/brazil-time'
 
 type Row = Record<string, any>
@@ -22,7 +23,6 @@ function normStatus(value: unknown): 'paid' | 'cancelled' | 'pending' {
 
 export function reportOverviewReference(tables: Record<string, Row[]>, args: { p_organization_id: string, p_from: string, p_to: string, p_excluded_groups?: string[] }) {
   const { p_organization_id: org, p_from: from, p_to: to } = args
-  const excluded = args.p_excluded_groups ?? []
   const inRange = (day: string | null) => !!day && day >= from && day <= to
 
   // Data de competência: conclusão (fallback entry_date no legado) nas finalizadas; entrada nas em andamento.
@@ -55,7 +55,7 @@ export function reportOverviewReference(tables: Record<string, Row[]>, args: { p
     const raw = rawGroupOf(t)
     return raw === 'personnel' && isCommissionExpense(t) ? 'commissions' : raw
   }
-  const inResult = (t: Row) => !excluded.includes(rawGroupOf(t))
+  const inResult = (t: Row) => categoryCountsInResult((tables.financial_categories ?? []).find(c => c.id === t.category_id))
   const allPaid = expenses.filter(t => normStatus(t.status) === 'paid')
   const allPending = expenses.filter(t => normStatus(t.status) === 'pending')
   const paid = allPaid.filter(inResult)
@@ -66,7 +66,7 @@ export function reportOverviewReference(tables: Record<string, Row[]>, args: { p
   for (const [status, t] of [...allPaid.map(t => ['paid', t] as const), ...allPending.map(t => ['pending', t] as const)]) {
     const group = groupOf(t)
     const key = `${status}|${group}`
-    const e = catMap.get(key) ?? { status, group, count: 0, amount: 0, inResult: !excluded.includes(rawGroupOf(t)) }
+    const e = catMap.get(key) ?? { status, group, count: 0, amount: 0, inResult: inResult(t) }
     e.count += 1
     e.amount += num(t.amount)
     catMap.set(key, e)
