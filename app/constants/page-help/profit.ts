@@ -17,7 +17,7 @@ export const profitHelp: HelpContent = {
         'Despesas pagas entram pela data de pagamento (as antigas sem essa data usam o vencimento). Despesas a pagar entram pelo vencimento. Nenhuma despesa de comissão entra em Despesas: a comissão aparece só na própria linha.',
         'Orçamentos, OS canceladas e despesas canceladas ficam fora. Peças e materiais, Investimento, Retirada do sócio e Dívidas e financiamentos também ficam fora do custo.',
         'Mês atual é "Parcial até dd/mm": as despesas do mês podem ainda não ter sido pagas, então o lucro e a margem ainda mudam. Mês futuro mostra "—" no realizado e só o que já foi lançado no previsto.',
-        'A meta de margem (padrão 35%) é só para comparação, vale só enquanto a página está aberta e volta a 35% ao recarregar.'
+        'A meta de margem (padrão 35%) é só para comparação e fica salva neste navegador: ao voltar, a meta que você definiu continua lá.'
       ]
     },
     {
@@ -86,15 +86,15 @@ export const profitHelp: HelpContent = {
       images: [
         {
           src: '/help/reports/profit-mensal-grupos.png',
-          alt: 'Tabela de despesas por grupo com colunas Pagas, A pagar e Total.',
-          caption: 'Despesas por grupo: quanto já foi pago e quanto ainda falta pagar em cada grupo.'
+          alt: 'Tabela de despesas por grupo com colunas Pagas, Previsão a pagar e Total.',
+          caption: 'Despesas por grupo: quanto já foi pago e a previsão do que ainda falta pagar em cada grupo.'
         }
       ],
       metrics: [
         {
           label: 'Despesas por grupo',
           icon: 'i-lucide-receipt',
-          what: 'Em que grupo foram as despesas do mês, pagas e a pagar.',
+          what: 'Em que grupo foram as despesas do mês, pagas e a previsão a pagar (despesas a vencer e comissões previstas).',
           how: 'Primeiro os grupos que contam no lucro, separados em Despesas fixas e Despesas variáveis pelo Comportamento da categoria (Financeiro > Categorias), depois o bloco "Fora do lucro" com os grupos que não são debitados (retirada do sócio, dívidas e investimento), só para consulta. As comissões aparecem na linha "Comissões", em Despesas variáveis: pagas = comissões das OS concluídas no mês; a pagar = comissões pendentes e a lançar. Despesas sem categoria ou grupo aparecem como "Sem classificação".',
           read: 'Use para achar o grupo que mais pesa e comparar com o mês anterior.'
         }
@@ -117,8 +117,8 @@ export const profitHelp: HelpContent = {
         },
         {
           src: '/help/reports/profit-anual-tabela.png',
-          alt: 'Tabela mensal com venda, custo das OS, comissões, subtotal, despesas, líquido, margem e diferença para a meta.',
-          caption: 'A tabela dos 12 meses: Venda total até Δ meta. Role para o lado para ver a Margem acumulada.'
+          alt: 'Tabela mensal com venda, custo das OS, comissões, despesas fixas e variáveis, líquido e margem.',
+          caption: 'A tabela dos 12 meses, de Venda total até Margem %.'
         }
       ],
       metrics: [
@@ -132,9 +132,9 @@ export const profitHelp: HelpContent = {
         {
           label: 'Colunas da tabela',
           icon: 'i-lucide-table',
-          what: 'Nº OS, Venda total, Custo OS (peças), Comissões, Subtotal (venda − peças − comissões), Despesas fixas, Despesas variáveis, Líquido, Margem %, Δ meta (pp) e Margem acumulada.',
-          how: 'A comissão de cada mês é a das OS concluídas nele, como na aba Mensal. A Margem acumulada vai de janeiro até o mês (soma do líquido ÷ soma da venda).',
-          read: 'A soma dos 12 meses da tabela bate com o Realizado dos cards. Mês atual aparece como "Parcial" e fica sem cor na meta; meses que ainda não chegaram aparecem como "Futuro".'
+          what: 'Nº OS, Venda total, Custo OS (peças), Comissões, Despesas fixas, Despesas variáveis, Líquido e Margem %.',
+          how: 'A comissão de cada mês é a das OS concluídas nele, como na aba Mensal.',
+          read: 'A soma dos 12 meses da tabela bate com o Realizado dos cards. O mês atual é parcial (veja o aviso abaixo da tabela) e os meses que ainda não chegaram mostram "—".'
         },
         {
           label: 'Gráfico e margem do ano',

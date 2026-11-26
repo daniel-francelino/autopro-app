@@ -75,22 +75,6 @@ const EMPTY = '—'
 const brl = (v: number | null | undefined) => v === null || v === undefined ? EMPTY : v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 const pct = (v: number | null | undefined) => v === null || v === undefined ? EMPTY : `${v.toFixed(1).replace('.', ',')}%`
 const count = (v: number | null | undefined) => v === null || v === undefined ? EMPTY : String(v)
-// Diferença em pontos percentuais (pp), com sinal.
-function pp(margin: number | null | undefined) {
-  if (margin === null || margin === undefined) return EMPTY
-  const d = margin - target.value
-  return `${d > 0 ? '+' : ''}${d.toFixed(1).replace('.', ',')} pp`
-}
-// Cor sempre acompanhada de texto (rótulo). Mês parcial: neutro.
-function deltaView(margin: number | null | undefined, partial = false) {
-  if (margin === null || margin === undefined) return { cls: 'text-muted', label: '' }
-  if (partial) return { cls: 'text-muted', label: 'parcial' }
-  const d = margin - target.value
-  if (d < 0) return { cls: 'text-red-600 dark:text-red-400', label: 'abaixo da meta' }
-  return d === 0
-    ? { cls: 'text-green-600 dark:text-green-400', label: 'na meta' }
-    : { cls: 'text-green-600 dark:text-green-400', label: 'acima da meta' }
-}
 
 function asOfLabel(asOf?: string) {
   return asOf ? `${asOf.slice(8, 10)}/${asOf.slice(5, 7)}` : ''
@@ -118,13 +102,10 @@ const columns: Col[] = [
   { key: 'revenue', label: 'Venda total', hint: 'Faturamento por data de conclusão da OS. Não é o recebido.' },
   { key: 'itemsCost', label: 'Custo OS', hint: 'Custo de peças das OS do mês.' },
   { key: 'commissions', label: 'Comissões', hint: 'Comissões pagas das OS concluídas no mês, mesmo que pagas depois. Pendentes não entram.' },
-  { key: 'subtotal', label: 'Subtotal', hint: 'Venda menos custo das OS e comissões pagas.' },
   { key: 'fixedExpenses', label: 'Despesas fixas', hint: 'Despesas pagas no mês em categorias marcadas como Fixa (Financeiro > Categorias). Sem comissões e sem grupos fora do resultado (peças, dívidas, investimento, retirada).' },
   { key: 'variableExpenses', label: 'Despesas variáveis', hint: 'Despesas pagas no mês em categorias marcadas como Variável. Sem comissões e sem grupos fora do resultado. Fixas + Variáveis = despesas pagas usadas no Líquido.' },
-  { key: 'netProfit', label: 'Líquido', hint: 'Igual ao Lucro da Visão Geral do mesmo período (Subtotal − Despesas pagas).' },
-  { key: 'margin', label: 'Margem %', hint: 'Líquido sobre venda. No mês parcial é parcial. "—" quando não há venda.' },
-  { key: 'delta', label: 'Δ meta (pp)', hint: 'Margem menos a meta, em pontos percentuais. "—" se a margem for "—".' },
-  { key: 'accMargin', label: 'Margem acum.', hint: 'Margem acumulada de janeiro até o mês: soma do líquido ÷ soma da venda (razão das somas, não média das margens).' }
+  { key: 'netProfit', label: 'Líquido', hint: 'Igual ao Lucro da Visão Geral do mesmo período (Venda − Custo OS − Comissões − Despesas fixas e variáveis).' },
+  { key: 'margin', label: 'Margem %', hint: 'Líquido sobre venda. No mês parcial é parcial. "—" quando não há venda.' }
 ]
 
 function monthLabel(m: AnnualMonth) {
@@ -245,22 +226,6 @@ function monthLabel(m: AnnualMonth) {
                     {{ monthLabel(m) }}
                   </button>
                   <span v-else class="font-medium">{{ monthLabel(m) }}</span>
-                  <UBadge
-                    v-if="m.status === 'partial'"
-                    class="ml-2"
-                    size="xs"
-                    color="warning"
-                    variant="subtle"
-                    :label="`Parcial até ${asOfLabel(annual.asOf)}`"
-                  />
-                  <UBadge
-                    v-else-if="m.status === 'future'"
-                    class="ml-2"
-                    size="xs"
-                    color="neutral"
-                    variant="subtle"
-                    label="Futuro"
-                  />
                 </td>
                 <td class="px-3 py-2 text-right">
                   {{ count(m.orderCount) }}
@@ -275,9 +240,6 @@ function monthLabel(m: AnnualMonth) {
                   {{ brl(m.commissions) }}
                 </td>
                 <td class="px-3 py-2 text-right">
-                  {{ brl(m.subtotal) }}
-                </td>
-                <td class="px-3 py-2 text-right">
                   {{ brl(m.fixedExpenses) }}
                 </td>
                 <td class="px-3 py-2 text-right">
@@ -288,13 +250,6 @@ function monthLabel(m: AnnualMonth) {
                 </td>
                 <td class="px-3 py-2 text-right">
                   {{ pct(m.profitMargin) }}<span v-if="m.status === 'partial' && m.profitMargin !== null" class="text-xs text-muted"> (parcial)</span>
-                </td>
-                <td class="px-3 py-2 text-right whitespace-nowrap" :class="deltaView(m.profitMargin, m.status === 'partial').cls">
-                  {{ pp(m.profitMargin) }}
-                  <span v-if="deltaView(m.profitMargin, m.status === 'partial').label" class="block text-[11px]">{{ deltaView(m.profitMargin, m.status === 'partial').label }}</span>
-                </td>
-                <td class="px-3 py-2 text-right">
-                  {{ pct(m.accumulated?.profitMargin) }}
                 </td>
               </tr>
             </tbody>
@@ -316,9 +271,6 @@ function monthLabel(m: AnnualMonth) {
                   {{ isFutureYear ? EMPTY : brl(annual.totals.commissions) }}
                 </td>
                 <td class="px-3 py-2 text-right">
-                  {{ isFutureYear ? EMPTY : brl(annual.totals.subtotal) }}
-                </td>
-                <td class="px-3 py-2 text-right">
                   {{ isFutureYear ? EMPTY : brl(annual.totals.fixedExpenses) }}
                 </td>
                 <td class="px-3 py-2 text-right">
@@ -326,13 +278,6 @@ function monthLabel(m: AnnualMonth) {
                 </td>
                 <td class="px-3 py-2 text-right">
                   {{ isFutureYear ? EMPTY : brl(annual.totals.netProfit) }}
-                </td>
-                <td class="px-3 py-2 text-right">
-                  {{ pct(annual.totals.profitMargin) }}
-                </td>
-                <td class="px-3 py-2 text-right whitespace-nowrap" :class="deltaView(annual.totals.profitMargin).cls">
-                  {{ pp(annual.totals.profitMargin) }}
-                  <span v-if="deltaView(annual.totals.profitMargin).label" class="block text-[11px] font-normal">{{ deltaView(annual.totals.profitMargin).label }}</span>
                 </td>
                 <td class="px-3 py-2 text-right">
                   {{ pct(annual.totals.profitMargin) }}

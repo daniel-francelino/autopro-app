@@ -190,7 +190,7 @@ const outsideTable = computed(() => {
                   Pagas
                 </th>
                 <th class="px-3 py-2 text-right font-semibold">
-                  A pagar
+                  Previsão a pagar
                 </th>
                 <th class="px-3 py-2 text-right font-semibold">
                   Total

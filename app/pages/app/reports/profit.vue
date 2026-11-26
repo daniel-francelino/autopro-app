@@ -86,9 +86,15 @@ const monthModel = computed({
   get: () => effectiveMonth.value,
   set: (v: string) => { monthParam.value = v }
 })
-// Ano (Anual) e meta de margem (Mensal e Anual): só na sessão; filtros ficam no card de filtros.
+// Ano (Anual): só na sessão. Meta de margem (Mensal e Anual): lembrada no navegador (localStorage); filtros ficam no card de filtros.
 const annualYear = ref(Number(currentMonthBRT.slice(0, 4)))
-const marginTarget = ref(35)
+const DEFAULT_MARGIN_TARGET = 35
+const storedTarget = useLocalStorage<number>('autopro:reports:profit:marginTarget', DEFAULT_MARGIN_TARGET, { initOnMounted: true })
+// Valor salvo inválido (editado à mão, fora de 0 a 100) volta ao padrão, sem quebrar a tela.
+const marginTarget = computed({
+  get: () => Number.isFinite(storedTarget.value) && storedTarget.value >= 0 && storedTarget.value <= 100 ? storedTarget.value : DEFAULT_MARGIN_TARGET,
+  set: (v: number) => { storedTarget.value = v }
+})
 // Modo legado/URL antiga inválido: cai no Mensal.
 if (!['monthly', 'annual'].includes(mode.value)) mode.value = 'monthly'
 function openMonth(m: string) {

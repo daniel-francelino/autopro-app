@@ -23,7 +23,7 @@ O Lucro usa as mesmas definições da Visão Geral. Mesmo mês, mesmo número.
 
 ## 2. Aba Mensal
 
-Seletor de mês e meta de margem (35%, só na sessão). Quatro grupos de cards:
+Seletor de mês e meta de margem (padrão 35%, salva no localStorage do navegador). Grupos de cards:
 
 1. **Realizado**: Receita, Custos (detalhe: peças, comissões pagas, despesas pagas), Lucro realizado, Margem realizada.
 2. **Previsto**: Receita (OS em andamento com entrada no mês), Custos previstos, Lucro previsto. O detalhe de custos separa:
@@ -33,15 +33,17 @@ Seletor de mês e meta de margem (35%, só na sessão). Quatro grupos de cards:
 3. **Projetado** = Realizado + Previsto (receita, custos, lucro, margem).
 4. **Pagamentos** (informativo, não altera lucro nem margem): Recebido e A receber das OS concluídas no mês, com a contagem de OS quitadas, parciais e sem pagamento.
 
-Abaixo: Margem vs meta (bullet de realizada e projetada) e Despesas por grupo (pagas, a pagar e total; grupos fora do lucro em bloco separado, só para consulta).
+Abaixo: Margem vs meta (bullet de realizada e projetada) e Despesas por grupo (pagas, a pagar e total), separadas em **Despesas fixas** e **Despesas variáveis** pelo Comportamento da categoria (migration 133; "Sem classificação" só aparece se houver valor); grupos fora do lucro em bloco separado, só para consulta.
+
+O popover do card Custos (Realizado) mostra Peças, Comissões, Despesas fixas pagas e Despesas variáveis pagas. A quebra vem da migration 134 (`expensesByBehaviorGroup`); sem ela a tela mostra Despesas pagas e a tabela sem divisão. Fixas x variáveis em cards fica no relatório de Custos.
 
 Estados: mês atual é "Parcial até dd/mm"; mês futuro mostra "—" no realizado; erro do previsto não derruba o realizado ("Indisponível" + tentar novamente).
 
 ## 3. Aba Anual
 
-- Os mesmos quatro grupos de cards da aba Mensal, com o período 01/01 a 31/12 (componente compartilhado `ProfitKpiGroups.vue`).
+- Os mesmos grupos de cards da aba Mensal, com o período 01/01 a 31/12 (componente compartilhado `ProfitKpiGroups.vue`).
 - Gráfico "Venda x Custos e margem vs meta" e o bullet "Margem do ano vs meta".
-- Tabela dos 12 meses: Nº OS, Venda total, Custo OS, Comissões, Subtotal, Despesas pagas, Líquido, Margem %, Δ meta (pp) e Margem acumulada. Clique no mês abre a aba Mensal dele.
+- Tabela dos 12 meses: Nº OS, Venda total, Custo OS, Comissões, Despesas fixas, Despesas variáveis (migration 134), Líquido e Margem %. Clique no mês abre a aba Mensal dele.
 - Margem do ano = Σ líquido ÷ Σ venda (não é a média das margens).
 - A soma dos 12 meses da tabela = Realizado dos cards.
 
@@ -54,7 +56,7 @@ Estados: mês atual é "Parcial até dd/mm"; mês futuro mostra "—" no realiza
 | Previsto de comissões (concluídas x em andamento) | `server/utils/report-overview-commissions.ts` (`computeCommissionsForecastByOrderKind`) |
 | Anual | `server/utils/report-annual.ts`, `server/api/reports/annual.get.ts` |
 | Visão Geral (mesma regra) | `server/api/reports/overview.get.ts` |
-| RPCs | `report_overview`, `report_overview_payments`, `report_annual_monthly` (128), `report_profit_monthly_extras` (129, 130, 132), `report_commission_base` (121, 131) |
+| RPCs | `report_overview`, `report_overview_payments`, `report_annual_monthly` (128), `report_profit_monthly_extras` (129, 130, 132, 134), `report_commission_base` (121, 131) |
 | Telas | `ProfitMonthlyView.vue`, `ProfitKpiGroups.vue`, `AnnualView.vue` |
 | Ajuda lateral | `app/constants/page-help/profit.ts` |
 

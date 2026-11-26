@@ -27,13 +27,17 @@ const mode = defineModel<ProfitMode>('mode', { default: 'monthly' })
 const orderStatusFilters = defineModel<string[]>('orderStatusFilters', { default: () => ['completed', 'invoiced', 'delivered'] })
 const orderPaymentStatusFilters = defineModel<string[]>('orderPaymentStatusFilters', { default: () => [] })
 
-// Mês (aba Mensal), ano (aba Anual) e meta de margem (só na sessão) ficam neste mesmo card de filtros.
+// Mês (aba Mensal), ano (aba Anual) e meta de margem (lembrada no navegador) ficam neste mesmo card de filtros.
 const month = defineModel<string>('month', { default: '' })
 const year = defineModel<number>('year', { default: new Date().getFullYear() })
 const target = defineModel<number>('target', { default: 35 })
 
 const targetInput = ref(String(target.value))
 const targetError = ref('')
+// A meta vem do localStorage depois da montagem: mantém o campo em sincronia.
+watch(target, (v) => {
+  targetInput.value = String(v)
+})
 function applyTarget() {
   const raw = targetInput.value.trim().replace(',', '.')
   const n = Number(raw)
