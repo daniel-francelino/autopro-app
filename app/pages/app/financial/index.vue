@@ -171,7 +171,7 @@ const summaryQuery = computed(() => ({
   date_to: dateTo.value || undefined
 }))
 
-const { data, status, refresh } = await useAsyncData(
+const { data, status } = await useAsyncData(
   () => `financial-${debouncedSearch.value}-${statusFilters.value.join(',')}-${typeFilters.value.join(',')}-${dateFrom.value}-${dateTo.value}-${page.value}-${sortByParam.value}-${sortOrderParam.value}`,
   async () => {
     if (!canRead.value) return { items: [], total: 0, page: 1, page_size: PAGE_SIZE } satisfies FinancialResponse
@@ -216,6 +216,7 @@ const accumulatedItems = ref<Entry[]>([])
 const totalFromServer = ref(0)
 
 function mergeIncomingData(newData: typeof data.value) {
+  reloadToken++ // invalidates any in-flight silent reload
   const newItems = newData?.items ?? []
   totalFromServer.value = newData?.total ?? 0
 
@@ -427,6 +428,7 @@ watchDebounced(
 watch(
   [statusFilters, typeFilters, dateFrom, dateTo, categoryFilter, sortByParam, sortOrderParam],
   async () => {
+    reloadToken++ // drop any in-flight silent reload built on the old filters
     accumulatedItems.value = []
     rowSelection.value = {}
     page.value = 1
@@ -454,14 +456,75 @@ function _resetFilters() {
   page.value = 1
 }
 
-async function resetAndRefresh() {
-  accumulatedItems.value = []
-  rowSelection.value = {}
-  if (page.value !== 1) {
-    page.value = 1
-    return
+// ── Local list manager ────────────────────────────────────────────────────────
+// Actions (pay, delete, duplicate...) must not blank the table, drop loaded
+// pages or reset scroll/selection. Instead we patch rows locally for instant
+// feedback and reconcile with the server in the background ("silent" reload:
+// the current rows stay visible until fresh data replaces them).
+
+function dropFromSelection(ids: string[]) {
+  if (!ids.length) return
+  const next = { ...rowSelection.value }
+  for (const id of ids) delete next[id]
+  rowSelection.value = next
+}
+
+function removeLocalItems(ids: string[]) {
+  const idSet = new Set(ids)
+  const before = accumulatedItems.value.length
+  accumulatedItems.value = accumulatedItems.value.filter(item => !idSet.has(String(item.id)))
+  totalFromServer.value = Math.max(0, totalFromServer.value - (before - accumulatedItems.value.length))
+  dropFromSelection(ids)
+}
+
+// Marks rows as paid in place. Returns true when the server order/membership
+// may differ from what is on screen (row left the status filter, or the list
+// is sorted by status), so the caller reconciles in the background.
+function applyPaidLocally(ids: string[], paymentDate?: unknown) {
+  const idSet = new Set(ids)
+  accumulatedItems.value = accumulatedItems.value.map(item =>
+    idSet.has(String(item.id))
+      ? { ...item, status: 'paid', ...(paymentDate ? { payment_date: paymentDate } : {}) }
+      : item
+  )
+  const filteredOut = statusFilters.value.length === 1 && normalizeStatusValue(statusFilters.value[0]) !== 'paid'
+  if (filteredOut) removeLocalItems(ids)
+  return filteredOut || sortByParam.value === 'status_col'
+}
+
+let reloadToken = 0
+
+// Re-fetches every page already loaded (sequence preserved), replacing rows
+// only when the responses arrive. Never touches `page`, loading flags or scroll.
+async function silentReload() {
+  const token = ++reloadToken
+  const pages = Math.max(1, page.value)
+  try {
+    const responses = await Promise.all(
+      Array.from({ length: pages }, (_, i) =>
+        $fetch<FinancialResponse>('/api/financial', { query: { ...requestQuery.value, page: i + 1 } })
+      )
+    )
+    if (token !== reloadToken) return // a newer reload or a filter change superseded this one
+    const seen = new Set<string>()
+    const items: Entry[] = []
+    for (const res of responses) {
+      for (const item of res.items) {
+        if (seen.has(item.id)) continue
+        seen.add(item.id)
+        items.push(item)
+      }
+    }
+    accumulatedItems.value = items
+    totalFromServer.value = responses[0]?.total ?? items.length
+    dropFromSelection(Object.keys(rowSelection.value).filter(id => !seen.has(id)))
+  } catch {
+    // Keep the current rows; the next user action or filter change reloads.
   }
-  await Promise.all([refresh(), refreshSummary()])
+}
+
+async function syncAfterMutation(options: { reloadList: boolean }) {
+  await Promise.all([options.reloadList ? silentReload() : Promise.resolve(), refreshSummary()])
 }
 
 // ── Row selection ─────────────────────────────────────────────────────────────
@@ -498,9 +561,10 @@ async function pay(entry: Entry) {
   isPaying.value = true
   payingEntryId.value = String(entry.id)
   try {
-    await $fetch(`/api/financial/${String(entry.id)}/pay`, { method: 'POST' })
+    const paid = await $fetch<Entry>(`/api/financial/${String(entry.id)}/pay`, { method: 'POST' })
     toast.add({ title: 'Lançamento marcado como pago', color: 'success' })
-    await resetAndRefresh()
+    const needsReload = applyPaidLocally([String(entry.id)], paid?.payment_date)
+    await syncAfterMutation({ reloadList: needsReload })
   } catch (error: unknown) {
     const err = error as { data?: { statusMessage?: string }, statusMessage?: string }
     toast.add({ title: 'Erro', description: err?.data?.statusMessage || err?.statusMessage || 'Falha ao pagar', color: 'error' })
@@ -520,11 +584,25 @@ async function confirmBulkPay() {
   isBulkPaying.value = true
   try {
     const pendingIds = selectedEntries.value.filter(e => !isPaidStatus(e.status)).map(e => String(e.id))
-    await $fetch('/api/financial/pay-entries-bulk', withOrigin('financial_bulk', { method: 'POST', body: { entryIds: pendingIds } }))
-    toast.add({ title: `${pendingIds.length} lançamento(s) marcado(s) como pago`, color: 'success' })
-    rowSelection.value = {}
+    const res = await $fetch<{ data?: { results?: Array<{ entryId: string, status: string }> } }>(
+      '/api/financial/pay-entries-bulk',
+      withOrigin('financial_bulk', { method: 'POST', body: { entryIds: pendingIds } })
+    )
+    const results = res?.data?.results
+    // Without per-entry results, assume every requested id was paid.
+    const paidIds = results
+      ? results.filter(r => r.status === 'paid' || r.status === 'skipped').map(r => String(r.entryId))
+      : pendingIds
+    const failedCount = pendingIds.length - paidIds.length
+    if (failedCount > 0) {
+      toast.add({ title: `${paidIds.length} pago(s), ${failedCount} falharam`, description: 'Os lançamentos com falha continuam selecionados.', color: 'warning' })
+    } else {
+      toast.add({ title: `${paidIds.length} lançamento(s) marcado(s) como pago`, color: 'success' })
+    }
     showBulkPayModal.value = false
-    await resetAndRefresh()
+    const needsReload = applyPaidLocally(paidIds)
+    dropFromSelection(paidIds)
+    await syncAfterMutation({ reloadList: needsReload || failedCount > 0 })
   } catch (error: unknown) {
     const err = error as { data?: { statusMessage?: string }, statusMessage?: string }
     toast.add({ title: 'Erro', description: err?.data?.statusMessage || err?.statusMessage || 'Falha ao pagar em massa', color: 'error' })
@@ -565,7 +643,7 @@ function openEdit(entry: Entry) {
 async function onEntrySaved() {
   showFormModal.value = false
   selectedEntry.value = null
-  await resetAndRefresh()
+  await syncAfterMutation({ reloadList: true })
 }
 
 function onFormViewHistory(entryId: string) {
@@ -598,10 +676,13 @@ async function confirmRemove() {
       body: { reason: deletionReason.value.trim() }
     })
     toast.add({ title: 'Lançamento removido', color: 'success' })
+    const removedId = String(entryPendingDeletion.value.id)
     showDeleteModal.value = false
     entryPendingDeletion.value = null
     deletionReason.value = ''
-    await resetAndRefresh()
+    removeLocalItems([removedId])
+    // Reconcile in background: removal shifts page offsets for the next "load more".
+    await syncAfterMutation({ reloadList: true })
   } catch (error: unknown) {
     const err = error as { data?: { statusMessage?: string, data?: { code?: string } }, statusMessage?: string }
     // COM-44: despesa de comissão paga não se exclui aqui; explica e leva ao estorno da comissão.
@@ -637,25 +718,38 @@ async function confirmBulkDelete() {
   isBulkDeleting.value = true
   try {
     const reason = bulkDeletionReason.value.trim()
-    await Promise.all(selectedIds.value.map(id => $fetch(`/api/financial/${id}`, { method: 'DELETE', body: { reason } })))
-    toast.add({ title: `${selectedIds.value.length} lançamento(s) removido(s)`, color: 'success' })
-    rowSelection.value = {}
-    showBulkDeleteModal.value = false
-    bulkDeletionReason.value = ''
-    await resetAndRefresh()
-  } catch (error: unknown) {
-    const err = error as { data?: { data?: { code?: string } } }
-    // COM-44: em lote, o 409 de lançamento de comissão/pagamento também explica e leva ao estorno.
-    if (err?.data?.data?.code === 'COMMISSION_PAID_EXPENSE') {
+    const ids = [...selectedIds.value]
+    const outcomes = await Promise.allSettled(
+      ids.map(id => $fetch(`/api/financial/${id}`, { method: 'DELETE', body: { reason } }))
+    )
+    const removedIds = ids.filter((_, i) => outcomes[i]!.status === 'fulfilled')
+    const failures = outcomes.filter((o): o is PromiseRejectedResult => o.status === 'rejected')
+    // Itens excluídos saem da tabela na hora; os que falharam continuam visíveis e selecionados.
+    removeLocalItems(removedIds)
+
+    if (!failures.length) {
+      toast.add({ title: `${removedIds.length} lançamento(s) removido(s)`, color: 'success' })
       showBulkDeleteModal.value = false
       bulkDeletionReason.value = ''
-      showCommissionExpenseModal.value = true
-      rowSelection.value = {}
-      // Outros itens do lote podem ter sido excluídos antes do bloqueio.
-      await resetAndRefresh()
     } else {
-      toast.add({ title: 'Erro ao excluir lançamentos', color: 'error' })
+      // COM-44: em lote, o 409 de lançamento de comissão/pagamento também explica e leva ao estorno.
+      const blockedByCommission = failures.some(f =>
+        (f.reason as { data?: { data?: { code?: string } } })?.data?.data?.code === 'COMMISSION_PAID_EXPENSE'
+      )
+      if (blockedByCommission) {
+        showBulkDeleteModal.value = false
+        bulkDeletionReason.value = ''
+        rowSelection.value = {}
+        showCommissionExpenseModal.value = true
+      } else {
+        toast.add({
+          title: 'Erro ao excluir lançamentos',
+          description: `${failures.length} de ${ids.length} não puderam ser excluídos.`,
+          color: 'error'
+        })
+      }
     }
+    await syncAfterMutation({ reloadList: true })
   } finally {
     isBulkDeleting.value = false
   }
@@ -702,7 +796,7 @@ async function duplicate(entry: Entry) {
       }
     })
     toast.add({ title: 'Lançamento duplicado com sucesso', color: 'success' })
-    await resetAndRefresh()
+    await syncAfterMutation({ reloadList: true })
   } catch (error: unknown) {
     const err = error as { data?: { statusMessage?: string }, statusMessage?: string }
     toast.add({ title: 'Erro ao duplicar', description: err?.data?.statusMessage || err?.statusMessage || 'Falha ao duplicar lançamento', color: 'error' })
@@ -760,7 +854,7 @@ async function confirmExtend() {
     toast.add({ title: `${extendCount.value} ocorrência(s) adicionada(s)`, color: 'success' })
     showExtendModal.value = false
     extendingEntry.value = null
-    await resetAndRefresh()
+    await syncAfterMutation({ reloadList: true })
   } catch (error: unknown) {
     const err = error as { data?: { statusMessage?: string }, statusMessage?: string }
     toast.add({ title: 'Erro', description: err?.data?.statusMessage || err?.statusMessage || 'Falha ao adicionar ocorrências', color: 'error' })
