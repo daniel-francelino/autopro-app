@@ -14,7 +14,7 @@ O Lucro usa as mesmas definições da Visão Geral. Mesmo mês, mesmo número.
 | Peças | Custo das OS da receita (`total_cost_amount`). |
 | Comissões | Comissões **pagas** das OS concluídas no período. Conta no mês da conclusão da OS, mesmo que o pagamento seja em outro mês. |
 | Despesas pagas | Por data de pagamento (sem data: vencimento). **Sem nenhuma despesa de comissão.** Só grupos que contam no resultado. |
-| Fora do resultado | Peças e materiais, Investimento, Retirada do sócio, Dívidas e financiamentos. Não reduzem o lucro. |
+| Fora do resultado | Categorias de despesa marcadas como "fora do lucro" (campo `counts_in_result`, Financeiro > Categorias). Padrão sugerido pelo grupo: Peças e materiais, Investimento, Retirada do sócio, Dívidas e financiamentos. Não reduzem o lucro. |
 | Excluídos | Orçamentos, OS canceladas, despesas canceladas. |
 
 - **Lucro realizado** = Receita − Peças − Comissões pagas das OS − Despesas pagas.
