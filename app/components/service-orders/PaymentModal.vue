@@ -327,13 +327,29 @@ watch(() => form.hasDownPayment, rebuildRows)
 watch(() => form.downPaymentAmount, rebuildRows)
 watch(() => form.installmentCount, rebuildRows)
 
-watch(() => form.paymentMethod, () => {
+// Changing a default while the plan is still being built reflects on every
+// row right away (rows can still be tweaked individually afterwards).
+function applyDefaultToRows(patch: Partial<Pick<PlanRow, 'paymentMethod' | 'bankAccountId' | 'paymentTerminalId'>>) {
+  for (const row of rows.value) Object.assign(row, patch)
+}
+
+watch(() => form.paymentMethod, (method) => {
   if (!showTerminalField.value)
     form.paymentTerminalId = ''
+  applyDefaultToRows({
+    paymentMethod: method,
+    ...(showTerminalField.value ? {} : { paymentTerminalId: '' })
+  })
+})
+
+watch(() => form.paymentTerminalId, (terminalId) => {
+  applyDefaultToRows({ paymentTerminalId: terminalId })
 })
 
 watch(() => form.bankAccountId, (bankAccountId, previousId) => {
   if (!bankAccountId || bankAccountId === previousId) return
+
+  applyDefaultToRows({ bankAccountId })
 
   const preferredPaymentMethod = normalizePaymentMethod(selectedBankAccount.value?.preferred_payment_method)
   if (preferredPaymentMethod)
