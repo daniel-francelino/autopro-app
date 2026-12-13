@@ -1,8 +1,10 @@
 import { defineEventHandler, readBody, getRouterParam, createError } from 'h3'
 import { getSupabaseAdminClient } from '../../../../utils/supabase'
+import { revertStatementOnAccount } from '../../../../utils/bank-balance'
 import { requireAuthUser } from '../../../../utils/require-auth'
 import { requireOrgPermission } from '../../../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../../../utils/organization'
+import { recordAudit } from '../../../../utils/audit/record'
 import { fetchBonus } from '../../../../utils/bonuses'
 import { softDeleteFinancialTransaction, FINANCIAL_TRANSACTION_DELETION_SOURCES } from '../../../../utils/financial-transaction-deletion'
 
@@ -31,7 +33,7 @@ interface EmployeeFinancialRecordRow {
  */
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
-  await requireOrgPermission(authUser.id, 'bonuses.delete')
+  await requireOrgPermission(authUser.id, 'bonuses.delete', event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
 
@@ -87,13 +89,7 @@ export default defineEventHandler(async (event) => {
         .eq('organization_id', organizationId)
 
       for (const statement of statements || []) {
-        if (statement.bank_account_id) {
-          await supabase
-            .from('bank_accounts')
-            .update({ current_balance: statement.previous_balance, updated_by: authUser.email })
-            .eq('id', statement.bank_account_id)
-            .eq('organization_id', organizationId)
-        }
+        await revertStatementOnAccount({ supabase, organizationId, statement, userEmail: authUser.email })
         await supabase.from('bank_account_statements').delete().eq('id', statement.id)
       }
 
@@ -136,6 +132,11 @@ export default defineEventHandler(async (event) => {
     .delete()
     .eq('financial_record_id', recordId)
     .eq('bonus_id', bonusId)
+
+  recordAudit(event, {
+    before: typedRecord as unknown as Record<string, unknown>,
+    extra: { reason, reverted_bank_balance: typedRecord.status === 'paid' && !!typedRecord.financial_transaction_id }
+  })
 
   return { success: true }
 })

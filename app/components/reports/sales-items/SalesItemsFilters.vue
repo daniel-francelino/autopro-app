@@ -11,10 +11,12 @@ import {
 
 const props = defineProps<{
   clients: Array<{ value: string, label: string }>
-  orders: Array<{ value: string, label: string }>
+  orders: Array<{ value: string, label: string, description?: string }>
   responsibles: Array<{ value: string, label: string }>
   categories: Array<{ value: string, label: string }>
   statuses: Array<{ value: string, label: string }>
+  // 'completed': status da OS é fixo no servidor, então o filtro fica oculto.
+  scope?: 'completed' | 'custom'
 }>()
 
 const dateFrom = defineModel<string>('dateFrom')
@@ -42,6 +44,18 @@ function toTagOptions(values: Array<{ value: string, label: string }>): TagFilte
     label: value.label,
     color: 'neutral' as const,
     initials: getInitials(value.label)
+  }))
+}
+
+// OS: rótulo é o número (sem iniciais, que não fazem sentido aqui); o cliente aparece ao lado e entra na busca.
+function toOrderOptions(values: Array<{ value: string, label: string, description?: string }>): TagFilterOption[] {
+  return values.map(value => ({
+    value: value.value,
+    // "OS OS4986" -> "OS4986": o número da OS já traz o prefixo.
+    label: value.label.replace(/^OS\s+(?=OS)/i, ''),
+    description: value.description || undefined,
+    color: 'neutral' as const,
+    icon: 'i-lucide-clipboard-list'
   }))
 }
 
@@ -97,7 +111,7 @@ const statusOptions = computed<TagFilterOption[]>(() =>
 
       <div class="col-span-2">
         <p class="mb-1 text-xs font-medium text-muted">
-          Período
+          {{ props.scope === 'custom' ? 'Período (data de entrada)' : 'Período (data de conclusão)' }}
         </p>
         <UiDateRangePicker
           v-model:from="dateFrom"
@@ -137,7 +151,7 @@ const statusOptions = computed<TagFilterOption[]>(() =>
           </p>
           <UiTagFilter
             v-model="orderIds"
-            :options="toTagOptions(props.orders)"
+            :options="toOrderOptions(props.orders)"
             placeholder="Todas as OS"
             class="w-full"
           />
@@ -183,7 +197,7 @@ const statusOptions = computed<TagFilterOption[]>(() =>
       </div>
 
       <div class="col-span-2 grid grid-cols-1 gap-3 lg:grid-cols-3">
-        <div>
+        <div v-if="props.scope === 'custom'">
           <p class="mb-1 text-xs font-medium text-muted">
             Status da OS
           </p>

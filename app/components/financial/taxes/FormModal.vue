@@ -1,5 +1,5 @@
 <script setup lang="ts">
-type Tax = Record<string, any>
+import type { Tax } from '~/types/financial'
 
 const props = defineProps<{
   open: boolean
@@ -107,7 +107,7 @@ const taxTypeOptions = [
         </UFormField>
         <UFormField label="Alíquota (%)" required>
           <UInput
-            v-model="form.rate"
+            v-model.number="form.rate"
             type="number"
             min="0"
             max="100"
@@ -118,7 +118,7 @@ const taxTypeOptions = [
       </div>
     </template>
     <template #footer>
-      <div class="flex justify-end gap-2">
+      <div class="flex justify-between gap-2">
         <UButton
           label="Cancelar"
           color="neutral"

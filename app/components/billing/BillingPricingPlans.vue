@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useAuth } from '~/composables/useAuth'
-import { PostHogEvent } from '~/types/analytics'
+import { ActionCode } from '~/constants/action-codes'
 
 type PricingPage = {
   title: string
@@ -43,25 +43,32 @@ const items = ref([
 ])
 
 const toast = useToast()
+const { track } = useAnalytics()
 const auth = useAuth()
-const { capture } = usePostHog()
+const workshop = useWorkshopPermissions()
+
+// Membro de organização sem subscription.manage não contrata (o servidor responde 403).
+// Quem ainda não tem organização (primeira assinatura) continua livre.
+const checkoutBlocked = computed(() =>
+  Boolean(workshop.organizationId.value) && !workshop.can(ActionCode.SUBSCRIPTION_MANAGE)
+)
 
 async function startCheckout(priceId: string) {
   await auth.ensureReady()
 
   if (!auth.isAuthenticated.value) {
-    capture(PostHogEvent.PricingLoginRedirected, {
-      price_id: priceId
-    })
+    track('pricing_login_redirected')
     await navigateTo('/login')
     return
   }
 
+  if (checkoutBlocked.value) {
+    toast.add({ title: 'Sem permissão', description: 'Apenas quem gerencia a assinatura pode contratar um plano. Fale com o administrador da oficina.', color: 'warning' })
+    return
+  }
+
   try {
-    capture(PostHogEvent.PricingCheckoutStarted, {
-      billing_interval: isYearly.value === '1' ? 'yearly' : 'monthly',
-      price_id: priceId
-    })
+    track('pricing_checkout_started', { attribution: readAttribution() })
     const { url } = await $fetch<{ url: string }>('/api/billing/checkout', {
       method: 'POST',
       body: {
@@ -74,7 +81,10 @@ async function startCheckout(priceId: string) {
     await navigateTo(url, { external: true })
   } catch (error: unknown) {
     const err = error as FetchErrorLike
-    const message = err?.data?.statusMessage || err?.statusMessage || 'Não foi possível iniciar o checkout'
+    const status = (error as { status?: number, statusCode?: number })?.statusCode || (error as { status?: number })?.status
+    const message = status === 403
+      ? 'Você não tem permissão para contratar um plano. Fale com o administrador da oficina.'
+      : err?.data?.statusMessage || err?.statusMessage || 'Não foi possível iniciar o checkout'
     toast.add({ title: 'Erro', description: message, color: 'error' })
   }
 }
@@ -91,18 +101,10 @@ const plansWithActions = computed(() => {
       ...plan,
       button: {
         ...(plan.button || {}),
+        disabled: checkoutBlocked.value,
         onClick: () => startCheckout(priceId)
       }
     }
-  })
-})
-
-watch(isYearly, (value, previousValue) => {
-  if (value === previousValue)
-    return
-
-  capture(PostHogEvent.PricingBillingIntervalChanged, {
-    billing_interval: value === '1' ? 'yearly' : 'monthly'
   })
 })
 </script>
@@ -116,6 +118,7 @@ watch(isYearly, (value, previousValue) => {
     >
       <template #links>
         <UTabs
+          v-if="items.length > 1"
           v-model="isYearly"
           :items="items"
           color="neutral"
@@ -142,6 +145,7 @@ watch(isYearly, (value, previousValue) => {
         </div>
 
         <UTabs
+          v-if="items.length > 1"
           v-model="isYearly"
           :items="items"
           color="neutral"

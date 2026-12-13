@@ -4,7 +4,6 @@ import type { FormSubmitEvent } from '@nuxt/ui'
 import { useAuth } from '~/composables/useAuth'
 import { useWorkshopBootstrap } from '~/composables/useWorkshopBootstrap'
 import { resolveAuthenticatedDestination } from '~/middleware/auth.global'
-import { PostHogEvent } from '~/types/analytics'
 
 definePageMeta({
   layout: 'auth'
@@ -16,10 +15,10 @@ useSeoMeta({
 })
 
 const toast = useToast()
+const showApiError = useApiErrorToast()
 const auth = useAuth()
 const bootstrap = useWorkshopBootstrap()
 const router = useRouter()
-const { capture } = usePostHog()
 const rememberedEmail = useCookie<string | null>('remembered-login-email', {
   default: () => null,
   maxAge: 60 * 60 * 24 * 90,
@@ -65,10 +64,6 @@ async function onSubmit(payload?: FormSubmitEvent<Schema>) {
   else
     rememberedEmail.value = null
 
-  capture(PostHogEvent.AuthLoginSubmitted, {
-    remember: payload.data.remember ?? true
-  })
-
   try {
     await auth.login({
       email: payload.data.email,
@@ -86,13 +81,7 @@ async function onSubmit(payload?: FormSubmitEvent<Schema>) {
 
     await router.push(resolveAuthenticatedDestination(bootstrap))
   } catch (error: unknown) {
-    const err = error as { data?: { statusMessage?: string }, statusMessage?: string }
-    const message = err?.data?.statusMessage || err?.statusMessage || 'Não foi possível entrar'
-    toast.add({
-      title: 'Erro',
-      description: message,
-      color: 'error'
-    })
+    showApiError(error, 'Erro', 'Não foi possível entrar')
   } finally {
     submitting.value = false
   }

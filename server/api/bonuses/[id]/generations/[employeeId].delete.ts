@@ -3,6 +3,7 @@ import { getSupabaseAdminClient } from '../../../../utils/supabase'
 import { requireAuthUser } from '../../../../utils/require-auth'
 import { requireOrgPermission } from '../../../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../../../utils/organization'
+import { recordAudit } from '../../../../utils/audit/record'
 import { fetchBonus, currentMonthStart } from '../../../../utils/bonuses'
 
 interface BonusGenerationRow {
@@ -26,7 +27,7 @@ interface BonusGenerationRow {
  */
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
-  await requireOrgPermission(authUser.id, 'bonuses.update')
+  await requireOrgPermission(authUser.id, 'bonuses.update', event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
 
@@ -77,6 +78,8 @@ export default defineEventHandler(async (event) => {
   if (deleteError) {
     throw createError({ statusCode: 500, statusMessage: `Failed to reprocess bonus generation: ${deleteError.message}` })
   }
+
+  recordAudit(event, { before: typedGeneration as unknown as Record<string, unknown> })
 
   return { success: true }
 })

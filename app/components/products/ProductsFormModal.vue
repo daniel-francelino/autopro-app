@@ -377,7 +377,7 @@ async function save() {
                   required
                 >
                   <UInput
-                    v-model="form.code"
+                    v-model.number="form.code"
                     icon="i-lucide-scan-barcode"
                     :trailing-icon="isLoadingNextCode ? 'i-lucide-loader-circle' : undefined"
                     type="number"
@@ -556,7 +556,7 @@ async function save() {
 
     <template #footer>
       <div class="flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between lg:px-6">
-        <div class="flex items-center justify-end gap-3">
+        <div class="flex w-full items-center justify-between gap-3">
           <UButton
             label="Cancelar"
             icon="i-lucide-x"

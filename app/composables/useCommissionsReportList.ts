@@ -1,11 +1,19 @@
+import type { WatchSource } from 'vue'
+
 export interface CommissionReportItem {
   id: string
   employee_name: string
   order_number: string | null
   order_entry_date: string | null
+  order_completion_date?: string | null
   order_status: string | null
   order_payment_status: string | null
   reference_date: string
+  /** Vigência efetiva (due_date ?? reference_date). Pode faltar antes das migrations. */
+  due_date?: string | null
+  /** false = sem vigência gravada; due_date vem da data de referência. */
+  due_date_is_stored?: boolean
+  payment_date?: string | null
   amount: number
   status: string
 }
@@ -15,7 +23,18 @@ export interface CommissionSummary {
   totalPaid?: number
   totalPending?: number
   employeeCount?: number
+  employeeCountWithCommission?: number
   count?: number
+  pendingOverdue?: { count: number, total: number }
+  unlaunched?: {
+    total: number
+    orders: number
+    completed: { total: number, releasableNow: number, awaitingReceipt: number, orders: number, ordersByMode: { full: number, proportional: number } }
+    inProgress: { total: number, orders: number }
+  } | null
+  unlaunchedUnavailable?: boolean
+  paidCount?: number
+  pendingCount?: number
 }
 
 export interface CommissionCharts {
@@ -44,11 +63,14 @@ export interface CommissionsListFilters {
   selectedEmployees: Ref<string[]>
   commissionStatus: Ref<string[]>
   recordType: Ref<string[]>
-  orderStatusFilters: Ref<string[]>
-  paymentStatusFilters: Ref<string[]>
-  paymentMethods: Ref<string[]>
   sortBy: Ref<string> | ComputedRef<string>
   sortOrder: Ref<string> | ComputedRef<string>
+  // Visão "Personalizado" (pesquisa avançada). Ausentes = comportamento de "Por pagamento".
+  dateField?: Ref<string> | ComputedRef<string>
+  orderStatus?: Ref<string[]> | ComputedRef<string[]>
+  orderPaymentStatus?: Ref<string[]> | ComputedRef<string[]>
+  orderPaymentMethod?: Ref<string[]> | ComputedRef<string[]>
+  searchTerm?: Ref<string> | ComputedRef<string>
 }
 
 /**
@@ -79,14 +101,17 @@ export function useCommissionsReportList(filters: CommissionsListFilters, pageSi
         query: {
           dateFrom: filters.dateFrom.value,
           dateTo: filters.dateTo.value,
+          // Base de data: "Por pagamento" usa a vigência; "Personalizado" deixa escolher (o servidor valida o valor).
+          dateField: filters.dateField?.value || 'due',
           page,
           pageSize: limit,
           employeeIds: filters.selectedEmployees.value.length ? filters.selectedEmployees.value : undefined,
-          status: filters.commissionStatus.value.length === 1 ? filters.commissionStatus.value[0] : undefined,
-          recordType: filters.recordType.value.length === 1 ? filters.recordType.value[0] : undefined,
-          orderStatusFilters: filters.orderStatusFilters.value.length ? filters.orderStatusFilters.value : undefined,
-          paymentStatusFilters: filters.paymentStatusFilters.value.length ? filters.paymentStatusFilters.value : undefined,
-          paymentMethods: filters.paymentMethods.value.length ? filters.paymentMethods.value : undefined,
+          status: filters.commissionStatus.value.length ? filters.commissionStatus.value : undefined,
+          recordType: filters.recordType.value.length ? filters.recordType.value : undefined,
+          orderStatusFilters: filters.orderStatus?.value.length ? filters.orderStatus.value : undefined,
+          paymentStatusFilters: filters.orderPaymentStatus?.value.length ? filters.orderPaymentStatus.value : undefined,
+          paymentMethods: filters.orderPaymentMethod?.value.length ? filters.orderPaymentMethod.value : undefined,
+          searchTerm: filters.searchTerm?.value || undefined,
           sortBy: filters.sortBy.value,
           sortOrder: filters.sortOrder.value
         }
@@ -105,9 +130,9 @@ export function useCommissionsReportList(filters: CommissionsListFilters, pageSi
   watch(
     [
       filters.dateFrom, filters.dateTo, filters.selectedEmployees, filters.commissionStatus,
-      filters.recordType, filters.orderStatusFilters, filters.paymentStatusFilters,
-      filters.paymentMethods, filters.sortBy, filters.sortOrder
-    ],
+      filters.recordType, filters.sortBy, filters.sortOrder,
+      filters.dateField, filters.orderStatus, filters.orderPaymentStatus, filters.orderPaymentMethod, filters.searchTerm
+    ].filter(Boolean) as WatchSource[],
     () => list.reset()
   )
 

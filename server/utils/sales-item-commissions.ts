@@ -19,6 +19,7 @@
 // left as-is rather than gaining a new-model branch it would never take.
 
 import { roundMoney, normalizeId } from './report-helpers'
+import { allocateOrderTotalAcrossItems } from './sales-items-scope'
 
 export interface CommissionEmployeeRecord {
   id: string
@@ -48,6 +49,7 @@ export interface CommissionFinancialRecord {
   service_order_id?: string | null
   record_type?: string | null
   amount?: number | string | null
+  status?: string | null
 }
 
 export function normalizeNumber(value: unknown): number {
@@ -268,4 +270,50 @@ export function computeOrderItemCommissionMap({
   }
 
   return commissionByItemKey
+}
+
+/** Lançamento de comissão válido para os relatórios: tipo comissão, valor > 0 e status diferente de cancelado (mesma regra do relatório de Comissões). */
+export function isActiveCommissionRecord(record: CommissionFinancialRecord | null | undefined): boolean {
+  return isCommissionRecord(record?.record_type)
+    && normalizeNumber(record?.amount) > 0
+    && String(record?.status ?? '').trim().toLowerCase() !== 'cancelled'
+}
+
+/** orderId -> (employeeId -> total lançado). Base única de "comissão lançada" por OS. */
+export function buildCommissionRecordTotalsByOrder(records: CommissionFinancialRecord[]): Map<string, Map<string, number>> {
+  const byOrder = new Map<string, Map<string, number>>()
+  for (const record of records) {
+    const orderId = normalizeId(record?.service_order_id)
+    const employeeId = normalizeId(record?.employee_id)
+    if (!orderId || !employeeId) continue
+    const perEmployee = byOrder.get(orderId) ?? new Map<string, number>()
+    perEmployee.set(employeeId, roundMoney(normalizeNumber(perEmployee.get(employeeId)) + normalizeNumber(record?.amount)))
+    byOrder.set(orderId, perEmployee)
+  }
+  return byOrder
+}
+
+/**
+ * Ajusta a comissão por item para que a soma da OS seja EXATAMENTE o que foi lançado (employee_financial_records),
+ * igual ao relatório de Comissões. A distribuição entre itens segue o peso da comissão já calculada; sem ela, o valor do item.
+ * `responsibleIds` restringe o total aos funcionários filtrados. OS sem lançamento permanece como está.
+ */
+export function reconcileItemCommissionsToRecords(
+  commissionByItemKey: Map<string, number>,
+  items: Array<{ key: string, totalValue: number }>,
+  recordTotalsByEmployee: Map<string, number> | undefined,
+  responsibleIds: Set<string>
+): Map<string, number> {
+  if (!recordTotalsByEmployee || items.length === 0) return commissionByItemKey
+  let target = 0
+  for (const [employeeId, amount] of recordTotalsByEmployee) {
+    if (responsibleIds.size === 0 || responsibleIds.has(employeeId)) target += amount
+  }
+  target = roundMoney(target)
+  const current = items.map(item => normalizeNumber(commissionByItemKey.get(item.key)))
+  const weights = current.reduce((acc, value) => acc + value, 0) > 0 ? current : items.map(item => Math.max(item.totalValue, 0))
+  const allocated = allocateOrderTotalAcrossItems(weights, target)
+  const next = new Map(commissionByItemKey)
+  items.forEach((item, index) => next.set(item.key, roundMoney(allocated[index] ?? 0)))
+  return next
 }

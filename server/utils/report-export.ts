@@ -1,9 +1,19 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 import type { PDFFont } from 'pdf-lib'
+import { createError, defineEventHandler } from 'h3'
+import type { EventHandlerRequest, H3Event } from 'h3'
 
 // ─── File utils ───
+// Número negativo legítimo (ex.: "-10", "-1.234,50", "-R$ 10,00"): não é fórmula, permanece como número.
+const NEGATIVE_NUMBER_PATTERN = /^-\s?(?:R\$\s?)?\d[\d.,]*$/
+// Início de fórmula, mesmo precedido de espaços/aspas, ou iniciado por tab/CR.
+const FORMULA_START_PATTERN = /^(?:[\s"]*[=+\-@]|[\t\r])/
+
 export function csvEscape(value: unknown) {
-  const text = String(value ?? '').replace(/\r?\n/g, ' ')
+  let text = String(value ?? '').replace(/\r?\n/g, ' ')
+  // Injeção de fórmula (CSV injection): textos que o Excel interpretaria como fórmula viram texto literal.
+  const isNumber = typeof value === 'number' && Number.isFinite(value)
+  if (!isNumber && FORMULA_START_PATTERN.test(text) && !NEGATIVE_NUMBER_PATTERN.test(text)) text = `'${text}`
   return `"${text.replace(/"/g, '""')}"`
 }
 
@@ -26,6 +36,31 @@ export function toLocalDateOnly(date: Date) {
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
+}
+
+// ─── Error boundary ───
+export const EXPORT_GENERIC_ERROR_MESSAGE = 'Não foi possível gerar o relatório. Tente novamente.'
+
+/**
+ * Erros 4xx (auth, permissão, validação, "sem dados") passam como estão.
+ * Qualquer outro (inclusive erro de banco, que chega com detalhe interno na mensagem) é logado
+ * no servidor e vira mensagem genérica 500 para o cliente.
+ */
+export function toSafeExportError(error: unknown, context = 'report-export') {
+  const statusCode = Number((error as { statusCode?: unknown })?.statusCode)
+  if (Number.isInteger(statusCode) && statusCode >= 400 && statusCode < 500) return error
+  console.error(`[${context}] export failed:`, error)
+  return createError({ statusCode: 500, statusMessage: EXPORT_GENERIC_ERROR_MESSAGE })
+}
+
+export function defineReportExportHandler<T>(context: string, handler: (event: H3Event<EventHandlerRequest>) => Promise<T>) {
+  return defineEventHandler(async (event) => {
+    try {
+      return await handler(event)
+    } catch (error) {
+      throw toSafeExportError(error, context)
+    }
+  })
 }
 
 // ─── PDF builder ───
@@ -218,10 +253,10 @@ export async function buildReportDownloadData({
   footerNotes?: string[]
 }) {
   if (!Array.isArray(columns) || columns.length === 0) {
-    throw new Error('As colunas do relatório são obrigatórias.')
+    throw createError({ statusCode: 500, statusMessage: EXPORT_GENERIC_ERROR_MESSAGE })
   }
   if (!Array.isArray(rows) || rows.length === 0) {
-    throw new Error('Não há dados para exportar.')
+    throw createError({ statusCode: 400, statusMessage: 'Não há dados para exportar.' })
   }
 
   const normalizedColumns = columns.map(column => ({

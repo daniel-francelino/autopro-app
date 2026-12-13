@@ -1,7 +1,7 @@
 <script setup lang="ts">
 definePageMeta({
   layout: 'admin',
-  middleware: ['workshop-admin']
+  middleware: ['owner-only']
 })
 useSeoMeta({ title: 'Fiscal — Empresas Focus NFe' })
 
@@ -20,8 +20,8 @@ const PAGE_SIZE = 50
 const { data, status, refresh } = await useAsyncData(
   'admin-focusnfe-companies',
   () =>
-    requestFetch<{ success: boolean, data: any[], total?: number }>(
-      '/api/fiscal/company',
+    requestFetch<{ success: boolean, data: FiscalCompany[], total?: number }>(
+      '/api/admin/fiscal/companies',
       {
         headers: requestHeaders,
         query: {
@@ -79,22 +79,44 @@ const STATE_OPTIONS = [
   'TO'
 ].map(s => ({ value: s, label: s }))
 
+type FiscalCompany = {
+  id: string
+  name?: string | null
+  trade_name?: string | null
+  business_id?: string | null
+  individual_id?: string | null
+  state_registration?: string | number | null
+  municipal_registration?: string | number | null
+  tax_regime?: string | number | null
+  street?: string | null
+  address_number?: string | number | null
+  complement?: string | null
+  neighborhood?: string | null
+  municipality?: string | null
+  state?: string | null
+  zip_code?: string | number | null
+  email?: string | null
+  phone?: string | null
+  nfse_enabled?: boolean | null
+  [key: string]: unknown
+}
+
 function defaultForm() {
   return {
     name: '',
     trade_name: '',
     business_id: '',
     individual_id: '',
-    state_registration: '' as string | number,
-    municipal_registration: '' as string | number,
+    state_registration: '' as string,
+    municipal_registration: '' as string,
     tax_regime: undefined as number | undefined,
     street: '',
-    address_number: '' as string | number,
+    address_number: '' as string,
     complement: '',
     neighborhood: '',
     municipality: '',
     state: '',
-    zip_code: '' as string | number,
+    zip_code: '' as string,
     email: '',
     phone: '',
     nfse_enabled: false
@@ -104,7 +126,7 @@ function defaultForm() {
 // ─── Create / Edit modal ───────────────────────────────────────────────────────
 
 const showFormModal = ref(false)
-const editingCompany = ref<any>(null)
+const editingCompany = ref<FiscalCompany | null>(null)
 const formLoading = ref(false)
 const form = ref(defaultForm())
 
@@ -114,23 +136,23 @@ function openCreate() {
   showFormModal.value = true
 }
 
-function openEdit(company: any) {
+function openEdit(company: FiscalCompany) {
   editingCompany.value = company
   form.value = {
     name: company.name ?? '',
     trade_name: company.trade_name ?? '',
     business_id: company.business_id ?? '',
     individual_id: company.individual_id ?? '',
-    state_registration: company.state_registration ?? '',
-    municipal_registration: company.municipal_registration ?? '',
+    state_registration: String(company.state_registration ?? ''),
+    municipal_registration: String(company.municipal_registration ?? ''),
     tax_regime: company.tax_regime ? Number(company.tax_regime) : undefined,
     street: company.street ?? '',
-    address_number: company.address_number ?? '',
+    address_number: String(company.address_number ?? ''),
     complement: company.complement ?? '',
     neighborhood: company.neighborhood ?? '',
     municipality: company.municipality ?? '',
     state: company.state ?? '',
-    zip_code: company.zip_code ?? '',
+    zip_code: String(company.zip_code ?? ''),
     email: company.email ?? '',
     phone: company.phone ?? '',
     nfse_enabled: company.nfse_enabled ?? false
@@ -153,7 +175,7 @@ async function submitForm() {
 
   formLoading.value = true
   try {
-    const payload: Record<string, any> = {
+    const payload: Record<string, unknown> = {
       name: form.value.name,
       nfse_enabled: form.value.nfse_enabled
     }
@@ -187,13 +209,13 @@ async function submitForm() {
     if (form.value.phone) payload.phone = form.value.phone
 
     if (editingCompany.value) {
-      await $fetch(`/api/fiscal/company/${editingCompany.value.id}`, {
+      await $fetch(`/api/admin/fiscal/companies/${editingCompany.value.id}`, {
         method: 'PUT',
         body: payload
       })
       toast.add({ title: 'Empresa atualizada com sucesso', color: 'success' })
     } else {
-      await $fetch('/api/fiscal/company', {
+      await $fetch('/api/admin/fiscal/companies', {
         method: 'POST',
         body: payload
       })
@@ -202,7 +224,8 @@ async function submitForm() {
 
     showFormModal.value = false
     refresh()
-  } catch (e: any) {
+  } catch (err: unknown) {
+    const e = err as { data?: { data?: { error?: string }, message?: string }, message?: string } | null
     const detail
       = e?.data?.data?.error
         ?? e?.data?.message
@@ -221,10 +244,10 @@ async function submitForm() {
 // ─── Delete modal ──────────────────────────────────────────────────────────────
 
 const showDeleteModal = ref(false)
-const deletingCompany = ref<any>(null)
+const deletingCompany = ref<FiscalCompany | null>(null)
 const deleteLoading = ref(false)
 
-function openDelete(company: any) {
+function openDelete(company: FiscalCompany) {
   deletingCompany.value = company
   showDeleteModal.value = true
 }
@@ -233,14 +256,15 @@ async function confirmDelete() {
   if (!deletingCompany.value) return
   deleteLoading.value = true
   try {
-    await $fetch(`/api/fiscal/company/${deletingCompany.value.id}`, {
+    await $fetch(`/api/admin/fiscal/companies/${deletingCompany.value.id}`, {
       method: 'DELETE'
     })
     toast.add({ title: 'Empresa excluída com sucesso', color: 'success' })
     showDeleteModal.value = false
     deletingCompany.value = null
     refresh()
-  } catch (e: any) {
+  } catch (err: unknown) {
+    const e = err as { data?: { data?: { error?: string }, message?: string }, message?: string } | null
     const detail
       = e?.data?.data?.error
         ?? e?.data?.message
@@ -272,7 +296,7 @@ const columns = [
   { id: 'actions', header: '', enableSorting: false }
 ]
 
-function formatDocument(company: any) {
+function formatDocument(company: FiscalCompany) {
   return company.business_id || company.individual_id || '—'
 }
 
@@ -296,7 +320,7 @@ function certificateColor(val: string | null) {
 
 <template>
   <UDashboardPanel>
-    <UDashboardNavbar title="Empresas Focus NFe" />
+    <AppPageHeader title="Empresas Focus NFe" />
     <div class="p-6 space-y-8 overflow-auto">
       <AppDataTable
         v-model:search-term="searchCnpj"
@@ -310,28 +334,26 @@ function certificateColor(val: string | null) {
         search-placeholder="Buscar por CNPJ..."
         empty-icon="i-lucide-building"
         empty-title="Nenhuma empresa encontrada"
-        empty-description="Nenhuma empresa Focus NFe foi cadastrada ainda."
+        empty-description="Cadastre a primeira empresa para habilitar a emissão de NFS-e."
       >
         <template #toolbar-right>
-          <UButton icon="i-lucide-plus" @click="openCreate">
+          <UButton
+            icon="i-lucide-plus"
+            size="sm"
+            @click="openCreate"
+          >
             Nova empresa
           </UButton>
         </template>
 
         <template #document-cell="{ row }">
           <span class="font-mono text-sm">{{
-            formatDocument(row.original)
+            formatDocument(row.original as FiscalCompany)
           }}</span>
         </template>
 
         <template #nfse_enabled-cell="{ row }">
-          <UBadge
-            :color="row.original.nfse_enabled ? 'success' : 'neutral'"
-            variant="subtle"
-            size="sm"
-          >
-            {{ row.original.nfse_enabled ? "Habilitado" : "Desabilitado" }}
-          </UBadge>
+          <AdminStatusBadge kind="enabled" :value="Boolean(row.original.nfse_enabled)" />
         </template>
 
         <template #certificate_valid_until-cell="{ row }">
@@ -340,6 +362,7 @@ function certificateColor(val: string | null) {
             :color="
               certificateColor(String(row.original.certificate_valid_until))
             "
+            icon="i-lucide-shield-check"
             variant="subtle"
             size="sm"
           >
@@ -356,14 +379,16 @@ function certificateColor(val: string | null) {
               variant="ghost"
               size="xs"
               icon="i-lucide-pencil"
-              @click="openEdit(row.original)"
+              aria-label="Editar empresa"
+              @click="openEdit(row.original as FiscalCompany)"
             />
             <UButton
               variant="ghost"
               size="xs"
               color="error"
               icon="i-lucide-trash-2"
-              @click="openDelete(row.original)"
+              aria-label="Excluir empresa"
+              @click="openDelete(row.original as FiscalCompany)"
             />
           </div>
         </template>
@@ -500,11 +525,15 @@ function certificateColor(val: string | null) {
     </template>
 
     <template #footer>
-      <div class="flex justify-end gap-2">
+      <div class="flex justify-between gap-2">
         <UButton variant="ghost" @click="showFormModal = false">
           Cancelar
         </UButton>
-        <UButton :loading="formLoading" @click="submitForm">
+        <UButton
+          icon="i-lucide-save"
+          :loading="formLoading"
+          @click="submitForm"
+        >
           {{ editingCompany ? "Salvar alterações" : "Criar empresa" }}
         </UButton>
       </div>
@@ -521,11 +550,16 @@ function certificateColor(val: string | null) {
       </p>
     </template>
     <template #footer>
-      <div class="flex justify-end gap-2">
+      <div class="flex justify-between gap-2">
         <UButton variant="ghost" @click="showDeleteModal = false">
           Cancelar
         </UButton>
-        <UButton color="error" :loading="deleteLoading" @click="confirmDelete">
+        <UButton
+          color="error"
+          icon="i-lucide-trash-2"
+          :loading="deleteLoading"
+          @click="confirmDelete"
+        >
           Excluir
         </UButton>
       </div>

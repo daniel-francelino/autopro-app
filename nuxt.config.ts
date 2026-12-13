@@ -1,3 +1,29 @@
+// tsconfig.node.json (que tipa este arquivo) não inclui as augmentations geradas pelos módulos;
+// sem isto, `robots` em routeRules não existe no tipo (TS2353). Arquivo gerado por `nuxt prepare`.
+import type {} from './.nuxt/types/nuxt-robots-nitro'
+import { readdirSync } from 'node:fs'
+
+// Páginas de conteúdo público (content/paginas/*.md), servidas em /<slug>.
+const contentSlugs = readdirSync('content/paginas')
+  .filter(file => file.endsWith('.md'))
+  .map(file => file.replace(/\.md$/, ''))
+const publicPaths = [...contentSlugs.map(slug => `/${slug}`), '/perguntas-frequentes']
+
+// Áreas privadas: bloqueadas em todos os grupos do robots.txt.
+const privatePaths = [
+  '/app',
+  '/admin',
+  '/api',
+  '/login',
+  '/signup',
+  '/forgot-password',
+  '/reset-password',
+  '/onboarding',
+  '/checkout',
+  '/subscription',
+  '/403'
+]
+
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
   modules: [
@@ -7,6 +33,8 @@ export default defineNuxtConfig({
     '@nuxt/content',
     '@vueuse/nuxt',
     'nuxt-og-image',
+    '@nuxtjs/robots',
+    '@nuxtjs/sitemap',
     '@vite-pwa/nuxt'
   ],
 
@@ -17,14 +45,22 @@ export default defineNuxtConfig({
   app: {
     head: {
       link: [
+        { rel: 'icon', type: 'image/svg+xml', href: '/icons/autopro-icon.svg' },
         { rel: 'icon', type: 'image/x-icon', href: '/favicon.ico' },
         { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/favicon.png' },
-        { rel: 'apple-touch-icon', sizes: '180x180', href: '/icons/apple-touch-icon.png' }
+        { rel: 'apple-touch-icon', sizes: '180x180', href: '/icons/apple-touch-icon.png' },
+        { rel: 'mask-icon', href: '/icons/autopro-mono.svg', color: '#8b5cf6' }
       ]
     }
   },
 
-  css: ['driver.js/dist/driver.css', '~/assets/css/main.css'],
+  css: ['~/assets/css/main.css'],
+
+  site: {
+    url: process.env.NUXT_PUBLIC_SITE_URL || 'https://autopro.beenk.com.br',
+    name: 'AutoPro',
+    defaultLocale: 'pt-BR'
+  },
 
   colorMode: {
     preference: 'light',
@@ -42,6 +78,9 @@ export default defineNuxtConfig({
     supabaseAnonKey: process.env.SUPABASE_ANON_KEY,
     supabaseServiceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY,
 
+    // Telemetria própria (docs/metrics/usage-metrics-plan.md): segredo do HMAC que pseudonimiza o usuário.
+    analyticsHashSecret: process.env.ANALYTICS_HASH_SECRET,
+
     stripeSecretKey: process.env.STRIPE_SECRET_KEY,
     stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET,
     stripeAllowedPriceIds: process.env.STRIPE_ALLOWED_PRICE_IDS,
@@ -49,7 +88,13 @@ export default defineNuxtConfig({
       process.env.STRIPE_BILLING_PORTAL_CONFIGURATION_ID,
 
     public: {
-      siteUrl: process.env.NUXT_PUBLIC_SITE_URL ?? '',
+      // Telemetria própria: ligada só em produção e quando NUXT_PUBLIC_ANALYTICS_ENABLED=true.
+      analyticsEnabled:
+        process.env.NODE_ENV === 'production'
+        && process.env.NUXT_PUBLIC_ANALYTICS_ENABLED === 'true',
+      siteUrl:
+        process.env.NUXT_PUBLIC_SITE_URL
+        || (process.env.NODE_ENV === 'production' ? 'https://autopro.beenk.com.br' : ''),
       oneSignalEnabled:
         process.env.NODE_ENV === 'production'
         && process.env.NUXT_PUBLIC_ONESIGNAL_ENABLED === 'true',
@@ -63,12 +108,6 @@ export default defineNuxtConfig({
       oneSignalServiceWorkerScope:
         process.env.NUXT_PUBLIC_ONESIGNAL_SERVICE_WORKER_SCOPE
         ?? '/push/onesignal/',
-      posthogEnabled:
-        process.env.NODE_ENV === 'production'
-        && process.env.NUXT_PUBLIC_POSTHOG_ENABLED === 'true',
-      posthogHost:
-        process.env.NUXT_PUBLIC_POSTHOG_HOST ?? 'https://us.i.posthog.com',
-      posthogKey: process.env.NUXT_PUBLIC_POSTHOG_KEY ?? '',
       stripeStarterPriceId: process.env.NUXT_PUBLIC_STRIPE_PRICE_ID_STARTER ?? '',
       stripeProPriceId: process.env.NUXT_PUBLIC_STRIPE_PRICE_ID_PRO ?? '',
       stripeFiscalPriceId: process.env.NUXT_PUBLIC_STRIPE_PRICE_ID_FISCAL ?? ''
@@ -78,9 +117,21 @@ export default defineNuxtConfig({
   routeRules: {
     '/': { prerender: true },
     '/pricing': { prerender: true },
-    '/app': { prerender: false },
-    '/app/**': { prerender: false },
-    '/checkout/**': { prerender: false },
+    '/perguntas-frequentes': { prerender: true },
+    '/llms.txt': { prerender: true },
+    ...Object.fromEntries(contentSlugs.map(slug => [`/${slug}`, { prerender: true }])),
+    '/app/reports/annual': { redirect: { to: '/app/reports/profit?mode=annual', statusCode: 302 } },
+    '/app': { prerender: false, robots: false },
+    '/app/**': { prerender: false, robots: false },
+    '/checkout/**': { prerender: false, robots: false },
+    '/admin/**': { robots: false },
+    '/login': { robots: false },
+    '/signup': { robots: false },
+    '/forgot-password': { robots: false },
+    '/reset-password': { robots: false },
+    '/onboarding': { robots: false },
+    '/subscription': { robots: false },
+    '/403': { robots: false },
     '/api/**': { cors: true }
   },
 
@@ -92,6 +143,7 @@ export default defineNuxtConfig({
   compatibilityDate: '2024-07-11',
 
   nitro: {
+    compressPublicAssets: true
     // prerender is disabled in dev — it caused the "Dev server is unavailable" error
     // by making Nitro crawl links during startup before Vite was ready
     // prerender: {
@@ -224,5 +276,59 @@ export default defineNuxtConfig({
     devOptions: {
       enabled: false
     }
+  },
+
+  // Política para IA: busca e acesso a pedido permitidos nas páginas públicas;
+  // treino permitido só no público; agregadores sem benefício bloqueados.
+  // Ver docs/seo/geo-audit-brasil.md §5.
+  robots: {
+    // grupo `*` (todos os demais agentes)
+    disallow: privatePaths,
+    groups: [
+      {
+        userAgent: [
+          'Googlebot',
+          'Bingbot',
+          'OAI-SearchBot',
+          'ChatGPT-User',
+          'Claude-SearchBot',
+          'Claude-User',
+          'PerplexityBot',
+          'Perplexity-User',
+          'Applebot'
+        ],
+        disallow: privatePaths
+      },
+      {
+        userAgent: [
+          'GPTBot',
+          'ClaudeBot',
+          'Google-Extended',
+          'Applebot-Extended',
+          'Meta-ExternalAgent'
+        ],
+        disallow: privatePaths
+      },
+      {
+        userAgent: ['Bytespider', 'CCBot'],
+        disallow: ['/']
+      }
+    ]
+  },
+
+  sitemap: {
+    urls: publicPaths,
+    exclude: [
+      '/app/**',
+      '/admin/**',
+      '/login',
+      '/signup',
+      '/forgot-password',
+      '/reset-password',
+      '/onboarding',
+      '/checkout/**',
+      '/subscription',
+      '/403'
+    ]
   }
 })

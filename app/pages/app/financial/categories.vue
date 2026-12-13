@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { ActionCode } from '~/constants/action-codes'
+import { expenseGroupLabel } from '../../../../lib/utils/expense-groups'
+import { expenseBehaviorLabel } from '../../../../lib/utils/expense-behavior'
 import { formatCategoryName } from '~/utils/financial-category-options'
 
 definePageMeta({ layout: 'app' })
@@ -12,6 +14,9 @@ type Category = {
   icon: string
   color: string
   is_default: boolean
+  expense_group?: string
+  expense_behavior?: string
+  counts_in_result?: boolean
   usage_count: number
 }
 
@@ -59,7 +64,9 @@ const paginatedCategories = computed(() => {
   return filteredCategories.value.slice(start, start + pageSize.value)
 })
 
-watch(search, () => { page.value = 1 })
+watch(search, () => {
+  page.value = 1
+})
 
 const typeLabel: Record<Category['type'], string> = { income: 'Entrada', expense: 'Saída' }
 const typeIcon: Record<Category['type'], string> = { income: 'i-lucide-trending-up', expense: 'i-lucide-trending-down' }
@@ -68,10 +75,17 @@ const typeColor: Record<Category['type'], 'success' | 'error'> = { income: 'succ
 const columns = [
   { accessorKey: 'name', header: 'Nome', enableSorting: false },
   { id: 'type', header: 'Tipo', enableSorting: false },
+  { id: 'group', header: 'Grupo', enableSorting: false },
+  { id: 'behavior', header: 'Comportamento', enableSorting: false },
+  { id: 'inResult', header: 'No lucro', enableSorting: false },
   { id: 'origin', header: 'Origem', enableSorting: false },
   { id: 'usage', header: 'Em uso', enableSorting: false },
   { id: 'actions', header: '', enableSorting: false }
 ]
+
+const unclassifiedExpenseCount = computed(() =>
+  allCategories.value.filter(c => c.type === 'expense' && (c.expense_group ?? 'unclassified') === 'unclassified').length
+)
 
 // ─── Create / Edit ─────────────────────────────────────────────────────────
 const showFormModal = ref(false)
@@ -194,6 +208,15 @@ async function confirmMigration() {
       </div>
 
       <div v-else class="space-y-4 p-4">
+        <UAlert
+          v-if="unclassifiedExpenseCount > 0"
+          color="warning"
+          variant="subtle"
+          icon="i-lucide-info"
+          :title="`${unclassifiedExpenseCount} categoria${unclassifiedExpenseCount !== 1 ? 's' : ''} de despesa sem classificação`"
+          description="Edite as categorias personalizadas e escolha um grupo para organizar melhor suas despesas."
+        />
+
         <AppDataTable
           v-model:search-term="search"
           v-model:page="page"
@@ -242,6 +265,39 @@ async function confirmMigration() {
             />
           </template>
 
+          <template #group-cell="{ row }">
+            <span v-if="(row.original as Category).type === 'income'" class="text-muted">—</span>
+            <UBadge
+              v-else
+              :label="expenseGroupLabel((row.original as Category).expense_group)"
+              :color="((row.original as Category).expense_group ?? 'unclassified') === 'unclassified' ? 'warning' : 'neutral'"
+              variant="subtle"
+              size="sm"
+            />
+          </template>
+
+          <template #behavior-cell="{ row }">
+            <span v-if="(row.original as Category).type === 'income'" class="text-muted">—</span>
+            <UBadge
+              v-else
+              :label="expenseBehaviorLabel((row.original as Category).expense_behavior)"
+              :color="((row.original as Category).expense_behavior ?? 'unclassified') === 'unclassified' ? 'warning' : 'neutral'"
+              variant="subtle"
+              size="sm"
+            />
+          </template>
+
+          <template #inResult-cell="{ row }">
+            <span v-if="(row.original as Category).type === 'income'" class="text-muted">—</span>
+            <UBadge
+              v-else
+              :label="(row.original as Category).counts_in_result === false ? 'Fora do lucro' : 'Entra'"
+              :color="(row.original as Category).counts_in_result === false ? 'neutral' : 'success'"
+              variant="subtle"
+              size="sm"
+            />
+          </template>
+
           <template #origin-cell="{ row }">
             <UBadge
               :label="(row.original as Category).is_default ? 'Padrão' : 'Personalizada'"
@@ -275,14 +331,14 @@ async function confirmMigration() {
                   @click="requestMigration(row.original as Category)"
                 />
               </UTooltip>
-              <UTooltip :text="(row.original as Category).is_default ? 'Categorias padrão não podem ser editadas' : 'Editar categoria'">
+              <UTooltip :text="(row.original as Category).is_default ? ((row.original as Category).type === 'expense' ? 'Categoria padrão: só o comportamento pode ser definido' : 'Categorias padrão não podem ser editadas') : 'Editar categoria'">
                 <UButton
                   v-if="canUpdate"
                   icon="i-lucide-pencil"
                   color="neutral"
                   variant="ghost"
                   size="xs"
-                  :disabled="(row.original as Category).is_default"
+                  :disabled="(row.original as Category).is_default && (row.original as Category).type !== 'expense'"
                   @click="openEdit(row.original as Category)"
                 />
               </UTooltip>
@@ -379,7 +435,7 @@ async function confirmMigration() {
     </template>
 
     <template #footer>
-      <div class="flex justify-end gap-2">
+      <div class="flex justify-between gap-2">
         <UButton
           label="Cancelar"
           color="neutral"

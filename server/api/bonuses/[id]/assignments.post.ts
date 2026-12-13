@@ -3,6 +3,7 @@ import { getSupabaseAdminClient } from '../../../utils/supabase'
 import { requireAuthUser } from '../../../utils/require-auth'
 import { requireOrgPermission } from '../../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../../utils/organization'
+import { recordAudit } from '../../../utils/audit/record'
 import { fetchBonus } from '../../../utils/bonuses'
 
 /**
@@ -14,7 +15,7 @@ import { fetchBonus } from '../../../utils/bonuses'
  */
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
-  await requireOrgPermission(authUser.id, 'bonuses.update')
+  await requireOrgPermission(authUser.id, 'bonuses.update', event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
 
@@ -72,6 +73,7 @@ export default defineEventHandler(async (event) => {
     if (error) {
       throw createError({ statusCode: 500, statusMessage: `Failed to reactivate assignment: ${error.message}` })
     }
+    recordAudit(event, { before: { active: false }, after: { active: true }, extra: { employee_id: employeeId, reactivated: true } })
     return { item: data }
   }
 
@@ -90,6 +92,8 @@ export default defineEventHandler(async (event) => {
   if (error) {
     throw createError({ statusCode: 500, statusMessage: `Failed to create assignment: ${error.message}` })
   }
+
+  recordAudit(event, { after: { active: true }, extra: { employee_id: employeeId } })
 
   return { item: data }
 })

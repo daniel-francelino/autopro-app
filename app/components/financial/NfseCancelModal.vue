@@ -23,17 +23,18 @@ async function confirm() {
   if (!props.nfse || isCancelling.value) return
   isCancelling.value = true
   try {
-    await $fetch(`/api/fiscal/nfse/${encodeURIComponent(props.nfse.provider_reference)}`, {
+    await $fetch(`/api/fiscal/nfse/${encodeURIComponent(props.nfse.provider_reference)}` as string, {
       method: 'DELETE',
       body: justification.value.trim() ? { justification: justification.value.trim() } : {}
     })
     toast.add({ title: 'NFS-e cancelada com sucesso', color: 'success' })
     emit('update:open', false)
     emit('cancelled')
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const fetchError = err as { data?: { data?: { error?: string }, statusMessage?: string } } | null
     toast.add({
       title: 'Erro ao cancelar NFS-e',
-      description: err?.data?.data?.error || err?.data?.statusMessage || 'Tente novamente.',
+      description: fetchError?.data?.data?.error || fetchError?.data?.statusMessage || 'Tente novamente.',
       color: 'error'
     })
   } finally {
@@ -64,7 +65,7 @@ async function confirm() {
             class="w-full"
           />
         </UFormField>
-        <div class="flex justify-end gap-3">
+        <div class="flex justify-between gap-3 w-full">
           <UButton
             label="Voltar"
             color="neutral"

@@ -1,18 +1,20 @@
 <script setup lang="ts">
 import { AnimatePresence, Motion, useReducedMotion } from 'motion-v'
-import { PostHogEvent } from '~/types/analytics'
 import '~/assets/css/landing.css'
 
 const reducedMotion = useReducedMotion()
 
 definePageMeta({ layout: false })
 
-const { capture } = usePostHog()
-const config = useRuntimeConfig()
 const mobileMenuOpen = ref(false)
-const siteUrl
-  = config.public.siteUrl?.replace(/\/$/, '') || 'https://autopro.app'
-const title = 'AutoPro | Sua oficina em uma nova marcha'
+const siteUrl = useSiteUrl()
+const { plans } = usePlans()
+const { data: faqContent } = await useAsyncData('faq', () => queryCollection('faq').first())
+const faqs = (faqContent.value?.items ?? []).map(item => ({
+  question: item.label,
+  answer: item.content
+}))
+const title = 'Sistema para oficina mecânica | AutoPro'
 const description
   = 'Organize ordens de serviço, clientes, estoque e financeiro em um só sistema. Menos papelada, mais tempo para fazer sua oficina crescer.'
 
@@ -25,10 +27,13 @@ useSeoMeta({
   ogType: 'website',
   ogUrl: `${siteUrl}/`,
   ogLocale: 'pt_BR',
-  ogImage: `${siteUrl}/homepage/workshop.webp`,
+  ogImage: `${siteUrl}/og/home.jpg`,
+  ogImageWidth: 1200,
+  ogImageHeight: 630,
+  ogImageAlt: 'Oficina mecânica usando o AutoPro para gerenciar ordens de serviço',
   twitterTitle: title,
   twitterDescription: description,
-  twitterImage: `${siteUrl}/homepage/workshop.webp`,
+  twitterImage: `${siteUrl}/og/home.jpg`,
   robots: 'index, follow'
 })
 useHead({
@@ -45,13 +50,50 @@ useHead({
       type: 'application/ld+json',
       innerHTML: JSON.stringify({
         '@context': 'https://schema.org',
-        '@type': 'SoftwareApplication',
-        'name': 'AutoPro',
-        'applicationCategory': 'BusinessApplication',
-        'operatingSystem': 'Web',
-        'inLanguage': 'pt-BR',
-        'description': description,
-        'url': `${siteUrl}/`
+        '@graph': [
+          {
+            '@type': 'Organization',
+            '@id': `${siteUrl}/#org`,
+            'name': 'AutoPro',
+            'url': `${siteUrl}/`,
+            'logo': `${siteUrl}/icons/icon-512x512.png`
+          },
+          {
+            '@type': 'WebSite',
+            '@id': `${siteUrl}/#website`,
+            'url': `${siteUrl}/`,
+            'name': 'AutoPro',
+            'inLanguage': 'pt-BR',
+            'publisher': { '@id': `${siteUrl}/#org` }
+          },
+          {
+            '@type': 'SoftwareApplication',
+            '@id': `${siteUrl}/#app`,
+            'name': 'AutoPro',
+            'applicationCategory': 'BusinessApplication',
+            'operatingSystem': 'Web',
+            'inLanguage': 'pt-BR',
+            description,
+            'url': `${siteUrl}/`,
+            'offers': plans.map(plan => ({
+              '@type': 'Offer',
+              'name': plan.name,
+              'price': String(plan.priceAmount),
+              'priceCurrency': 'BRL',
+              'url': `${siteUrl}/pricing`,
+              'category': 'subscription'
+            })),
+            'publisher': { '@id': `${siteUrl}/#org` }
+          },
+          {
+            '@type': 'FAQPage',
+            'mainEntity': faqs.map(faq => ({
+              '@type': 'Question',
+              'name': faq.question,
+              'acceptedAnswer': { '@type': 'Answer', 'text': faq.answer }
+            }))
+          }
+        ]
       })
     }
   ]
@@ -62,6 +104,15 @@ const navigation = [
   { label: 'Recursos', to: '#recursos' },
   { label: 'Como funciona', to: '#how-it-works' },
   { label: 'Planos', to: '/pricing' }
+]
+const guideLinks = [
+  { label: 'Sistema para oficina', to: '/sistema-para-oficina-mecanica' },
+  { label: 'Ordem de serviço', to: '/ordem-de-servico-oficina' },
+  { label: 'Comissão de mecânico', to: '/comissao-mecanico' },
+  { label: 'Nota fiscal', to: '/nota-fiscal-oficina' },
+  { label: 'Controle financeiro', to: '/controle-financeiro-oficina' },
+  { label: 'Estoque de peças', to: '/estoque-pecas-oficina' },
+  { label: 'Perguntas frequentes', to: '/perguntas-frequentes' }
 ]
 const features = [
   {
@@ -124,43 +175,19 @@ const steps = [
       'Abra sua primeira OS e acompanhe os serviços, os pagamentos e os resultados.'
   }
 ]
-const faqs = [
-  {
-    question: 'Para que tipo de oficina o sistema foi feito?',
-    answer:
-      'Para oficinas mecânicas e negócios de reparação automotiva que precisam conectar atendimento, ordens de serviço, clientes, veículos, estoque e gestão financeira em uma única plataforma.'
-  },
-  {
-    question: 'Preciso instalar algum programa?',
-    answer:
-      'Você pode acessar o sistema pelo navegador, no computador, tablet ou celular, com conexão à internet. Não é necessário instalar um programa no computador para começar.'
-  },
-  {
-    question: 'Posso controlar o acesso dos funcionários?',
-    answer:
-      'Sim. As permissões por função permitem definir o que cada pessoa pode acessar e executar. Assim, a equipe tem as ferramentas para trabalhar e a gestão mantém o controle das informações.'
-  },
-  {
-    question: 'Como funcionam os planos?',
-    answer:
-      'Os planos variam conforme o tamanho da equipe e os recursos necessários. Na página de planos você encontra os preços, os limites de funcionários e os recursos incluídos em cada opção.'
-  },
-  {
-    question: 'O sistema tem emissão de nota fiscal?',
-    answer:
-      'Sim. A emissão de NFS-e está disponível no plano Fiscal, mediante a configuração dos dados fiscais da empresa. Consulte os recursos de cada plano antes de escolher.'
-  }
-]
 
-function track(label: string, target: string, location: string) {
-  const event
-    = location === 'hero'
-      ? PostHogEvent.PublicHeroCtaClicked
-      : location === 'page-bottom'
-        ? PostHogEvent.PublicFinalCtaClicked
-        : PostHogEvent.PublicNavigationClicked
-  capture(event, { location, target, target_label: label })
+const { track } = useAnalytics()
+
+function onCta(location: string) {
   mobileMenuOpen.value = false
+  const event = location === 'hero'
+    ? 'cta_hero_click'
+    : location === 'page-bottom'
+      ? 'cta_final_click'
+      : location === 'footer'
+        ? 'cta_footer_click'
+        : 'nav_click'
+  track(event)
 }
 </script>
 
@@ -179,19 +206,19 @@ function track(label: string, target: string, location: string) {
             v-for="item in navigation"
             :key="item.to"
             :to="item.to"
-            @click="track(item.label, item.to, 'header')"
+            @click="onCta('header')"
           >{{ item.label }}</NuxtLink>
         </nav>
         <div class="lp-nav-actions">
           <NuxtLink
             to="/login"
             class="lp-login"
-            @click="track('Entrar', '/login', 'header')"
+            @click="onCta('header')"
           >Entrar <UIcon name="i-lucide-arrow-up-right" /></NuxtLink>
           <NuxtLink
             to="/signup"
             class="lp-button lp-button-dark lp-nav-cta"
-            @click="track('Começar agora', '/signup', 'header')"
+            @click="onCta('header')"
           >Começar agora <UIcon name="i-lucide-arrow-right" /></NuxtLink>
           <button
             class="lp-menu-toggle"
@@ -222,12 +249,12 @@ function track(label: string, target: string, location: string) {
             v-for="item in navigation"
             :key="item.to"
             :to="item.to"
-            @click="track(item.label, item.to, 'header-mobile')"
+            @click="onCta('header-mobile')"
           >{{ item.label }} <UIcon name="i-lucide-arrow-up-right" /></NuxtLink>
           <NuxtLink
             to="/signup"
             class="lp-button lp-button-blue"
-            @click="track('Começar agora', '/signup', 'header-mobile')"
+            @click="onCta('header-mobile')"
           >Começar agora <UIcon name="i-lucide-arrow-right" /></NuxtLink>
         </Motion>
       </AnimatePresence>
@@ -245,19 +272,19 @@ function track(label: string, target: string, location: string) {
               A gente simplifica a gestão.
             </p>
             <p class="lp-hero-description">
-              Do primeiro atendimento ao financeiro, conecte toda a operação em
-              um só lugar. Menos papelada. Mais espaço para crescer.
+              Sistema para oficina mecânica: do primeiro atendimento ao financeiro, conecte toda a operação em
+              um só lugar, com ordens de serviço, estoque e financeiro. Menos papelada. Mais espaço para crescer.
             </p>
             <div class="lp-hero-actions">
               <NuxtLink
                 to="/signup"
                 class="lp-button lp-button-blue"
-                @click="track('Começar agora', '/signup', 'hero')"
+                @click="onCta('hero')"
               >Começar agora <UIcon name="i-lucide-arrow-up-right" /></NuxtLink>
               <a
                 href="#sistema"
                 class="lp-text-link"
-                @click="track('Conhecer o sistema', '#sistema', 'hero')"
+                @click="onCta('hero')"
               ><span class="lp-play"><UIcon name="i-lucide-arrow-down" /></span>
                 Conhecer o sistema</a>
             </div>
@@ -334,7 +361,7 @@ function track(label: string, target: string, location: string) {
             <NuxtLink
               to="/signup"
               class="lp-text-link"
-              @click="track('Organizar minha oficina', '/signup', 'operation')"
+              @click="onCta('operation')"
             >Organizar minha oficina <UIcon name="i-lucide-arrow-up-right" /></NuxtLink>
           </LandingReveal>
         </div>
@@ -370,7 +397,7 @@ function track(label: string, target: string, location: string) {
             to="/pricing"
             class="lp-text-link lp-resources-link"
             @click="
-              track('Comparar os recursos dos planos', '/pricing', 'features')
+              onCta('features')
             "
           >Encontre os recursos certos para sua oficina
             <UIcon name="i-lucide-arrow-right" /></NuxtLink>
@@ -387,7 +414,7 @@ function track(label: string, target: string, location: string) {
             <NuxtLink
               to="/signup"
               class="lp-button lp-button-lime"
-              @click="track('Vamos começar', '/signup', 'how-it-works')"
+              @click="onCta('how-it-works')"
             >Vamos começar <UIcon name="i-lucide-arrow-up-right" /></NuxtLink>
           </LandingReveal>
           <div class="lp-steps">
@@ -421,7 +448,7 @@ function track(label: string, target: string, location: string) {
           <NuxtLink
             to="/pricing"
             class="lp-text-link"
-            @click="track('Conhecer os planos', '/pricing', 'faq')"
+            @click="onCta('faq')"
           >Conhecer os planos <UIcon name="i-lucide-arrow-up-right" /></NuxtLink>
         </div>
         <div class="lp-faq-list">
@@ -446,11 +473,11 @@ function track(label: string, target: string, location: string) {
             <NuxtLink
               to="/signup"
               class="lp-button lp-button-dark"
-              @click="track('Começar agora', '/signup', 'page-bottom')"
+              @click="onCta('page-bottom')"
             >Começar agora <UIcon name="i-lucide-arrow-up-right" /></NuxtLink><NuxtLink
               to="/pricing"
               class="lp-text-link"
-              @click="track('Ver planos e preços', '/pricing', 'page-bottom')"
+              @click="onCta('page-bottom')"
             >Ver planos e preços <UIcon name="i-lucide-arrow-right" /></NuxtLink>
           </div>
         </LandingReveal>
@@ -468,11 +495,19 @@ function track(label: string, target: string, location: string) {
             v-for="item in navigation"
             :key="item.to"
             :to="item.to"
-            @click="track(item.label, item.to, 'footer')"
+            @click="onCta('footer')"
           >{{ item.label }}</NuxtLink><NuxtLink
             to="/login"
-            @click="track('Entrar', '/login', 'footer')"
+            @click="onCta('footer')"
           >Entrar <UIcon name="i-lucide-arrow-up-right" /></NuxtLink>
+        </nav>
+        <nav aria-label="Guias e perguntas">
+          <NuxtLink
+            v-for="item in guideLinks"
+            :key="item.to"
+            :to="item.to"
+            @click="onCta('footer')"
+          >{{ item.label }}</NuxtLink>
         </nav>
       </div>
       <div class="lp-footer-bottom">

@@ -1,10 +1,15 @@
 import { defineEventHandler, getRouterParam, readBody, createError } from 'h3'
 import { getSupabaseAdminClient } from '../../../../utils/supabase'
+import { revertStatementOnAccount } from '../../../../utils/bank-balance'
 import { requireAuthUser } from '../../../../utils/require-auth'
 import { resolveOrganizationId } from '../../../../utils/organization'
+import { requireOrgPermission } from '../../../../utils/require-org-permission'
+import { recordAudit } from '../../../../utils/audit/record'
+import { recordCommissionRecordChanges } from '../../../../utils/audit/commission-changes'
 import { recalculateServiceOrderPaymentStatus } from '../../../../utils/service-order-payment-status'
 import { releaseServiceOrderCommissions } from '../../../../utils/service-order-commissions'
 import { softDeleteFinancialTransaction, FINANCIAL_TRANSACTION_DELETION_SOURCES } from '../../../../utils/financial-transaction-deletion'
+import { OS_EVENT_KEYS, OS_SOURCE_POLICIES, historyContext, osEvent, recordWithContext, snapshotMoney } from '../../../../utils/os-history/events'
 
 /**
  * DELETE /api/service-orders/:id/installments/:installmentId
@@ -26,9 +31,12 @@ import { softDeleteFinancialTransaction, FINANCIAL_TRANSACTION_DELETION_SOURCES 
  */
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
+  // V7: o front libera o botão com financial.delete (service-orders.vue), então o servidor exige o mesmo (R3).
+  await requireOrgPermission(authUser.id, 'financial.delete', event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
 
+  const history = historyContext(event, OS_SOURCE_POLICIES.osDetail)
   const orderId = getRouterParam(event, 'id')
   const installmentId = getRouterParam(event, 'installmentId')
 
@@ -105,6 +113,7 @@ export default defineEventHandler(async (event) => {
         .eq('record_type', 'commission')
         .eq('organization_id', organizationId)
         .eq('status', 'paid')
+        .is('deleted_at', null)
         .limit(1)
 
       if (paidCommissions && paidCommissions.length > 0) {
@@ -123,13 +132,7 @@ export default defineEventHandler(async (event) => {
         .eq('organization_id', organizationId)
 
       for (const statement of statements || []) {
-        if (statement.bank_account_id) {
-          await supabase
-            .from('bank_accounts')
-            .update({ current_balance: statement.previous_balance, updated_by: authUser.email })
-            .eq('id', statement.bank_account_id)
-            .eq('organization_id', organizationId)
-        }
+        await revertStatementOnAccount({ supabase, organizationId, statement, userEmail: authUser.email })
         await supabase.from('bank_account_statements').delete().eq('id', statement.id)
       }
 
@@ -180,19 +183,41 @@ export default defineEventHandler(async (event) => {
     })
     .eq('id', orderId)
 
+  await recordWithContext(history, supabase, () => [osEvent('installment.removed', {
+    organizationId,
+    serviceOrderId: orderId,
+    entityType: 'installment',
+    entityId: installmentId,
+    idempotencyKey: OS_EVENT_KEYS.installmentRemoved(installmentId)
+  }, {
+    installment_number: installment.installment_number ?? null,
+    amount: snapshotMoney(installment.amount),
+    reason
+  })])
+
   await recalculateServiceOrderPaymentStatus({
     supabase,
     organizationId,
     orderId,
-    userEmail: authUser.email
+    userEmail: authUser.email,
+    history
   })
 
   const commissionResult = await releaseServiceOrderCommissions({
+    allowReduction: true,
     supabase,
     organizationId,
     orderId,
-    userEmail: authUser.email
+    userEmail: authUser.email,
+    history
   })
+
+  recordAudit(event, {
+    resourceId: orderId,
+    before: installment as Record<string, unknown>,
+    extra: { installmentId, reason, warnings: commissionResult.warnings }
+  })
+  recordCommissionRecordChanges(event, commissionResult.commissionChanges)
 
   return { success: true, warnings: commissionResult.warnings }
 })

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { SortingState } from '@tanstack/vue-table'
+import { ActionCode } from '~/constants/action-codes'
+import type { BadgeColor } from '~/types/ui'
 
 interface PurchaseReportItem {
   purchase_date?: string | null
@@ -33,8 +35,6 @@ interface PurchaseCharts {
   byDay: Array<{ name: string, total: number }>
 }
 
-type BadgeColor = 'neutral' | 'primary' | 'secondary' | 'success' | 'info' | 'warning' | 'error'
-
 interface PurchaseReportResponse {
   data?: {
     items?: PurchaseReportItem[]
@@ -45,16 +45,23 @@ interface PurchaseReportResponse {
   }
 }
 
-definePageMeta({ layout: 'app' })
+definePageMeta({
+  layout: 'app',
+  middleware: 'workshop-permission',
+  requiredPermission: ActionCode.REPORTS_PURCHASES
+})
 useSeoMeta({ title: 'Relatório de Compras' })
 
 const requestFetch = useRequestFetch()
 const requestHeaders = import.meta.server ? useRequestHeaders(['cookie']) : undefined
 const toast = useToast()
+const workshop = useWorkshopPermissions()
+const canExport = computed(() => workshop.can(ActionCode.REPORTS_PURCHASES))
 
 const { dateFrom, dateTo } = useReportDateRange()
 
 const search = useReportQueryParam('q', '')
+const debouncedSearch = refDebounced(search, 400)
 const paymentStatus = useReportQueryParam('purchaseStatus', [] as string[])
 const supplierIds = useReportQueryParam('suppliers', [] as string[])
 const page = useReportQueryParam('page', 1)
@@ -75,8 +82,8 @@ const exportItems = computed(() => [[
   }
 ]])
 
-const sortByParam = useReportQueryParam('sortBy', 'purchase_date')
-const sortOrderParam = useReportQueryParam('sortOrder', 'desc')
+const sortByParam = useReportQueryParam<string>('sortBy', 'purchase_date')
+const sortOrderParam = useReportQueryParam<string>('sortOrder', 'desc')
 const sorting = computed<SortingState>({
   get: () => [{ id: sortByParam.value, desc: sortOrderParam.value !== 'asc' }],
   set: (val) => {
@@ -97,12 +104,12 @@ const sortByMap: Record<string, string> = {
 const sortBy = computed(() => sortByMap[sortByParam.value] ?? 'purchase_date')
 const sortOrder = computed(() => sortOrderParam.value)
 
-watch([dateFrom, dateTo, search, paymentStatus, supplierIds, sortBy, sortOrder], () => {
+watch([dateFrom, dateTo, debouncedSearch, paymentStatus, supplierIds, sortBy, sortOrder], () => {
   page.value = 1
 })
 
 const queryKey = computed(() =>
-  `report-purchases-${dateFrom.value}-${dateTo.value}-${page.value}-${search.value}-${paymentStatus.value.join(',')}-${supplierIds.value.join(',')}-${sortBy.value}-${sortOrder.value}`
+  `report-purchases-${dateFrom.value}-${dateTo.value}-${page.value}-${debouncedSearch.value}-${paymentStatus.value.join(',')}-${supplierIds.value.join(',')}-${sortBy.value}-${sortOrder.value}`
 )
 
 const { data, status } = await useAsyncData(
@@ -114,7 +121,7 @@ const { data, status } = await useAsyncData(
       dateTo: dateTo.value,
       page: page.value,
       pageSize,
-      searchTerm: search.value || undefined,
+      searchTerm: debouncedSearch.value || undefined,
       supplierIds: supplierIds.value.length ? supplierIds.value : undefined,
       status: paymentStatus.value.length ? paymentStatus.value : undefined,
       sortBy: sortBy.value,
@@ -248,7 +255,7 @@ async function exportReport(format: 'csv' | 'pdf') {
           @search-change="page = 1"
         >
           <template #toolbar-right>
-            <UTooltip text="Exportar relatório">
+            <UTooltip v-if="canExport" text="Exportar relatório">
               <UDropdownMenu
                 :items="exportItems"
                 :content="{ align: 'end' }"
@@ -268,16 +275,16 @@ async function exportReport(format: 'csv' | 'pdf') {
 
           <template #supplier-cell="{ row }">
             <div
-              v-if="row.original.suppliers?.name ?? row.original.supplierName ?? row.original.supplier_name"
+              v-if="(row.original as PurchaseReportItem).suppliers?.name ?? row.original.supplierName ?? row.original.supplier_name"
               class="flex items-center gap-2"
             >
               <div class="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10">
                 <span class="text-xs font-bold text-primary">
-                  {{ getInitials(String(row.original.suppliers?.name ?? row.original.supplierName ?? row.original.supplier_name ?? '')) }}
+                  {{ getInitials(String((row.original as PurchaseReportItem).suppliers?.name ?? row.original.supplierName ?? row.original.supplier_name ?? '')) }}
                 </span>
               </div>
               <span class="truncate font-medium text-highlighted">
-                {{ row.original.suppliers?.name ?? row.original.supplierName ?? row.original.supplier_name ?? '—' }}
+                {{ (row.original as PurchaseReportItem).suppliers?.name ?? row.original.supplierName ?? row.original.supplier_name ?? '—' }}
               </span>
             </div>
             <span v-else class="text-sm text-muted">—</span>

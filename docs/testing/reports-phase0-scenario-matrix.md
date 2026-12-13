@@ -1,0 +1,43 @@
+# Fase 0: fixture e matriz de cenários dos relatórios (test-designer, 2026-11-17)
+
+Plano: `docs/engineering/reports-audit-backlog-implementation-plan.md` (Fase 0).
+Marcas: **(V)** verificado por teste existente; **(D)** derivado por leitura, confirmar na 1ª execução (se divergir, vale o código; nunca ajustar número só para passar). **[ATUAL]** caracteriza hoje (verde); **[FAIL BLxx]** `it.fails` com valor-alvo; **[TODO]** `it.todo` (decisão/premissa pendente).
+
+## 1. Organização
+- Novo `tests/support/reports-world.ts`: `baseWorld()` (linhas atuais de `seed()` de `reports-consistency.test.ts`, verbatim; golden R33 não muda), `extendedWorld()` (aditivo, ids novos), `orgBWorld()`, `buildWorld({extended, orgB})`. Add-ons M, N, O por `push` só no teste que precisa.
+- Harness: listar TODOS os códigos de permissão (`reports.suppliers/customers/employees/sales` além de commissions, costs, debtors, purchases, profit, view); `vi.useFakeTimers({toFake:['Date'], now:'2026-03-25T12:00:00'})`, período 2026-03-01..03-31; subscription pro na org A (starter => 403 em debtors/customers/sales-items; costs/purchases/suppliers não têm gate, BL-03 caracterizar).
+
+## 2. Fixture estendida (org A)
+Base: OS A completed 1000 (custo 300, comissão 100, paid, c1); B completed 600 (100/60, partial, c2); C completed 500 pending c1; D cancelled 800 c1; E estimate 300 c1; F in_progress 400 c1 (entrada paga 100); G completed 02-28 700; H completed 999 excluída. Parcelas: iA paga, iB1 paga, iB2 pendente 400 venc 03-27, iF paga 100. Transações t1..t8 (t7 cancelada, t8 abril). Comissões r1 e1/A 100 paga; r2 e2/B 30 pend; r3 e1/H 99 pend (KF-32); r4 e1 bônus 40 pend 03-31; r5 e2/C 25 cancelada. Clientes c1 (03-02), c2 (01-02). Funcionários e1 Ana, e2 Bruno.
+
+Novos: c3 (criado 03-03). D ganha item "Freio" 800; E item "Revisão" 300.
+- I: invoiced, entry 03-08, total 400, custo 100, comissão 40, pending, c3, `payment_method` null; itens "Pastilha" qty2 unit100 total200 cost 50/un; "Mão de obra" 200 cost 0.
+- J: delivered, 03-22, 300, custo 50, paid, c1, `is_installment` false; item "Filtro" 300 cost 50.
+- K: completed, 03-11, 150, custo 20, paid, c2; itens "Peça X" unit50 **total 0** cost 20; "Serviço Y" 150.
+- Parcelas: iI1 I 150 pending venc 03-10 (vencida); iI2 I 250 pending 03-28; iI3 I 100 cancelled 03-12.
+- Transações: t9 receita paga 300 venc 03-22 OS J; t10 despesa paga 40 03-12 sem categoria. Categorias cat1 Aluguel, cat-sal Salários.
+- Comissões: r6 e1/I 40 pend ref 03-08; r8 e1 bônus 20 paga 03-15.
+- Fornecedores s1 "Auto Peças Alfa", s2 "Beta". Compras: P1 s1 03-05 700 paid (Filtro×4, Óleo×2); P2 s1 03-12 300 pending venc 03-20 (Filtro×1); P3 s2 03-18 200 pending venc 04-05 (Pastilha×2); P4 sem fornecedor 03-20 150 paid; P5 s1 02-27 999 (fora); P6 s1 03-09 888 excluída. Devoluções: R1 P1/s1 100 completed 03-15; R2 P3/s2 50 cancelled.
+- Org B (tudo em março): OS X completed 123456, cliente, despesa 777, receita 888, comissão 5000 pend, compra 5555 (s-b), devolução 30, funcionário e3.
+- Add-ons: M completed 03-14 total 600 partial, sem parcela, c2, recebido 200 (BL-19); N completed 500 pending com linha de item cancelada e deleted_at nulo (BL-16, premissa não confirmada pelo código: parcela não tem status cancelled; usar só se aplicável); O OS pending com residual 0,005 e outra 0,01.
+
+## 3. Esperado (mundo estendido, março/2026, hoje 03-25)
+Apoio: concluídas (completed/invoiced/delivered) A,B,C,I,J,K = receita 2950, 6 OS, ticket 491,67; custo OS 570; direito de comissão 200; despesas pagas no mês 250; despesas não canceladas 330.
+
+3.1 Overview (D, ATUAL): grossRevenue 2950; totalOrders 6; totalCosts 250; netProfit 2700; averageTicket 2950/6; activeClients 3; newClients 2 (c1,c3); itemsCost 570; dashboard = overview; org B não altera. [TODO BL-35].
+3.2 Profit-by-order concluídas (ATUAL): revenue 2950; partsCost 570; commissionCost 200; profit 2180; orderCount 6; lucro por OS: A 600, B 440, I 260, J 250, K 130; soma por OS = total.
+3.3 Sem filtro de status (ATUAL, KF-35): 4450 (2950+D800+E300+F400). [FAIL BL-18] cancelada fora => 3650. [TODO D1] orçamento.
+3.4 Profit-cash-flow (D, ATUAL): revenue 1600; costs 250; profit 1350; gráfico 31 dias soma = total; sem NaN/Infinity; filtro pending só t5 (80).
+3.5 Costs-profit (D): sem filtro custos 330, receita 2950, lucro 2620; status=paid 250/1450/1200; status=pending 80/900/820 (B partial pode entrar: 1500, resolver na caracterização/BL-19). Categorias: Aluguel 230 (69,70%), Salários 60 (18,18%), Sem categoria 40 (12,12%), soma 100%. categoryIds=cat1: custos 230, netProfit 2720 [ATUAL]; [TODO BL-11]. includeRawData=true traz transactions e orders [ATUAL]; [FAIL BL-05] payload sem eles. Org B 777 não aparece. [TODO BL-35].
+3.6 Purchases (D): totalPurchased 1350; totalPaid 850; totalPending 500; count 4; overdue só P2; pending só P3; paid P1,P4; por fornecedor Alfa 1000, Beta 200, Sem fornecedor 150; por dia soma 1350; P5/P6/org B fora. [ATUAL] devoluções ignoradas (KF-43 compra paga fora de custos/caixa). [TODO D9/BL-34] líquido 1250. [TODO BL-15] borda "vence hoje" (due 03-25) deve ser pendente. [TODO BL-33].
+3.7 Suppliers (D): Alfa 1000, 2 compras, 7 itens, média 500, última 03-12, top Filtro 5/Óleo 2; Beta 200, 1, 2, 200, 03-18, Pastilha 2; soma 1200; P4 (150) some [ATUAL]. [FAIL novo item] paridade Compras×Fornecedores (diferença 0 ou "Sem fornecedor") — abrir BL. supplierIds=[s1] 1000/2; [s-b] vazio; busca "alfa"; ordem totalPurchased desc.
+3.8 Customers (D): c1 totalSpent 2500, paid 1300, 5 OS, ticket 500, última 03-22; c2 750, 150, 2, 375, 03-12; c3 400, 0, 1, 400, 03-08; resumo 3650/3 clientes/8 OS; D,H,G,org B fora. [ATUAL] E e F entram. [TODO D1/BL-20] c1 1800 (3 OS), total 2950. [FAIL BL-19] c2 pago ignora parcial 200 (alvo 350, validar regra). [TODO BL-25] detalhe ignora filtros; selectedClientId da org B não retorna.
+3.9 Sales-items (D): sem filtro itemCount 7, orderCount 5, qty 8, custo 170, receita 2000 [ATUAL] (inclui D,E; BL-27). statusFilters completed,invoiced,delivered: itens 5, OS 3, qty 6, custo 170, receita lista 900 × export 850. [FAIL BL-21] item total 0 igual (alvo 850; confirmar com PO). costFilters/costSources caracterizar. [TODO BL-26/BL-27]. Comissão por item: só caracterizar contra r1/r2/r6. Org B fora.
+3.10 Commissions (recordType commission): paid 100 (V); pending 70 (r2 30 + r6 40) (D); total 170. Bônus fora do total; recordType=bonus paid 20 pend 40. Gráfico soma 170. employeeId=e2&status=pending => 30/0 (V). [FAIL KF-32] r3. [FAIL BL-14] status=[paid,cancelled]&commission => só r1 e r5 (count 2, paid 100, pending 0). no_payment_method lista só r6 [ATUAL]. [TODO BL-24/D8, BL-43]. Paginação sem perda (R28).
+3.11 Employees e2 (D): [ATUAL] total 55 (cancelada soma); [FAIL BL-10] alvo 30 nos 3 pontos (total, líquido por OS C = 0, rodapé export). e1: 140 (+bônus 60 => 200 com recordType all). [FAIL BL-13] paymentMethods=['no_payment_method'] e1 devolve OS I (40). [TODO BL-23/D7=C, BL-29] (e4 desligado com comissão paga 10 aparece no seletor). Isolamento e3.
+3.12 Debtors (completed,invoiced,delivered; hoje 03-25) (D): c2 400 (iB2 a vencer 03-27); c1 500 (C sem parcela, expected 03-25 não vencida); c3 400 (I: 150 vencida + 250 a vencer; cancelada 100 não conta). Total 1300, 3 clientes. [ATUAL] c3 inteiro em atraso: vencido 400, em dia 900. [FAIL BL-12] vencido 150, em dia 1150 (visão cliente e OS; overdue+current=total (V)). [TODO BL-17/D5], [TODO BL-19] M +600 => alvo +400, [TODO BL-16] N residual 500 e tolerância 0,005/0,01, [TODO BL-15] parcela 03-25 não vencida. KF-34 existente. starter 403 (V), org B (V).
+3.13 Exports (ler formato do body/resposta antes de fixar asserts): commissions rodapé = summary da tela [FAIL BL-22] (rodapé soma bônus: 170+60=230, verificar); employees e2 55 [ATUAL] / 30 [FAIL BL-10]; purchases contagem 4, total 1350, status=overdue uma linha 300 [ATUAL]; sales-items [FAIL BL-01] starter/sem assinatura => 403 (hoje 200), [FAIL BL-21], pro 200. Isolamento em todos. [TODO BL-07] export sem dados => 400, erro de banco genérico (failNext). [TODO BL-08] escape CSV (reservar nome de cliente "=cmd"). [TODO BL-22/BL-39].
+3.14 Isolamento org B transversal: números da seção 3 não mudam; ids da org B em supplierIds/employeeId/selectedClientId/selectedSupplierId/commissions/[id] => vazio/404.
+
+## 4. Riscos
+fake-supabase não reproduz SQL (asserir resultado do handler); números (D) confirmar na 1ª execução; fixture estendida não deve alterar golden da base; não verificado sem executar: classificação de `partial` em `matchesStatusFilters`, formato dos exports, se `employee-report` inclui `invoiced` por padrão. FA-03/FA-04 fora, salvo confirmação.

@@ -1,5 +1,7 @@
 <script setup lang='ts'>
+import { ActionCode } from '~/constants/action-codes'
 import type { Client } from '~/types/clients'
+import type { BadgeColor } from '~/types/ui'
 
 type HistoryOrder = {
   id: string
@@ -21,6 +23,7 @@ const emit = defineEmits<{
 }>()
 
 const toast = useToast()
+const workshop = useWorkshopPermissions()
 
 const isOpen = computed({
   get: () => props.open,
@@ -33,13 +36,23 @@ const isLoadingHistory = ref(false)
 watch(() => props.open, async (val) => {
   if (val && props.client) {
     historyOrders.value = []
+    if (!canShowOrderHistory(workshop.can(ActionCode.ORDERS_READ))) {
+      emit('update:open', false)
+      return
+    }
     isLoadingHistory.value = true
     try {
       const result = await $fetch<{ data: { items: HistoryOrder[] } }>('/api/service-orders', {
         query: { clientId: props.client.id, limit: 50 }
       })
       historyOrders.value = result.data?.items ?? []
-    } catch {
+    } catch (err) {
+      historyOrders.value = []
+      if (!canShowOrderHistory(true, err)) {
+        // 403: sem permissão, não exibe totais/lista (evita zeros enganosos)
+        emit('update:open', false)
+        return
+      }
       toast.add({ title: 'Erro ao carregar histórico', color: 'error' })
     } finally {
       isLoadingHistory.value = false
@@ -68,7 +81,7 @@ function formatDate(date: string) {
   return `${d}/${m}/${y}`
 }
 
-const statusColorMap: Record<string, string> = {
+const statusColorMap: Record<string, BadgeColor> = {
   estimate: 'neutral',
   open: 'info',
   in_progress: 'warning',
@@ -156,7 +169,7 @@ const statusLabelMap: Record<string, string> = {
             v-for="order in historyOrders"
             :key="order.id"
             class="flex cursor-pointer items-start justify-between gap-4 rounded-lg border border-default p-3 transition-colors hover:bg-elevated"
-            @click="navigateTo(`/app/service-orders?id=${order.id}`)"
+            @click="navigateTo(`/app/service-orders/${order.id}`)"
           >
             <div class="min-w-0 flex-1">
               <p class="text-sm font-semibold text-highlighted">

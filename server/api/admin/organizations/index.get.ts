@@ -25,7 +25,7 @@ export default defineEventHandler(async (event) => {
 
   let dbQuery = supabase
     .from('organizations')
-    .select('id, name, tax_id, email, phone, created_at, is_active', { count: 'exact' })
+    .select('id, name, tax_id, email, phone, created_at, is_active, suspended_at', { count: 'exact' })
     .is('deleted_at', null)
     .order('created_at', { ascending: false })
     .range(offset, offset + pageSize - 1)
@@ -41,7 +41,7 @@ export default defineEventHandler(async (event) => {
   }
 
   // Fetch user counts per org
-  const orgIds = (data || []).map((o: any) => o.id)
+  const orgIds = (data || []).map((o: { id: string }) => o.id)
   const userCountMap: Record<string, number> = {}
 
   if (orgIds.length > 0) {
@@ -56,7 +56,7 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  const items = (data || []).map((org: any) => ({
+  const items = (data || []).map((org: { id: string }) => ({
     ...org,
     user_count: userCountMap[org.id] || 0
   }))

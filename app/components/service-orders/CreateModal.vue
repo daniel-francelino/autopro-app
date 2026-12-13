@@ -2,9 +2,6 @@
 import {
   formatCurrency,
   formatCommissionRuleSublabel,
-  PAYMENT_STATUS_COLOR,
-  PAYMENT_STATUS_ICON,
-  PAYMENT_STATUS_LABEL,
   STATUS_COLOR,
   STATUS_ICON,
   STATUS_LABEL,
@@ -12,11 +9,13 @@ import {
   type ServiceOrderItemCommissionEntry,
   computeServiceOrderCommissionBreakdown
 } from '../../utils/service-orders'
+import { computeDraftServiceOrderTotals } from '../../utils/service-order-draft-totals'
 import {
   getActiveOverridePlanIds,
   resolveEffectiveCommissionRules
 } from '../../../lib/utils/employee-commission-engine'
 import type {
+  MasterProductItem,
   ServiceOrderDraftItem,
   ServiceOrderItem,
   ServiceOrderRaw,
@@ -46,13 +45,6 @@ interface SelectOption {
 interface EmployeeItem {
   id: string
   name: string
-}
-
-interface MasterProductItem {
-  id: string
-  name: string
-  description: string | null
-  notes: string | null
 }
 
 interface TaxItem {
@@ -123,21 +115,6 @@ const masterProductEditorProduct = ref<MasterProductItem | null>(null)
 const masterProductManagerOpen = ref(false)
 
 const isEditMode = computed(() => !!props.orderToEdit?.id)
-
-const paymentBadgeStatus = computed(() =>
-  isEditMode.value
-    ? (props.orderToEdit?.payment_status ?? 'pending')
-    : 'pending'
-)
-const paymentBadgeLabel = computed(
-  () => PAYMENT_STATUS_LABEL[paymentBadgeStatus.value] ?? 'Pagamento pendente'
-)
-const paymentBadgeColor = computed(
-  () => PAYMENT_STATUS_COLOR[paymentBadgeStatus.value] ?? 'neutral'
-)
-const paymentBadgeIcon = computed(
-  () => PAYMENT_STATUS_ICON[paymentBadgeStatus.value] ?? 'i-lucide-credit-card'
-)
 
 const appointmentPriorityBadge = computed(
   () =>
@@ -365,63 +342,29 @@ const selectedMasterProduct = computed(
 
 // ─── Normalized items + totals ────────────────────────────────────────────────
 
+// Single computed on top of the shared engine (lib/utils/service-order-totals.ts):
+// same arithmetic the server applies on save (COM-4 B3).
+const totals = computed(() =>
+  computeDraftServiceOrderTotals({
+    items: form.items,
+    discount: form.discount,
+    applyTaxes: form.apply_taxes,
+    selectedTaxIds: form.selected_tax_ids,
+    taxesCatalog: taxesCatalog.value
+  })
+)
+
 const normalizedItems = computed(() =>
-  form.items
-    .map((item) => {
-      const quantity = Math.max(toNumber(item.quantity), 0)
-      const unitPrice = Math.max(toNumber(item.unit_price), 0)
-      const costPrice = Math.max(toNumber(item.cost_price), 0)
-      const description = item.description.trim() || item.name.trim()
-      const name = item.name.trim() || description
-      return {
-        id: item.id,
-        name,
-        description,
-        quantity,
-        unit_price: unitPrice,
-        total_price: quantity * unitPrice,
-        cost_price: costPrice,
-        product_id: item.product_id || null,
-        category_id: item.category_id || null,
-        category_name: item.category_name || null
-      }
-    })
-    .filter(item => item.description && item.quantity > 0)
+  totals.value.items.map(item => ({ ...item, id: String(item.id ?? '') }))
 )
-
-const subtotal = computed(() =>
-  normalizedItems.value.reduce((total, item) => total + item.total_price, 0)
-)
-
-const totalCost = computed(() =>
-  normalizedItems.value.reduce(
-    (total, item) => total + item.cost_price * item.quantity,
-    0
-  )
-)
-
-const discountValue = computed(() => Math.max(toNumber(form.discount), 0))
-
-const totalAmount = computed(() =>
-  Math.max(subtotal.value - discountValue.value, 0)
-)
-
-const selectedTaxes = computed(() => {
-  if (!form.apply_taxes) return []
-  return taxesCatalog.value
-    .filter(tax => form.selected_tax_ids.includes(tax.id))
-    .map(tax => ({
-      tax_id: tax.id,
-      name: tax.name,
-      type: tax.type,
-      rate: toNumber(tax.rate),
-      calculated_amount: (totalAmount.value * toNumber(tax.rate)) / 100
-    }))
-})
-
-const totalTaxesAmount = computed(() =>
-  selectedTaxes.value.reduce((total, tax) => total + tax.calculated_amount, 0)
-)
+const subtotal = computed(() => totals.value.subtotal)
+const totalCost = computed(() => totals.value.total_cost_amount)
+const discountValue = computed(() => totals.value.discount)
+const totalAmount = computed(() => totals.value.total_amount)
+const selectedTaxes = computed(() => totals.value.selected_taxes)
+// SettingsCard só exibe tax_id + valor calculado.
+const settingsSelectedTaxes = computed(() => selectedTaxes.value.map(t => ({ tax_id: String(t.tax_id ?? ''), calculated_amount: t.calculated_amount })))
+const totalTaxesAmount = computed(() => totals.value.total_taxes_amount)
 
 // ─── Commission calculation ───────────────────────────────────────────────────
 // Step 8 cutover (docs/finance/commissions-step8-engine-cutover.md §7.1):
@@ -459,7 +402,7 @@ const commissionOrderInput = computed(
       total_taxes_amount: totalTaxesAmount.value,
       discount: discountValue.value,
       commission_manual_adjustments_log: props.orderToEdit?.commission_manual_adjustments_log ?? []
-    }) as ServiceOrderRaw
+    }) as unknown as ServiceOrderRaw
 )
 
 const commissionBreakdown = computed(() =>
@@ -790,6 +733,17 @@ async function onMasterProductDeleted(id: string) {
   }
 }
 
+// Agendamento é uma configuração da empresa (Configurações > Empresa).
+async function loadAutoAppointmentSetting() {
+  try {
+    const org = await $fetch<{ auto_create_appointment?: boolean | null }>('/api/organizations')
+    if (!props.open || isEditMode.value) return
+    form.create_appointment = org?.auto_create_appointment === true
+  } catch {
+    form.create_appointment = false
+  }
+}
+
 // ─── Watchers ─────────────────────────────────────────────────────────────────
 
 watch(
@@ -805,6 +759,7 @@ watch(
         backfillItemCategories()
       } else {
         loadNextNumber()
+        void loadAutoAppointmentSetting()
       }
     } else {
       nextNumberRequestId += 1
@@ -916,12 +871,16 @@ async function submit() {
   isSaving.value = true
   try {
     interface CreateResponse {
+      commissionsStale?: boolean
+      commissionsRecalculated?: boolean
+      warnings?: string[]
       duplicateNumber?: boolean
       suggestedNumber?: string
     }
 
     const res = await $fetch<CreateResponse>('/api/service-orders', {
       method: 'POST',
+      headers: { 'x-origin': 'os_form' },
       body: {
         orderId: isEditMode.value ? props.orderToEdit?.id : undefined,
         orderData: {
@@ -986,6 +945,16 @@ async function submit() {
         : 'OS criada com sucesso',
       color: 'success'
     })
+    if (res?.commissionsRecalculated) {
+      toast.add({ title: 'Comissões pendentes recalculadas', color: 'info' })
+    }
+    if (res?.commissionsStale) {
+      toast.add({
+        title: 'Comissões possivelmente desatualizadas',
+        description: `A OS #${form.number || props.orderToEdit?.number || ''} tem comissão já paga que pode divergir do novo valor e precisa ser conciliada manualmente. ${(res.warnings ?? []).join(' ')}`.trim(),
+        color: 'warning'
+      })
+    }
     emit('update:open', false)
     if (isEditMode.value) emit('updated')
     else emit('created')
@@ -1021,37 +990,26 @@ async function submit() {
     @update:open="emit('update:open', $event)"
   >
     <template #header>
-      <div class="flex w-full justify-between gap-4 p-4 lg:px-6 lg:py-5">
-        <div class="min-w-0 flex-1 space-y-4">
-          <div
-            class="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between"
-          >
-            <div class="space-y-1.5">
-              <p
-                class="font-semibold uppercase tracking-[0.22em] text-primary/80"
+      <!-- Mesmo esqueleto do header de detalhes (OSHeader.vue), sem as ações -->
+      <div class="relative flex w-full justify-between gap-4 p-4 pr-14 lg:px-6 lg:py-5 lg:pr-16">
+        <div class="flex min-w-0 flex-1 flex-col gap-1.5">
+          <p class="font-semibold uppercase tracking-[0.22em] text-primary/80">
+            {{ isEditMode ? "Editar Ordem de Serviço" : "Nova Ordem de Serviço" }}
+          </p>
+
+          <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+            <div class="flex flex-wrap items-center gap-3">
+              <h1
+                v-if="isEditMode"
+                class="text-xl font-bold leading-tight text-highlighted lg:text-2xl"
               >
-                {{
-                  isEditMode
-                    ? "Editar Ordem de Serviço"
-                    : "Nova Ordem de Serviço"
-                }}
-              </p>
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
+                #{{ form.number || orderToEdit?.number || "—" }}
+              </h1>
               <UBadge
                 :label="STATUS_LABEL[form.status] ?? 'Status'"
-                :leading-icon="
-                  STATUS_ICON[form.status] ?? 'i-lucide-circle-dot'
-                "
+                :leading-icon="STATUS_ICON[form.status] ?? 'i-lucide-circle-dot'"
                 :color="STATUS_COLOR[form.status] ?? 'neutral'"
                 variant="subtle"
-                class="px-3 py-1"
-              />
-              <UBadge
-                :color="paymentBadgeColor"
-                variant="outline"
-                :leading-icon="paymentBadgeIcon"
-                :label="paymentBadgeLabel"
                 class="px-3 py-1"
               />
               <UBadge
@@ -1073,11 +1031,15 @@ async function submit() {
             </div>
           </div>
         </div>
+
         <UButton
           icon="i-lucide-x"
           color="neutral"
           variant="ghost"
+          size="sm"
           square
+          aria-label="Fechar"
+          class="absolute right-3 top-4 lg:right-4 lg:top-5"
           @click="emit('update:open', false)"
         />
       </div>
@@ -1105,6 +1067,7 @@ async function submit() {
               v-model:master-product-id="form.master_product_id"
               v-model:entry-date="form.entry_date"
               v-model:expected-date="form.expected_date"
+              :payment-status="isEditMode ? (orderToEdit?.payment_status ?? 'pending') : undefined"
               :client-selected-label="selectedClientLabel"
               :vehicle-selected-label="selectedVehicleLabel"
               :selected-master-product="selectedMasterProduct"
@@ -1141,13 +1104,13 @@ async function submit() {
             <ServiceOrdersCreateSettingsCard
               v-model:apply-taxes="form.apply_taxes"
               v-model:selected-tax-ids="form.selected_tax_ids"
-              v-model:create-appointment="form.create_appointment"
               v-model:appointment-date="form.appointment_date"
               v-model:appointment-time="form.appointment_time"
               v-model:appointment-priority="form.appointment_priority"
               v-model:appointment-notes="form.appointment_notes"
+              :create-appointment="form.create_appointment"
               :taxes-catalog="taxesCatalog"
-              :selected-taxes="selectedTaxes"
+              :selected-taxes="settingsSelectedTaxes"
               :total-taxes-amount="totalTaxesAmount"
               :is-edit-mode="isEditMode"
             />
@@ -1182,9 +1145,9 @@ async function submit() {
 
     <template #footer>
       <div
-        class="flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-end lg:px-6"
+        class="flex w-full flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between lg:px-6"
       >
-        <div class="flex items-center justify-end gap-3">
+        <div class="flex w-full items-center justify-between gap-3">
           <UButton
             label="Cancelar"
             icon="i-lucide-x"

@@ -1,9 +1,11 @@
 import { defineEventHandler, getQuery } from 'h3'
 import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
+import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
-import { parseDateRange, toNumber, qArr, paginate, sortFactor } from '../../utils/report-helpers'
+import { parseDateRange, toNumber, qArr, paginate, sortFactor, roundMoney } from '../../utils/report-helpers'
+import { fetchReturnedByPurchase, returnedForPurchase } from '../../utils/purchase-returns-report'
 
 interface PurchaseItemRecord {
   description?: string | null
@@ -32,6 +34,7 @@ interface SupplierRecord {
 
 interface SupplierStats {
   totalPurchased: number
+  totalReturned: number
   purchaseCount: number
   itemCount: number
   lastPurchase: string | null
@@ -49,15 +52,22 @@ interface SupplierReportItem {
   contactEmail: string | null
   taxId: string | null
   totalPurchased: number
+  totalReturned: number
+  netPurchased: number
   purchaseCount: number
   itemCount: number
   averagePurchase: number
   lastPurchase: string | null
   topItems: Array<[string, number]>
+  isNoSupplier?: boolean
 }
+
+const NO_SUPPLIER_ID = '__no_supplier__'
+const NO_SUPPLIER_LABEL = 'Sem fornecedor'
 
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
+  await requireOrgPermission(authUser.id, 'reports.suppliers', event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
 
@@ -74,7 +84,7 @@ export default defineEventHandler(async (event) => {
   const page = Math.max(1, Math.floor(toNumber(query.page, 1)))
   const pageSize = Math.min(100, Math.max(1, Math.floor(toNumber(query.pageSize, 10))))
 
-  const [allPurchases, suppliers] = await Promise.all([
+  const [allPurchases, suppliers, returnedByPurchase] = await Promise.all([
     fetchAllOrganizationRows<PurchaseRecord>(supabase, {
       table: 'purchases',
       organizationId,
@@ -85,7 +95,8 @@ export default defineEventHandler(async (event) => {
       table: 'suppliers',
       organizationId,
       nullColumns: ['deleted_at']
-    })
+    }),
+    fetchReturnedByPurchase(supabase, organizationId)
   ])
   const suppliersMap = new Map<string, SupplierRecord>(suppliers.map(supplier => [String(supplier.id), supplier]))
 
@@ -106,11 +117,12 @@ export default defineEventHandler(async (event) => {
   const supplierStats: Record<string, SupplierStats> = {}
 
   for (const purchase of filteredPurchases) {
-    const supplierId = String(purchase?.supplier_id || '')
-    if (!supplierId) continue
+    // D9 A: compra sem supplier_id vai para o grupo explicito "Sem fornecedor".
+    const supplierId = String(purchase?.supplier_id || '') || NO_SUPPLIER_ID
     if (!supplierStats[supplierId]) {
       supplierStats[supplierId] = {
         totalPurchased: 0,
+        totalReturned: 0,
         purchaseCount: 0,
         itemCount: 0,
         lastPurchase: null,
@@ -120,6 +132,7 @@ export default defineEventHandler(async (event) => {
 
     const stats = supplierStats[supplierId]
     stats.totalPurchased += toNumber(purchase?.total_amount, 0)
+    stats.totalReturned += returnedForPurchase(returnedByPurchase, purchase?.id)
     stats.purchaseCount += 1
 
     const items = Array.isArray(purchase?.items) ? purchase.items : []
@@ -144,7 +157,7 @@ export default defineEventHandler(async (event) => {
 
     return {
       id: supplierId,
-      name: supplier?.name || 'Fornecedor sem nome',
+      name: supplierId === NO_SUPPLIER_ID ? NO_SUPPLIER_LABEL : (supplier?.name || 'Fornecedor sem nome'),
       tradeName: supplier?.trade_name || null,
       phone: supplier?.phone || null,
       email: supplier?.email || null,
@@ -153,11 +166,14 @@ export default defineEventHandler(async (event) => {
       contactEmail: supplier?.contact_email || null,
       taxId: supplier?.tax_id || null,
       totalPurchased: stats.totalPurchased,
+      totalReturned: roundMoney(stats.totalReturned),
+      netPurchased: roundMoney(stats.totalPurchased - stats.totalReturned),
       purchaseCount: stats.purchaseCount,
       itemCount: stats.itemCount,
       averagePurchase: stats.purchaseCount > 0 ? stats.totalPurchased / stats.purchaseCount : 0,
       lastPurchase: stats.lastPurchase,
-      topItems
+      topItems,
+      ...(supplierId === NO_SUPPLIER_ID ? { isNoSupplier: true } : {})
     }
   })
 
@@ -201,8 +217,12 @@ export default defineEventHandler(async (event) => {
       }))
   }
 
+  const summaryTotalPurchased = supplierItems.reduce((sum, supplier) => sum + supplier.totalPurchased, 0)
+  const summaryTotalReturned = roundMoney(supplierItems.reduce((sum, supplier) => sum + supplier.totalReturned, 0))
   const summary = {
-    totalPurchased: supplierItems.reduce((sum, supplier) => sum + supplier.totalPurchased, 0),
+    totalPurchased: summaryTotalPurchased,
+    totalReturned: summaryTotalReturned,
+    netPurchased: roundMoney(summaryTotalPurchased - summaryTotalReturned),
     supplierCount: supplierItems.length,
     purchaseCount: supplierItems.reduce((sum, supplier) => sum + supplier.purchaseCount, 0),
     itemCount: supplierItems.reduce((sum, supplier) => sum + supplier.itemCount, 0)
@@ -218,6 +238,8 @@ export default defineEventHandler(async (event) => {
         charts: { topSuppliers: Array<{ name: string, total: number }> }
         summary: {
           totalPurchased: number
+          totalReturned: number
+          netPurchased: number
           supplierCount: number
           purchaseCount: number
           itemCount: number

@@ -1,12 +1,16 @@
 <script setup lang="ts">
+import type { MasterProductItem } from '~/types/service-orders'
+import { PAYMENT_STATUS_COLOR, PAYMENT_STATUS_ICON, PAYMENT_STATUS_LABEL, STATUS_COLOR, STATUS_ICON, STATUS_LABEL } from '~/utils/service-orders'
+
 interface MasterProductDisplay { name: string, description?: string | null }
-interface MasterProductSelected { id: string, name: string, description: string | null, notes: string | null }
 interface ClientRecord { id: string, name: string }
 interface VehicleRecord { id: string, brand: string | null, model: string | null, license_plate: string | null, client_id?: string | null }
 
-defineProps<{
+const props = defineProps<{
   number: string
   status: string
+  /** Só leitura: o status de pagamento é derivado dos recebimentos. Omitido na criação. */
+  paymentStatus?: string
   clientId: string
   vehicleId: string
   masterProductId: string
@@ -30,7 +34,7 @@ const emit = defineEmits<{
   'clearClient': []
   'selectVehicle': [vehicle: VehicleRecord]
   'clearVehicle': []
-  'selectMasterProduct': [product: MasterProductSelected]
+  'selectMasterProduct': [product: MasterProductItem]
   'clearMasterProduct': []
   'openMasterProductEditor': []
   'openMasterProductManager': []
@@ -40,15 +44,10 @@ function vehicleLabel(v: VehicleRecord) {
   return [v.brand, v.model, v.license_plate].filter(Boolean).join(' - ') || '—'
 }
 
-const statusOptions = [
-  { label: 'Orçamento', value: 'estimate' },
-  { label: 'Aberta', value: 'open' },
-  { label: 'Em andamento', value: 'in_progress' },
-  { label: 'Aguard. peça', value: 'waiting_for_part' },
-  { label: 'Concluída', value: 'completed' },
-  { label: 'Entregue', value: 'delivered' },
-  { label: 'Cancelada', value: 'cancelled' }
-]
+const paymentStatusKey = computed(() => props.paymentStatus || 'pending')
+
+const statusOptions = ['estimate', 'open', 'in_progress', 'waiting_for_part', 'completed', 'delivered', 'cancelled']
+  .map(value => ({ value, label: STATUS_LABEL[value] ?? value }))
 </script>
 
 <template>
@@ -63,7 +62,7 @@ const statusOptions = [
     </template>
 
     <div class="space-y-4">
-      <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div class="grid grid-cols-1 gap-4 md:grid-cols-2" :class="{ 'lg:grid-cols-3': paymentStatus !== undefined }">
         <UFormField label="Número da OS">
           <UInput
             :model-value="number"
@@ -84,7 +83,37 @@ const statusOptions = [
             class="w-full"
             :search-input="false"
             @update:model-value="emit('update:status', String($event ?? ''))"
-          />
+          >
+            <template #default>
+              <UBadge
+                :color="STATUS_COLOR[status] ?? 'neutral'"
+                :label="STATUS_LABEL[status] ?? status"
+                :leading-icon="STATUS_ICON[status] ?? 'i-lucide-circle'"
+                variant="soft"
+              />
+            </template>
+            <template #item-label="{ item }">
+              <UBadge
+                :color="STATUS_COLOR[item.value] ?? 'neutral'"
+                :label="item.label"
+                :leading-icon="STATUS_ICON[item.value] ?? 'i-lucide-circle'"
+                variant="soft"
+              />
+            </template>
+          </USelectMenu>
+        </UFormField>
+
+        <!-- Somente leitura: não há como editar o status de pagamento por aqui -->
+        <UFormField v-if="paymentStatus !== undefined" label="Status de pagamento">
+          <div class="flex h-8 items-center">
+            <UBadge
+              :color="PAYMENT_STATUS_COLOR[paymentStatusKey] ?? 'neutral'"
+              :label="PAYMENT_STATUS_LABEL[paymentStatusKey] ?? paymentStatusKey"
+              :leading-icon="PAYMENT_STATUS_ICON[paymentStatusKey] ?? 'i-lucide-credit-card'"
+              variant="soft"
+              class="px-3 py-1"
+            />
+          </div>
         </UFormField>
       </div>
 

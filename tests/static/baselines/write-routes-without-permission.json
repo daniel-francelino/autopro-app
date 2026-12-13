@@ -1,0 +1,22 @@
+[
+  "server/api/auth/account.delete.ts",
+  "server/api/auth/avatar.post.ts",
+  "server/api/auth/password.put.ts",
+  "server/api/auth/profile.put.ts",
+  "server/api/billing/checkout.post.ts",
+  "server/api/feedback/[id].delete.ts",
+  "server/api/feedback/[id].responses.post.ts",
+  "server/api/feedback/index.post.ts",
+  "server/api/feedback/upload.post.ts",
+  "server/api/notifications/read-all.post.ts",
+  "server/api/notifications/read.post.ts",
+  "server/api/organizations/complete-onboarding.post.ts",
+  "server/api/profile/index.put.ts",
+  "server/api/settings/notifications.put.ts",
+  "server/api/settings/notifications/device.post.ts",
+  "server/api/settings/preferences.put.ts",
+  "server/api/stripe/checkout.post.ts",
+  "server/api/users/initial-data.post.ts",
+  "server/api/users/update-fields.post.ts",
+  "server/api/users/update-role.post.ts"
+]

@@ -1,9 +1,13 @@
 <script setup lang="ts">
+import { formatPaymentDate } from '~/utils/payment-date'
+import CommissionDueDateEditor from '~/components/reports/commissions/CommissionDueDateEditor.vue'
+import CommissionStatusChip from '~/components/reports/commissions/CommissionStatusChip.vue'
+import { formatPaymentMethodLabel } from '~/utils/report-debtors'
 import {
-  formatOrderStatusLabel,
-  formatPaymentMethodLabel,
-  orderStatusColor
-} from '~/utils/report-debtors'
+  commissionBaseLabel,
+  commissionFormula,
+  commissionTypeLabel
+} from '~/utils/commission-display'
 
 export interface CommissionCalculationBreakdownItem {
   itemKey: string
@@ -25,6 +29,8 @@ export interface CommissionDetailData {
   amount: number
   status: string
   referenceDate: string | null
+  dueDate?: string | null
+  dueDateIsStored?: boolean
   paymentDate: string | null
   description: string | null
   employee: {
@@ -82,14 +88,23 @@ export interface CommissionDetailData {
   }>
 }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   open: boolean
   loading: boolean
   data: CommissionDetailData | null
-}>()
+  error?: boolean
+  canUpdate?: boolean
+  canDelete?: boolean
+  actionLoading?: boolean
+}>(), { error: false, canUpdate: false, canDelete: false, actionLoading: false })
 
 defineEmits<{
   'update:open': [value: boolean]
+  'pay': [id: string]
+  'delete': [id: string]
+  'open-detail': [id: string]
+  'due-date-saved': [id: string]
+  'retry': []
 }>()
 
 function formatCurrency(value: number | string) {
@@ -110,49 +125,39 @@ function getInitials(name: string) {
   return ((parts[0]?.charAt(0) ?? '') + (parts[parts.length - 1]?.charAt(0) ?? '')).toUpperCase()
 }
 
-function commissionStatusColor(status: string): 'warning' | 'success' | 'error' | 'neutral' {
-  if (status === 'paid') return 'success'
-  if (status === 'cancelled') return 'error'
-  if (status === 'pending') return 'warning'
-  return 'neutral'
-}
+// Fórmula em uma linha, montada só com dados já devolvidos pela API (tipo/base/percentual do cálculo aplicado).
+const formulaLine = computed(() => {
+  const data = props.data
+  if (!data) return null
+  const calc = data.calculation
+  const current = calc.breakdown.find(item => item.isCurrentRecord)
+  return commissionFormula({
+    type: calc.commissionType,
+    base: calc.commissionBase,
+    percentage: calc.commissionPercentage,
+    baseAmount: calc.baseAmount,
+    amount: data.amount,
+    quantity: current?.quantity ?? null,
+    itemCommissionAmount: current?.commissionAmount ?? null
+  })
+})
 
-function commissionStatusLabel(status: string) {
-  if (status === 'paid') return 'Paga'
-  if (status === 'cancelled') return 'Cancelada'
-  if (status === 'pending') return 'Pendente'
-  return status || '—'
-}
+const relatedTotals = computed(() => {
+  const related = props.data?.relatedCommissions ?? []
+  const sum = (status: string) => related
+    .filter(item => item.status === status)
+    .reduce((acc, item) => acc + (Number(item.amount) || 0), 0)
+  return { paid: sum('paid'), pending: sum('pending') }
+})
 
-function paymentStatusColor(status: string | null): 'warning' | 'success' | 'info' | 'neutral' {
-  if (status === 'paid') return 'success'
-  if (status === 'pending') return 'warning'
-  if (status === 'partial') return 'info'
-  return 'neutral'
-}
+const showOrderNotes = ref(false)
+watch(() => props.data?.id, () => {
+  showOrderNotes.value = false
+})
 
-function paymentStatusLabel(status: string | null) {
-  if (status === 'paid') return 'Pago'
-  if (status === 'partial') return 'Parcial'
-  if (status === 'pending') return 'Pendente'
-  return '—'
-}
-
-function commissionTypeLabel(type: string | null) {
-  if (type === 'percentage') return 'Percentual'
-  if (type === 'fixed') return 'Fixo'
-  return '—'
-}
-
-function commissionBaseLabel(base: string | null) {
-  if (base === 'profit') return 'Lucro'
-  if (base === 'revenue') return 'Faturamento'
-  return '—'
-}
-
-const currentBreakdown = computed(() =>
-  props.data?.calculation.breakdown.find(item => item.isCurrentRecord) ?? props.data?.calculation.breakdown[0] ?? null
-)
+const hasOrderNotes = computed(() => !!(props.data?.order.reportedDefect || props.data?.order.diagnosis))
+const showFooter = computed(() => !!props.data && !props.loading && !props.error
+  && ((props.canUpdate && props.data.status === 'pending') || props.canDelete))
 </script>
 
 <template>
@@ -184,12 +189,16 @@ const currentBreakdown = computed(() =>
             </p>
           </div>
         </div>
+        <h2 v-else class="text-base font-bold text-highlighted">
+          Detalhe da comissão
+        </h2>
         <UButton
           icon="i-lucide-x"
           color="neutral"
           variant="ghost"
           size="sm"
           class="shrink-0"
+          aria-label="Fechar"
           @click="$emit('update:open', false)"
         />
       </div>
@@ -197,72 +206,69 @@ const currentBreakdown = computed(() =>
 
     <template #body>
       <div v-if="props.loading" class="space-y-4 p-4">
-        <div class="grid grid-cols-2 gap-3">
-          <USkeleton class="h-24 rounded-xl" />
-          <USkeleton class="h-24 rounded-xl" />
-          <USkeleton class="h-24 rounded-xl" />
-          <USkeleton class="h-24 rounded-xl" />
-        </div>
+        <USkeleton class="h-32 rounded-xl" />
         <USkeleton class="h-44 rounded-xl" />
         <USkeleton class="h-64 rounded-xl" />
         <USkeleton class="h-40 rounded-xl" />
       </div>
 
-      <div v-else-if="props.data" class="space-y-4 p-4">
-        <div class="grid grid-cols-2 gap-3 xl:grid-cols-4">
-          <div class="rounded-xl border border-default bg-gradient-to-b from-success/10 to-default p-3 text-center">
-            <div class="mx-auto mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-success/10">
-              <UIcon name="i-lucide-badge-dollar-sign" class="size-4 text-success" />
-            </div>
-            <p class="text-sm font-bold text-highlighted">
-              {{ formatCurrency(props.data.amount) }}
-            </p>
-            <p class="mt-0.5 text-xs text-muted">
-              Comissão desta linha
-            </p>
-          </div>
+      <div v-else-if="props.error || !props.data" class="flex flex-col items-center gap-3 p-8 text-center">
+        <UIcon name="i-lucide-triangle-alert" class="size-8 text-error" />
+        <p class="text-sm font-medium text-highlighted">
+          Não foi possível carregar os detalhes da comissão.
+        </p>
+        <p class="text-xs text-muted">
+          Verifique sua conexão e tente novamente. Se o problema continuar, a comissão pode ter sido excluída.
+        </p>
+        <UButton
+          label="Tentar novamente"
+          icon="i-lucide-refresh-cw"
+          color="neutral"
+          variant="outline"
+          size="sm"
+          @click="$emit('retry')"
+        />
+      </div>
 
-          <div class="rounded-xl border border-default bg-gradient-to-b from-primary/10 to-default p-3 text-center">
-            <div class="mx-auto mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10">
-              <UIcon name="i-lucide-calculator" class="size-4 text-primary" />
+      <div v-else class="space-y-4 p-4">
+        <!-- Resumo principal -->
+        <div class="rounded-xl border border-default bg-gradient-to-b from-success/10 to-default p-4">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p class="text-xs text-muted">
+                Valor da comissão
+              </p>
+              <p class="text-2xl font-bold leading-tight text-highlighted">
+                {{ formatCurrency(props.data.amount) }}
+              </p>
             </div>
-            <p class="text-sm font-bold text-highlighted">
-              {{ formatCurrency(props.data.calculation.baseAmount) }}
-            </p>
-            <p class="mt-0.5 text-xs text-muted">
-              Base do cálculo
-            </p>
+            <div class="flex flex-col items-end gap-1">
+              <CommissionStatusChip :status="props.data.status" />
+              <CommissionDueDateEditor
+                :commission-id="props.data.id"
+                :due-date="props.data.dueDateIsStored === false ? null : props.data.dueDate"
+                :reference-date="props.data.dueDate || props.data.referenceDate"
+                :can-edit="props.canUpdate && props.data.status !== 'cancelled'"
+                value-class="font-medium text-highlighted"
+                @saved="$emit('due-date-saved', props.data!.id)"
+              />
+              <p class="text-xs text-muted" title="Data de referência do registro (não define a vigência)">
+                Data de referência: <span class="font-medium text-highlighted">{{ formatDate(props.data.referenceDate) }}</span>
+              </p>
+              <p class="text-xs text-muted">
+                Pagamento: <span class="font-medium text-highlighted">{{ formatPaymentDate(props.data.paymentDate) }}</span>
+              </p>
+            </div>
           </div>
-
-          <div class="rounded-xl border border-default bg-gradient-to-b from-info/10 to-default p-3 text-center">
-            <div class="mx-auto mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-info/10">
-              <UIcon name="i-lucide-users-round" class="size-4 text-info" />
-            </div>
-            <p class="text-sm font-bold text-highlighted">
-              {{ formatCurrency(props.data.calculation.employeeOrderTotal) }}
-            </p>
-            <p class="mt-0.5 text-xs text-muted">
-              Total do funcionário na OS
-            </p>
-          </div>
-
-          <div class="rounded-xl border border-default bg-gradient-to-b from-warning/10 to-default p-3 text-center">
-            <div class="mx-auto mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-warning/10">
-              <UIcon name="i-lucide-receipt-text" class="size-4 text-warning" />
-            </div>
-            <p class="text-sm font-bold text-highlighted">
-              {{ formatCurrency(props.data.calculation.orderCommissionTotal) }}
-            </p>
-            <p class="mt-0.5 text-xs text-muted">
-              Comissão total da OS
-            </p>
+          <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-default pt-2 text-xs text-muted">
+            <span>Total do funcionário na OS: <span class="font-medium text-highlighted">{{ formatCurrency(props.data.calculation.employeeOrderTotal) }}</span></span>
+            <span>Comissão total da OS: <span class="font-medium text-highlighted">{{ formatCurrency(props.data.calculation.orderCommissionTotal) }}</span></span>
             <UBadge
               v-if="props.data.order.commissionReleaseMode === 'full'"
               color="primary"
               variant="soft"
-              size="xs"
+              size="sm"
               label="Liberada integralmente"
-              class="mt-1"
             />
           </div>
         </div>
@@ -276,57 +282,6 @@ const currentBreakdown = computed(() =>
           </div>
 
           <div class="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
-            <div class="flex items-center justify-between gap-3 sm:col-span-2">
-              <span class="text-muted">Status</span>
-              <UBadge
-                :color="commissionStatusColor(props.data.status)"
-                variant="subtle"
-                :label="commissionStatusLabel(props.data.status)"
-                size="xs"
-              />
-            </div>
-            <div>
-              <p class="text-xs text-muted">
-                Referência
-              </p>
-              <p class="font-medium text-highlighted">
-                {{ formatDate(props.data.referenceDate) }}
-              </p>
-            </div>
-            <div>
-              <p class="text-xs text-muted">
-                Pagamento
-              </p>
-              <p class="font-medium text-highlighted">
-                {{ formatDate(props.data.paymentDate) }}
-              </p>
-            </div>
-            <div>
-              <p class="text-xs text-muted">
-                Tipo
-              </p>
-              <p class="font-medium text-highlighted">
-                {{ commissionTypeLabel(props.data.employee.commissionType) }}
-              </p>
-            </div>
-            <div>
-              <p class="text-xs text-muted">
-                Base
-              </p>
-              <p class="font-medium text-highlighted">
-                {{ commissionBaseLabel(props.data.employee.commissionBase) }}
-              </p>
-            </div>
-            <div>
-              <p class="text-xs text-muted">
-                Configuração do funcionário
-              </p>
-              <p class="font-medium text-highlighted">
-                {{ props.data.employee.commissionType === 'percentage'
-                  ? `${props.data.calculation.commissionPercentage ?? props.data.employee.commissionValue ?? 0}%`
-                  : formatCurrency(props.data.employee.commissionValue ?? 0) }}
-              </p>
-            </div>
             <div>
               <p class="text-xs text-muted">
                 Item desta linha
@@ -352,6 +307,43 @@ const currentBreakdown = computed(() =>
               </p>
             </div>
           </div>
+
+          <div class="mt-4 rounded-lg bg-elevated/40 p-3">
+            <p class="text-xs font-semibold text-highlighted">
+              Regra atual do funcionário
+            </p>
+            <div class="mt-2 grid grid-cols-3 gap-3 text-sm">
+              <div>
+                <p class="text-xs text-muted">
+                  Tipo
+                </p>
+                <p class="font-medium text-highlighted">
+                  {{ commissionTypeLabel(props.data.employee.commissionType) }}
+                </p>
+              </div>
+              <div>
+                <p class="text-xs text-muted">
+                  Base
+                </p>
+                <p class="font-medium text-highlighted">
+                  {{ commissionBaseLabel(props.data.employee.commissionBase) }}
+                </p>
+              </div>
+              <div>
+                <p class="text-xs text-muted">
+                  Valor
+                </p>
+                <p class="font-medium text-highlighted">
+                  {{ props.data.employee.commissionType === 'percentage'
+                    ? `${props.data.employee.commissionValue ?? 0}%`
+                    : formatCurrency(props.data.employee.commissionValue ?? 0) }}
+                </p>
+              </div>
+            </div>
+            <p class="mt-2 text-xs text-muted">
+              Esta é a configuração vigente hoje e pode diferir da usada neste registro. A regra aplicada está no bloco "Cálculo" abaixo.
+            </p>
+          </div>
         </UCard>
 
         <UCard :ui="{ body: 'p-4' }">
@@ -366,19 +358,9 @@ const currentBreakdown = computed(() =>
             <div class="flex items-center justify-between gap-3 sm:col-span-2">
               <span class="text-muted">OS</span>
               <div class="flex items-center gap-2">
-                <UBadge
-                  v-if="props.data.order.status"
-                  :color="orderStatusColor(props.data.order.status)"
-                  variant="subtle"
-                  :label="formatOrderStatusLabel(props.data.order.status)"
-                  size="xs"
-                />
-                <UBadge
-                  v-if="props.data.order.paymentStatus"
-                  :color="paymentStatusColor(props.data.order.paymentStatus)"
-                  variant="soft"
-                  :label="paymentStatusLabel(props.data.order.paymentStatus)"
-                  size="xs"
+                <ReportsCommissionsOrderStatusChips
+                  :status="props.data.order.status"
+                  :payment-status="props.data.order.paymentStatus"
                 />
                 <span class="font-mono font-medium text-highlighted">
                   {{ props.data.order.number ? `#${props.data.order.number}` : '—' }}
@@ -395,10 +377,26 @@ const currentBreakdown = computed(() =>
             </div>
             <div>
               <p class="text-xs text-muted">
+                Telefone
+              </p>
+              <p class="font-medium text-highlighted">
+                {{ props.data.order.clientPhone || '—' }}
+              </p>
+            </div>
+            <div>
+              <p class="text-xs text-muted">
                 Veículo
               </p>
               <p class="font-medium text-highlighted">
                 {{ props.data.order.vehicleLabel || '—' }}
+              </p>
+            </div>
+            <div>
+              <p class="text-xs text-muted">
+                Forma de pagamento
+              </p>
+              <p class="font-medium text-highlighted">
+                {{ props.data.order.paymentMethod ? formatPaymentMethodLabel(props.data.order.paymentMethod) : '—' }}
               </p>
             </div>
             <div>
@@ -425,15 +423,7 @@ const currentBreakdown = computed(() =>
                 {{ formatCurrency(props.data.order.totalAmount) }}
               </p>
             </div>
-            <div>
-              <p class="text-xs text-muted">
-                Forma de pagamento
-              </p>
-              <p class="font-medium text-highlighted">
-                {{ props.data.order.paymentMethod ? formatPaymentMethodLabel(props.data.order.paymentMethod) : '—' }}
-              </p>
-            </div>
-            <div v-if="props.data.order.responsibleNames.length" class="sm:col-span-2">
+            <div v-if="props.data.order.responsibleNames.length">
               <p class="text-xs text-muted">
                 Responsáveis
               </p>
@@ -441,21 +431,35 @@ const currentBreakdown = computed(() =>
                 {{ props.data.order.responsibleNames.join(', ') }}
               </p>
             </div>
-            <div v-if="props.data.order.reportedDefect" class="sm:col-span-2">
-              <p class="text-xs text-muted">
-                Defeito relatado
-              </p>
-              <p class="font-medium text-highlighted">
-                {{ props.data.order.reportedDefect }}
-              </p>
-            </div>
-            <div v-if="props.data.order.diagnosis" class="sm:col-span-2">
-              <p class="text-xs text-muted">
-                Diagnóstico
-              </p>
-              <p class="font-medium text-highlighted">
-                {{ props.data.order.diagnosis }}
-              </p>
+          </div>
+
+          <div v-if="hasOrderNotes" class="mt-3">
+            <UButton
+              :label="showOrderNotes ? 'Ver menos' : 'Ver mais (defeito e diagnóstico)'"
+              :icon="showOrderNotes ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
+              color="neutral"
+              variant="link"
+              size="xs"
+              class="px-0"
+              @click="showOrderNotes = !showOrderNotes"
+            />
+            <div v-if="showOrderNotes" class="mt-2 space-y-3 text-sm">
+              <div v-if="props.data.order.reportedDefect">
+                <p class="text-xs text-muted">
+                  Defeito relatado
+                </p>
+                <p class="font-medium text-highlighted">
+                  {{ props.data.order.reportedDefect }}
+                </p>
+              </div>
+              <div v-if="props.data.order.diagnosis">
+                <p class="text-xs text-muted">
+                  Diagnóstico
+                </p>
+                <p class="font-medium text-highlighted">
+                  {{ props.data.order.diagnosis }}
+                </p>
+              </div>
             </div>
           </div>
 
@@ -466,7 +470,7 @@ const currentBreakdown = computed(() =>
               color="neutral"
               variant="outline"
               size="sm"
-              :to="`/app/service-orders?id=${props.data.order.id}`"
+              :to="`/app/service-orders/${props.data.order.id}`"
               target="_blank"
             />
           </div>
@@ -481,127 +485,57 @@ const currentBreakdown = computed(() =>
           </div>
 
           <div class="rounded-xl border border-default bg-elevated/40 p-3 text-sm">
-            <p class="font-medium text-highlighted">
-              {{ currentBreakdown?.itemName || props.data.calculation.itemName || 'Item da comissão' }}
+            <p v-if="formulaLine" class="font-semibold text-highlighted">
+              {{ formulaLine.formula }}
             </p>
-            <p class="mt-1 text-xs text-muted">
+            <p v-if="formulaLine?.registeredLine" class="text-xs text-muted">
+              {{ formulaLine.registeredLine }}
+            </p>
+            <p v-if="props.data.calculation.note" class="text-xs text-muted" :class="{ 'mt-1': formulaLine }">
               {{ props.data.calculation.note }}
             </p>
-            <div class="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div>
-                <p class="text-xs text-muted">
-                  Faturamento
-                </p>
-                <p class="font-semibold text-highlighted">
-                  {{ formatCurrency(props.data.calculation.itemAmount) }}
-                </p>
-              </div>
-              <div>
-                <p class="text-xs text-muted">
-                  Custo
-                </p>
-                <p class="font-semibold text-highlighted">
-                  {{ formatCurrency(props.data.calculation.itemCost) }}
-                </p>
-              </div>
-              <div>
-                <p class="text-xs text-muted">
-                  Lucro
-                </p>
-                <p class="font-semibold text-highlighted">
-                  {{ formatCurrency(props.data.calculation.profitAmount) }}
-                </p>
-              </div>
-              <div>
-                <p class="text-xs text-muted">
-                  Comissão
-                </p>
-                <p class="font-semibold text-success">
-                  {{ formatCurrency(props.data.amount) }}
-                </p>
-              </div>
-            </div>
           </div>
 
-          <div class="mt-4 space-y-3">
+          <div class="mt-3 divide-y divide-default overflow-hidden rounded-lg border border-default">
             <div
               v-for="item in props.data.calculation.breakdown"
               :key="item.itemKey"
-              class="rounded-xl border p-3"
-              :class="item.isCurrentRecord ? 'border-primary/40 bg-primary/5' : 'border-default bg-elevated/20'"
+              class="px-3 py-2"
+              :class="item.isCurrentRecord ? 'bg-primary/5' : ''"
             >
-              <div class="flex flex-wrap items-start justify-between gap-3">
-                <div class="min-w-0">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <p class="truncate text-sm font-semibold text-highlighted">
-                      {{ item.itemName }}
-                    </p>
-                    <UBadge
-                      v-if="item.isCurrentRecord"
-                      color="primary"
-                      variant="subtle"
-                      label="Linha atual"
-                      size="xs"
-                    />
-                  </div>
-                  <p class="mt-1 text-xs text-muted">
-                    {{ item.quantity }} un • {{ commissionTypeLabel(item.commissionType) }} • {{ commissionBaseLabel(item.commissionBase) }}
-                    <span v-if="item.commissionType === 'percentage' && item.commissionPercentage !== null">• {{ item.commissionPercentage }}%</span>
+              <div class="flex items-center justify-between gap-3">
+                <div class="flex min-w-0 items-center gap-2">
+                  <p class="truncate text-sm font-semibold text-highlighted">
+                    {{ item.itemName }}
                   </p>
+                  <UBadge
+                    v-if="item.isCurrentRecord"
+                    color="primary"
+                    variant="subtle"
+                    label="Linha atual"
+                    size="sm"
+                  />
                 </div>
-                <p class="text-sm font-bold text-success">
+                <p class="shrink-0 text-sm font-bold text-success">
                   {{ formatCurrency(item.commissionAmount) }}
                 </p>
               </div>
-
-              <div class="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-5">
-                <div>
-                  <p class="text-xs text-muted">
-                    Unitário
-                  </p>
-                  <p class="font-medium text-highlighted">
-                    {{ formatCurrency(item.unitPrice) }}
-                  </p>
-                </div>
-                <div>
-                  <p class="text-xs text-muted">
-                    Faturamento
-                  </p>
-                  <p class="font-medium text-highlighted">
-                    {{ formatCurrency(item.saleAmount) }}
-                  </p>
-                </div>
-                <div>
-                  <p class="text-xs text-muted">
-                    Custo
-                  </p>
-                  <p class="font-medium text-highlighted">
-                    {{ formatCurrency(item.costAmount) }}
-                  </p>
-                </div>
-                <div>
-                  <p class="text-xs text-muted">
-                    Lucro
-                  </p>
-                  <p class="font-medium text-highlighted">
-                    {{ formatCurrency(item.profitAmount) }}
-                  </p>
-                </div>
-                <div>
-                  <p class="text-xs text-muted">
-                    Valor da comissão
-                  </p>
-                  <p class="font-medium text-success">
-                    {{ formatCurrency(item.commissionAmount) }}
-                  </p>
-                </div>
-              </div>
+              <p class="text-xs text-muted">
+                {{ item.quantity }} un • {{ commissionTypeLabel(item.commissionType) }} • {{ commissionBaseLabel(item.commissionBase) }}
+                <span v-if="item.commissionType === 'percentage' && item.commissionPercentage !== null">• {{ item.commissionPercentage }}%</span>
+              </p>
+              <p class="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted">
+                <span>Unit. <span class="font-medium text-highlighted">{{ formatCurrency(item.unitPrice) }}</span></span>
+                <span>Fat. <span class="font-medium text-highlighted">{{ formatCurrency(item.saleAmount) }}</span></span>
+                <span>Custo <span class="font-medium text-highlighted">{{ formatCurrency(item.costAmount) }}</span></span>
+                <span>Lucro <span class="font-medium text-highlighted">{{ formatCurrency(item.profitAmount) }}</span></span>
+              </p>
             </div>
           </div>
         </UCard>
 
         <UCard :ui="{ body: 'p-0 sm:p-2' }">
-          <div class="flex items-center gap-2 border-b border-default px-4 py-3">
+          <div class="flex flex-wrap items-center gap-2 border-b border-default px-4 py-3">
             <UIcon name="i-lucide-history" class="size-4 text-primary" />
             <p class="text-sm font-semibold text-highlighted">
               Comissões da OS
@@ -610,16 +544,23 @@ const currentBreakdown = computed(() =>
               :label="String(props.data.relatedCommissions.length)"
               color="neutral"
               variant="subtle"
-              size="xs"
-              class="ml-auto"
+              size="sm"
             />
+            <div class="ml-auto flex items-center gap-3 text-xs text-muted">
+              <span>Pago: <span class="font-semibold text-success">{{ formatCurrency(relatedTotals.paid) }}</span></span>
+              <span>Pendente: <span class="font-semibold text-warning">{{ formatCurrency(relatedTotals.pending) }}</span></span>
+            </div>
           </div>
 
           <div class="divide-y divide-default/70">
-            <div
+            <component
+              :is="item.isCurrent ? 'div' : 'button'"
               v-for="item in props.data.relatedCommissions"
               :key="item.id"
-              class="px-4 py-3 text-sm"
+              :type="item.isCurrent ? undefined : 'button'"
+              class="block w-full px-4 py-3 text-left text-sm"
+              :class="item.isCurrent ? '' : 'cursor-pointer transition-colors hover:bg-elevated/50'"
+              @click="!item.isCurrent && $emit('open-detail', item.id)"
             >
               <div class="flex flex-wrap items-start justify-between gap-3">
                 <div class="min-w-0">
@@ -627,31 +568,48 @@ const currentBreakdown = computed(() =>
                     <p class="font-semibold text-highlighted">
                       {{ item.employeeName }}
                     </p>
-                    <UBadge
-                      :color="commissionStatusColor(item.status)"
-                      variant="subtle"
-                      :label="commissionStatusLabel(item.status)"
-                      size="xs"
-                    />
+                    <CommissionStatusChip :status="item.status" />
                     <UBadge
                       v-if="item.isCurrent"
                       color="primary"
                       variant="soft"
                       label="Atual"
-                      size="xs"
+                      size="sm"
                     />
                   </div>
                   <p class="mt-1 text-xs text-muted">
-                    {{ item.itemName }} • Ref. {{ formatDate(item.referenceDate) }} • Pagamento {{ formatDate(item.paymentDate) }}
+                    {{ item.itemName }} • Ref. {{ formatDate(item.referenceDate) }} • Pagamento {{ formatPaymentDate(item.paymentDate) }}
                   </p>
                 </div>
                 <p class="font-bold text-highlighted">
                   {{ formatCurrency(item.amount) }}
                 </p>
               </div>
-            </div>
+            </component>
           </div>
         </UCard>
+      </div>
+    </template>
+
+    <template v-if="showFooter" #footer>
+      <div class="flex w-full items-center justify-end gap-2">
+        <UButton
+          v-if="props.canDelete"
+          label="Excluir"
+          icon="i-lucide-trash-2"
+          color="error"
+          variant="outline"
+          :disabled="props.actionLoading"
+          @click="$emit('delete', props.data!.id)"
+        />
+        <UButton
+          v-if="props.canUpdate && props.data!.status === 'pending'"
+          label="Marcar como paga"
+          icon="i-lucide-circle-check"
+          color="success"
+          :loading="props.actionLoading"
+          @click="$emit('pay', props.data!.id)"
+        />
       </div>
     </template>
   </USlideover>

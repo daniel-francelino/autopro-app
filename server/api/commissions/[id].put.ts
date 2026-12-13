@@ -3,6 +3,7 @@ import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
 import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
+import { recordAudit } from '../../utils/audit/record'
 import { fetchCommissionPlan } from '../../utils/employee-commission-plans'
 
 /**
@@ -13,7 +14,7 @@ import { fetchCommissionPlan } from '../../utils/employee-commission-plans'
  */
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
-  await requireOrgPermission(authUser.id, 'commissions.update')
+  await requireOrgPermission(authUser.id, 'commissions.update', event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
 
@@ -52,6 +53,8 @@ export default defineEventHandler(async (event) => {
     }
     throw createError({ statusCode: 500, statusMessage: `Failed to update commission plan: ${error.message}` })
   }
+
+  recordAudit(event, { before: plan, after: data })
 
   return { item: data }
 })

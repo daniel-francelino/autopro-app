@@ -1,6 +1,7 @@
 import { defineEventHandler, getRouterParam, createError } from 'h3'
 import { getSupabaseAdminClient } from '../../../utils/supabase'
 import { requireAuthUser } from '../../../utils/require-auth'
+import { requireOrgPermission } from '../../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../../utils/organization'
 
 /**
@@ -9,6 +10,7 @@ import { resolveOrganizationId } from '../../../utils/organization'
  */
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
+  await requireOrgPermission(authUser.id, 'orders.read', event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
 
@@ -45,7 +47,7 @@ export default defineEventHandler(async (event) => {
 
   // Filter vehicles for the order's client
   const clientVehicles = order.client_id
-    ? (vehiclesResult.data || []).filter((v: any) => v.client_id === order.client_id)
+    ? (vehiclesResult.data || []).filter((v: { client_id?: string | null }) => v.client_id === order.client_id)
     : vehiclesResult.data || []
 
   return {

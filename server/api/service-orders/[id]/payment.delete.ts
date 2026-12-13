@@ -1,9 +1,14 @@
 import { defineEventHandler, getRouterParam, createError } from 'h3'
 import { getSupabaseAdminClient } from '../../../utils/supabase'
+import { revertStatementOnAccount } from '../../../utils/bank-balance'
 import { requireAuthUser } from '../../../utils/require-auth'
 import { resolveOrganizationId } from '../../../utils/organization'
+import { requireOrgPermission } from '../../../utils/require-org-permission'
+import { recordAudit } from '../../../utils/audit/record'
+import { recordCommissionRecordChanges } from '../../../utils/audit/commission-changes'
 import { recalculateServiceOrderPaymentStatus } from '../../../utils/service-order-payment-status'
 import { softDeleteFinancialTransaction, FINANCIAL_TRANSACTION_DELETION_SOURCES } from '../../../utils/financial-transaction-deletion'
+import { OS_EVENT_KEYS, OS_SOURCE_POLICIES, type CommissionRecordLike, orderReceivedTotal, commissionRemovedPayload, historyContext, loadEmployeeNames, osEvent, recordWithContext, snapshotMoney } from '../../../utils/os-history/events'
 
 /**
  * DELETE /api/service-orders/:id/payment
@@ -11,9 +16,11 @@ import { softDeleteFinancialTransaction, FINANCIAL_TRANSACTION_DELETION_SOURCES 
  */
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
+  await requireOrgPermission(authUser.id, 'orders.cancel', event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
 
+  const history = historyContext(event, OS_SOURCE_POLICIES.osDetail)
   const orderId = getRouterParam(event, 'id')
 
   if (!orderId) {
@@ -46,6 +53,7 @@ export default defineEventHandler(async (event) => {
     .eq('record_type', 'commission')
     .eq('organization_id', organizationId)
     .eq('status', 'paid')
+    .is('deleted_at', null)
 
   if (paidCommissions && paidCommissions.length > 0) {
     const totalPaid = paidCommissions.reduce((sum, row) => sum + Number(row.amount || 0), 0)
@@ -55,6 +63,10 @@ export default defineEventHandler(async (event) => {
     })
   }
 
+  // Caixa realmente recebido (transações income pagas), lido ANTES de desfazer; só para o texto do histórico.
+  const receivedBeforeRemoval = await orderReceivedTotal(supabase, organizationId, orderId)
+  const confirmedCommissions: CommissionRecordLike[] = []
+  let confirmedInstallments = 0
   let deletedStatements = 0
   let deletedTransactions = 0
   let deletedCommissions = 0
@@ -70,17 +82,11 @@ export default defineEventHandler(async (event) => {
 
     for (const stmt of statements || []) {
       try {
-        if (stmt.bank_account_id) {
-          await supabase
-            .from('bank_accounts')
-            .update({ current_balance: stmt.previous_balance, updated_by: authUser.email })
-            .eq('id', stmt.bank_account_id)
-            .eq('organization_id', organizationId)
-        }
+        await revertStatementOnAccount({ supabase, organizationId, statement: stmt, userEmail: authUser.email })
         await supabase.from('bank_account_statements').delete().eq('id', stmt.id)
         deletedStatements++
-      } catch (err: any) {
-        warnings.push(`Failed to delete statement ${stmt.id}: ${err.message}`)
+      } catch (err: unknown) {
+        warnings.push(`Failed to delete statement ${stmt.id}: ${(err as Error).message}`)
       }
     }
   }
@@ -92,6 +98,7 @@ export default defineEventHandler(async (event) => {
     .eq('service_order_id', orderId)
     .eq('record_type', 'commission')
     .eq('organization_id', organizationId)
+    .is('deleted_at', null)
 
   for (const commission of commissions || []) {
     if (commission.financial_transaction_id) {
@@ -106,7 +113,8 @@ export default defineEventHandler(async (event) => {
       })
       deletedTransactions++
     }
-    await supabase.from('employee_financial_records').delete().eq('id', commission.id)
+    const { error: commissionDeleteError } = await supabase.from('employee_financial_records').delete().eq('id', commission.id)
+    if (!commissionDeleteError) confirmedCommissions.push(commission)
     deletedCommissions++
   }
 
@@ -131,7 +139,8 @@ export default defineEventHandler(async (event) => {
       })
       deletedTransactions++
     }
-    await supabase.from('service_order_installments').delete().eq('id', installment.id)
+    const { error: installmentDeleteError } = await supabase.from('service_order_installments').delete().eq('id', installment.id)
+    if (!installmentDeleteError) confirmedInstallments++
     deletedInstallments++
   }
 
@@ -171,11 +180,33 @@ export default defineEventHandler(async (event) => {
     })
     .eq('id', orderId)
 
+  // Histórico da OS: causa antes do efeito em cascata (status); só o que foi confirmado. "Regenerar pagamentos" = remover (este evento) + gerar plano novo.
+  await recordWithContext(history, supabase, async () => {
+    const names = await loadEmployeeNames(supabase, organizationId, confirmedCommissions.map(c => c.employee_id))
+    return [
+      ...(confirmedInstallments > 0 || (receivedBeforeRemoval ?? 0) > 0 ? [osEvent('payment.deleted', {
+        organizationId,
+        serviceOrderId: orderId,
+        entityType: 'service_order',
+        entityId: orderId,
+        idempotencyKey: OS_EVENT_KEYS.paymentDeleted(orderId, history.scope!)
+      }, { installments_removed: confirmedInstallments, received_total: receivedBeforeRemoval == null ? null : snapshotMoney(receivedBeforeRemoval) })] : []),
+      ...confirmedCommissions.map(c => osEvent('commission.removed', {
+        organizationId,
+        serviceOrderId: orderId,
+        entityType: 'employee_financial_record',
+        entityId: String(c.id),
+        idempotencyKey: OS_EVENT_KEYS.commissionRemoved(String(c.id))
+      }, commissionRemovedPayload(c, names.get(String(c.employee_id)) ?? null, 'payment_deleted')))
+    ]
+  })
+
   await recalculateServiceOrderPaymentStatus({
     supabase,
     organizationId,
     orderId,
-    userEmail: authUser.email
+    userEmail: authUser.email,
+    history
   })
 
   const { data: updatedOrder } = await supabase
@@ -183,6 +214,16 @@ export default defineEventHandler(async (event) => {
     .select('*')
     .eq('id', orderId)
     .single()
+
+  recordAudit(event, { before: order as Record<string, unknown>, after: updatedOrder as Record<string, unknown> | null, extra: { deleted: { statements: deletedStatements, transactions: deletedTransactions, commissions: deletedCommissions, installments: deletedInstallments } } })
+
+  recordCommissionRecordChanges(event, confirmedCommissions.map(c => ({
+    id: String(c.id),
+    employee_id: String(c.employee_id),
+    service_order_id: orderId,
+    op: 'delete' as const,
+    before: { status: String(c.status ?? 'pending'), amount: c.amount as number | string | null }
+  })))
 
   return {
     data: {

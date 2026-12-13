@@ -1,6 +1,8 @@
 import { defineEventHandler, getQuery } from 'h3'
+import { buildInstallmentsProgress } from '../../utils/service-order-installments-progress'
 import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
+import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { normalizeSearchText as normalizeString } from '../../utils/search'
 
@@ -8,6 +10,26 @@ import { normalizeSearchText as normalizeString } from '../../utils/search'
  * GET /api/service-orders
  * Lists service orders with filters, pagination and search.
  */
+
+type ResponsibleEmployee = { employee_id?: string | null }
+
+type ServiceOrderRow = {
+  id: string
+  number?: string | null
+  status?: string | null
+  payment_status?: string | null
+  is_installment?: boolean | null
+  installment_count?: number | null
+  client_id?: string | null
+  vehicle_id?: string | null
+  master_product_id?: string | null
+  employee_responsible_id?: string | null
+  responsible_employees?: ResponsibleEmployee[] | null
+  entry_date?: string | null
+  reported_defect?: string | null
+  total_amount?: number | null
+  commission_amount?: number | null
+}
 
 function safeParseDate(value: unknown) {
   if (!value) return null
@@ -18,6 +40,7 @@ function safeParseDate(value: unknown) {
 
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
+  await requireOrgPermission(authUser.id, 'orders.read', event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
 
@@ -34,7 +57,7 @@ export default defineEventHandler(async (event) => {
     supabase.from('vehicles').select('id, brand, model, license_plate').eq('organization_id', organizationId).is('deleted_at', null),
     supabase.from('employees').select('id, name').eq('organization_id', organizationId).is('deleted_at', null),
     supabase.from('master_products').select('id, name').eq('organization_id', organizationId).is('deleted_at', null),
-    supabase.from('service_order_installments').select('id, service_order_id, status').eq('organization_id', organizationId).is('deleted_at', null)
+    supabase.from('service_order_installments').select('id, service_order_id, status, kind, amount').eq('organization_id', organizationId).is('deleted_at', null)
   ])
 
   const orders = ordersResult.data || []
@@ -53,17 +76,7 @@ export default defineEventHandler(async (event) => {
   const employeeNameById = new Map(employees.map(e => [e.id, e.name]))
   const masterProductNameById = new Map(masterProducts.map(p => [p.id, p.name]))
 
-  const installmentsByOrderId = new Map<string, { paid: number, total: number }>()
-  for (const inst of installments) {
-    const instOrderId = inst.service_order_id
-    if (!instOrderId) continue
-    const current = installmentsByOrderId.get(instOrderId) || { paid: 0, total: 0 }
-    current.total += 1
-    if (String(inst.status).toLowerCase() === 'paid') {
-      current.paid += 1
-    }
-    installmentsByOrderId.set(instOrderId, current)
-  }
+  const installmentsByOrderId = buildInstallmentsProgress(installments)
 
   const totalAll = orders.length
 
@@ -79,7 +92,7 @@ export default defineEventHandler(async (event) => {
   const dateFrom = safeParseDate(query.dateFrom)
   const dateTo = safeParseDate(query.dateTo)
 
-  const filtered = orders.filter((order: any) => {
+  const filtered = orders.filter((order: ServiceOrderRow) => {
     if (exactNumber) {
       return normalizeString(order.number) === exactNumber.toLowerCase()
     }
@@ -95,7 +108,7 @@ export default defineEventHandler(async (event) => {
     let assigneeMatch = responsibleIdFilter === 'all'
     if (!assigneeMatch) {
       if (Array.isArray(order.responsible_employees)) {
-        assigneeMatch = order.responsible_employees.some((a: any) => a?.employee_id === responsibleIdFilter)
+        assigneeMatch = order.responsible_employees.some((a: ResponsibleEmployee) => a?.employee_id === responsibleIdFilter)
       } else if (order.employee_responsible_id) {
         assigneeMatch = order.employee_responsible_id === responsibleIdFilter
       }
@@ -125,7 +138,7 @@ export default defineEventHandler(async (event) => {
   const nextCursor = cursor + slice.length < totalFiltered ? cursor + slice.length : null
 
   // Check commissions for the current page
-  const orderIds = slice.map((o: any) => o.id).filter(Boolean)
+  const orderIds = slice.map((o: ServiceOrderRow) => o.id).filter(Boolean)
   let commissionsMap = new Map<string, boolean>()
 
   if (orderIds.length > 0) {
@@ -134,13 +147,14 @@ export default defineEventHandler(async (event) => {
       .select('service_order_id')
       .eq('organization_id', organizationId)
       .eq('record_type', 'commission')
+      .is('deleted_at', null)
       .in('service_order_id', orderIds)
 
     const commissionOrderIds = new Set((commissions || []).map(c => c.service_order_id))
     commissionsMap = new Map(orderIds.map(id => [id, commissionOrderIds.has(id)]))
   }
 
-  const items = slice.map((order: any) => {
+  const items = slice.map((order: ServiceOrderRow) => {
     const resolvedAssigneeId = order.employee_responsible_id
       || (Array.isArray(order.responsible_employees) && order.responsible_employees.length > 0
         ? order.responsible_employees[0]?.employee_id
@@ -162,7 +176,7 @@ export default defineEventHandler(async (event) => {
       employee_responsible_id: order.employee_responsible_id,
       responsible_name: resolvedAssigneeId ? employeeNameById.get(resolvedAssigneeId) || null : null,
       responsible_names: Array.isArray(order.responsible_employees) && order.responsible_employees.length > 0
-        ? order.responsible_employees.map((e: any) => employeeNameById.get(e.employee_id)).filter(Boolean)
+        ? order.responsible_employees.map((e: ResponsibleEmployee) => employeeNameById.get(e.employee_id as string)).filter(Boolean)
         : resolvedAssigneeId && employeeNameById.get(resolvedAssigneeId)
           ? [employeeNameById.get(resolvedAssigneeId)]
           : [],

@@ -11,12 +11,23 @@ import {
   type CommissionManualAdjustmentLogEntry,
   type CommissionOverrideAction
 } from '../../lib/utils/employee-commission-engine'
+import { dayKeyBRT } from '../../lib/utils/brazil-time'
+import {
+  computeCommissionDueDate,
+  isCommissionDueMode,
+  isValidCommissionDueDay,
+  isValidCommissionDueDays,
+  type CommissionDueRule
+} from '../../lib/utils/commission-due-date'
 import {
   resolveEmployeeCommissionRulesForEmployees,
   resolveCommissionPlanRules,
   fetchCommissionPlan
 } from './employee-commission-plans'
 import { computeServiceOrderItemsWithCommissionSnapshots } from './service-order-item-commissions'
+import { OS_EVENT_KEYS, commissionRemovedPayload, osEvent, recordWithContext, requestScope, snapshotMoney, type OsHistoryContext } from './os-history/events'
+import type { OsEventInput } from './os-history/record'
+import type { CommissionRecordChange } from './audit/commission-changes'
 
 export type { CommissionManualAdjustmentLogEntry }
 
@@ -57,6 +68,18 @@ type ReleaseServiceOrderCommissionsParams = {
   // the change — there's no separate "just log it" step.
   overrideAction?: CommissionOverrideAction | null
   overrideCommissionPlanId?: string | null
+  // Histórico da OS (opcional, só informativo): quando presente, grava commission.released/recalculated/removed
+  // DEPOIS de todos os passos de negócio. Nunca altera o resultado da função.
+  history?: OsHistoryContext | null
+  // PR-8: recálculo manual de TODOS os responsáveis (sem employeeId). Exige `reason`, aplica só pendentes e
+  // nunca altera pagos (o funcionário com pago é apenas listado como não recalculável no diff).
+  recalculateAll?: boolean
+  // PR-8: data de referência (YYYY-MM-DD) do novo registro; entre a data de entrada da OS (inclusivo) e +3 meses.
+  referenceDate?: unknown
+  // DI-11-02: em modo 'full' SEM plano, chamadas automáticas que só aumentam (avulso, pagar linha, editar a OS) não
+  // reduzem comissão pendente já existente (OS legada que recebeu 100% pela regra antiga). Estorno de recebimento e
+  // exclusão de linha passam true e podem reduzir. O recálculo manual (com motivo) sempre pode reduzir.
+  allowReduction?: boolean
 }
 
 type EmployeeEntitlement = {
@@ -119,6 +142,34 @@ function isMissingCommissionSnapshotColumn(error: { message?: string } | null | 
   ].some(column => message.includes(`'${column}'`) || message.includes(`"${column}"`))
 }
 
+function isMissingDueDateColumn(error: { message?: string } | null | undefined) {
+  const message = String(error?.message || '')
+  return message.includes('\'due_date\'') || message.includes('"due_date"') || message.includes('employee_financial_records.due_date')
+}
+
+/**
+ * Lê a regra de vigência da organização (1 leitura por geração). Tolerante: coluna ausente (migration 124 não aplicada),
+ * erro de leitura ou valores inválidos => null (comissão nasce sem due_date, sem erro).
+ */
+export async function loadCommissionDueRule(supabase: SupabaseClient, organizationId: string): Promise<CommissionDueRule | null> {
+  try {
+    const { data, error } = await supabase
+      .from('organizations')
+      .select('commission_due_mode, commission_due_day, commission_due_days')
+      .eq('id', organizationId)
+      .maybeSingle()
+    if (error || !data) return null
+    const row = data as { commission_due_mode?: unknown, commission_due_day?: unknown, commission_due_days?: unknown }
+    if (!isCommissionDueMode(row.commission_due_mode)) return null
+    const day = Number(row.commission_due_day)
+    const days = Number(row.commission_due_days)
+    if (!isValidCommissionDueDay(day) || !isValidCommissionDueDays(days)) return null
+    return { mode: row.commission_due_mode, day, days }
+  } catch {
+    return null
+  }
+}
+
 /**
  * Computes, per responsible employee, the *total* commission they're
  * entitled to for this order — independent of how much of the order has
@@ -146,7 +197,7 @@ function isMissingCommissionSnapshotColumn(error: { message?: string } | null | 
  * (commissionPlanId is still filled in when every contributing rule shares
  * the same plan, even if the rules themselves differ).
  */
-function computeEmployeeEntitlements({
+export function computeEmployeeEntitlements({
   order,
   activeEmployeeIds,
   rulesByEmployeeId
@@ -225,56 +276,24 @@ function computeEmployeeEntitlements({
 }
 
 /**
- * Releases commission proportionally to how much of the order has actually
- * been received so far — never the calculated total upfront. Every call
- * (triggered whenever a receipt against the order is confirmed) recomputes
- * each employee's entitlement and how much of it is now justified, and tops
- * up with a brand new `pending` record for the difference. Existing records
- * — pending or already paid — are never edited or deleted, so a commission
- * that's already been paid out can't be silently erased or reduced; if a
- * later recalculation would imply paying back something already paid, that
- * is surfaced as a warning for manual reconciliation instead.
- *
- * When `order.commission_release_mode === 'full'` (set once, on the order,
- * when the payment plan is generated — see process-payment.post.ts), the
- * received ratio is pinned at 1 regardless of what's actually been paid, so
- * the whole entitlement is released immediately instead of proportionally.
+ * Cálculo SOMENTE LEITURA do direito à comissão da OS (PR-8): usado pelo preview e pelo recálculo.
+ * Não grava nada (nem itens, nem commission_amount da OS).
  */
-export async function releaseServiceOrderCommissions({
+export async function calculateCommissionEntitlements({
   supabase,
   organizationId,
   orderId,
-  userEmail,
-  userName,
-  triggeringInstallmentId,
   employeeId,
-  reason,
   overrideAction,
-  overrideCommissionPlanId
-}: ReleaseServiceOrderCommissionsParams) {
-  const warnings: string[] = []
-  const trimmedReason = String(reason || '').trim()
-
-  if (employeeId && !trimmedReason) {
-    throw createError({ statusCode: 400, statusMessage: 'Informe o motivo do recálculo.' })
-  }
-
-  if (overrideAction && !employeeId) {
-    throw createError({ statusCode: 400, statusMessage: 'employeeId é obrigatório para aplicar ou remover uma comissão manual.' })
-  }
-
-  let overridePlan: { id: string, name: string } | null = null
-  if (overrideAction === 'apply') {
-    if (!overrideCommissionPlanId) {
-      throw createError({ statusCode: 400, statusMessage: 'Selecione a configuração de comissão a aplicar.' })
-    }
-    const plan = await fetchCommissionPlan(supabase, organizationId, overrideCommissionPlanId)
-    if (!plan || !plan.active) {
-      throw createError({ statusCode: 400, statusMessage: 'Configuração de comissão inválida ou inativa.' })
-    }
-    overridePlan = { id: plan.id, name: plan.name }
-  }
-
+  overridePlan
+}: {
+  supabase: SupabaseClient
+  organizationId: string
+  orderId: string
+  employeeId?: string | null
+  overrideAction?: CommissionOverrideAction | null
+  overridePlan?: { id: string, name: string } | null
+}) {
   const { data: order } = await supabase
     .from('service_orders')
     .select('*')
@@ -369,48 +388,14 @@ export async function releaseServiceOrderCommissions({
     rulesByEmployeeId: effectiveRulesByEmployeeId
   })
 
-  await supabase
-    .from('service_orders')
-    .update({ items: itemsSnapshot.items, commission_amount: totalCommission, updated_by: userEmail || null })
-    .eq('id', orderId)
+  return { order, employeesById, responsibleEmployeeIds, existingLog, entitlements, totalCommission, itemsSnapshot }
+}
 
-  let targetEntitlements = employeeId
-    ? entitlements.filter(entitlement => entitlement.employeeId === employeeId)
-    : entitlements
+type CommissionCalculation = Awaited<ReturnType<typeof calculateCommissionEntitlements>>
+type ExistingCommissionRecord = { id: string, amount: number, status: string, created_at: string }
 
-  // A manual recalculation scoped to one employee whose current rules no
-  // longer match anything on this OS (plan/category reconfigured or
-  // removed) still needs to run — not to compute a new commission, but so
-  // the claw-back logic below can remove any now-invalid pending record
-  // they already have here, instead of being blocked by an opaque "not
-  // configured" error. The already-paid guard inside the loop below still
-  // applies to this synthesized zero entitlement same as any other.
-  if (employeeId && targetEntitlements.length === 0) {
-    targetEntitlements = [{
-      employeeId,
-      totalAmount: 0,
-      commissionType: null,
-      commissionPercentage: null,
-      commissionBase: null,
-      itemAmount: 0,
-      itemCost: 0,
-      commissionPlanId: null,
-      commissionRuleId: null,
-      commissionRuleVersionId: null,
-      commissionRuleName: null,
-      commissionAmountSnapshot: null
-    }]
-  }
-
-  if (!employeeId && entitlements.length === 0) {
-    return {
-      orderId,
-      commissions: [],
-      totalCommission: 0,
-      warnings: ['No responsible employees with commission, or no items, on this service order']
-    }
-  }
-
+/** Lê (somente) o recebido da OS e os registros de comissão ativos, agrupados por funcionário. */
+async function loadCommissionRecalcState(supabase: SupabaseClient, organizationId: string, orderId: string, order: Record<string, unknown>) {
   const { data: paidInstallments } = await supabase
     .from('service_order_installments')
     .select('amount')
@@ -421,9 +406,27 @@ export async function releaseServiceOrderCommissions({
 
   const receivedTotal = (paidInstallments || []).reduce((sum, row) => sum + asNumber(row.amount), 0)
   const totalAmount = asNumber(order.total_amount)
-  const receivedRatio = order.commission_release_mode === 'full'
-    ? 1
-    : totalAmount > 0 ? Math.min(1, Math.max(0, receivedTotal / totalAmount)) : 0
+  // Regra do dono ('full'): zero até o plano existir; 100% quando existe linha `installment` ativa OU as linhas PAGAS
+  // cobrem o total (conclusão/saldo zero pago). Depende só do estado lido agora (sem parâmetro do chamador).
+  // Adiantamento/avulso pagos antes do plano não geram comissão em 'full'. 'proportional' segue o recebido.
+  const isFull = order.commission_release_mode === 'full'
+  let hasPlan = false
+  if (isFull) {
+    const { data: planRows } = await supabase
+      .from('service_order_installments')
+      .select('id')
+      .eq('service_order_id', orderId)
+      .eq('organization_id', organizationId)
+      .eq('kind', 'installment')
+      .is('deleted_at', null)
+      .limit(1)
+    hasPlan = (planRows?.length ?? 0) > 0
+  }
+  const proportionalRatio = totalAmount > 0 ? Math.min(1, Math.max(0, receivedTotal / totalAmount)) : 0
+  const coveredByPaid = totalAmount > 0 && receivedTotal >= totalAmount - 0.01
+  const receivedRatio = isFull
+    ? (hasPlan ? 1 : coveredByPaid ? 1 : 0)
+    : proportionalRatio
 
   const { data: existingRecords } = await supabase
     .from('employee_financial_records')
@@ -431,19 +434,312 @@ export async function releaseServiceOrderCommissions({
     .eq('service_order_id', orderId)
     .eq('record_type', 'commission')
     .eq('organization_id', organizationId)
+    .is('deleted_at', null)
 
-  const recordsByEmployee = new Map<string, { id: string, amount: number, status: string, created_at: string }[]>()
+  const recordsByEmployee = new Map<string, ExistingCommissionRecord[]>()
   for (const record of existingRecords || []) {
     const key = String(record.employee_id)
     const list = recordsByEmployee.get(key) || []
     list.push({ id: record.id, amount: asNumber(record.amount), status: record.status, created_at: record.created_at })
     recordsByEmployee.set(key, list)
   }
+  return { receivedRatio, recordsByEmployee, fullWithoutPlan: isFull && !hasPlan }
+}
+
+/** Diff (atual x novo) por funcionário. Puro: o preview e a aplicação devolvem exatamente isto. */
+function buildCommissionRecalcDiff(calc: CommissionCalculation, state: Awaited<ReturnType<typeof loadCommissionRecalcState>>, employeeId?: string | null) {
+  const entById = new Map(calc.entitlements.map(entitlement => [entitlement.employeeId, entitlement]))
+  const ids = employeeId
+    ? [employeeId]
+    : [...new Set(calc.responsibleEmployeeIds)].filter(id => calc.employeesById.has(id))
+
+  const employees = ids.map((id) => {
+    const records = state.recordsByEmployee.get(id) || []
+    const paid = records.filter(record => record.status === 'paid')
+    const pending = records.filter(record => record.status === 'pending')
+    const total = entById.get(id)?.totalAmount ?? 0
+    const newAmount = roundCurrency(Math.min(total, total * state.receivedRatio))
+    const zeroCommission = total <= 0
+    return {
+      employeeId: id,
+      employeeName: calc.employeesById.get(id)?.name ?? null,
+      currentAmount: roundCurrency(records.reduce((sum, record) => sum + record.amount, 0)),
+      newAmount,
+      paidAmount: roundCurrency(paid.reduce((sum, record) => sum + record.amount, 0)),
+      hasPaid: paid.length > 0,
+      recalculable: paid.length === 0,
+      notRecalculableReason: paid.length > 0 ? 'paid' as const : null,
+      recordsToRemove: paid.length > 0 ? [] : pending.map(record => ({ id: record.id, amount: record.amount, status: record.status })),
+      newRecord: newAmount >= 0.01 ? { amount: newAmount } : null,
+      zeroCommission,
+      zeroReason: zeroCommission ? 'no_plan_on_date' as const : null
+    }
+  })
+
+  const warnings: string[] = []
+  if (employees.length === 0) warnings.push('No responsible employees with commission, or no items, on this service order')
+  return {
+    employees,
+    totalCurrent: roundCurrency(employees.reduce((sum, e) => sum + e.currentAmount, 0)),
+    totalNew: roundCurrency(employees.reduce((sum, e) => sum + (e.recalculable ? e.newAmount : e.currentAmount), 0)),
+    warnings
+  }
+}
+
+/** D4: status de OS em que a comissão pode ser liberada/recalculada (concluída e seus estados posteriores). Reutilizar em D5/D7. */
+export const COMMISSION_RELEASABLE_STATUSES = ['completed', 'invoiced', 'delivered'] as const
+export function isCommissionReleasableStatus(status: unknown): boolean {
+  return (COMMISSION_RELEASABLE_STATUSES as readonly string[]).includes(String(status))
+}
+
+/** D4: recálculo/liberação manual de comissão só em OS concluída (completed/invoiced/delivered). 409 com o motivo. */
+export function assertOrderCompletedForCommissionRelease(order: Record<string, unknown>) {
+  if (!isCommissionReleasableStatus(order.status)) {
+    throw createError({
+      statusCode: 409,
+      statusMessage: 'A comissão só pode ser calculada/liberada em OS concluída. Conclua a OS primeiro; o valor estimado continua visível na OS.'
+    })
+  }
+}
+
+/** Preview do recálculo (PR-8). SOMENTE LEITURA: nenhuma escrita, nenhum evento. */
+export async function previewCommissionRecalculation({ supabase, organizationId, orderId, employeeId }: { supabase: SupabaseClient, organizationId: string, orderId: string, employeeId?: string | null }) {
+  const calc = await calculateCommissionEntitlements({ supabase, organizationId, orderId, employeeId })
+  assertEmployeeIsResponsible(calc, employeeId)
+  assertOrderCompletedForCommissionRelease(calc.order)
+  const state = await loadCommissionRecalcState(supabase, organizationId, orderId, calc.order)
+  return buildCommissionRecalcDiff(calc, state, employeeId)
+}
+
+function assertEmployeeIsResponsible(calc: CommissionCalculation, employeeId?: string | null) {
+  if (employeeId && !(calc.employeesById.has(employeeId) && calc.responsibleEmployeeIds.includes(employeeId))) {
+    throw createError({ statusCode: 404, statusMessage: 'Funcionário não encontrado nesta OS' })
+  }
+}
+
+/** referenceDate: YYYY-MM-DD real, entre a entrada da OS (inclusivo) e +3 meses de calendário (fim de mês ajustado). */
+function resolveRecordReferenceDate(value: unknown, entryDate: unknown): string | null {
+  if (value === undefined || value === null) return null
+  const bad = () => createError({ statusCode: 400, statusMessage: 'Data de referência inválida.' })
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw bad()
+  const [y, m, d] = value.split('-').map(Number) as [number, number, number]
+  const parsed = new Date(Date.UTC(y, m - 1, d))
+  if (parsed.getUTCFullYear() !== y || parsed.getUTCMonth() !== m - 1 || parsed.getUTCDate() !== d) throw bad()
+  const entry = String(entryDate || '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(entry)) return value
+  const [ey, em, ed] = entry.split('-').map(Number) as [number, number, number]
+  const limitMonth = new Date(Date.UTC(ey, em - 1 + 3, 1))
+  const lastDay = new Date(Date.UTC(limitMonth.getUTCFullYear(), limitMonth.getUTCMonth() + 1, 0)).getUTCDate()
+  const limit = `${limitMonth.getUTCFullYear()}-${String(limitMonth.getUTCMonth() + 1).padStart(2, '0')}-${String(Math.min(ed, lastDay)).padStart(2, '0')}`
+  if (value < entry || value > limit) {
+    throw createError({ statusCode: 400, statusMessage: `A data de referência deve estar entre ${entry} e ${limit}.` })
+  }
+  return value
+}
+
+/**
+ * Releases commission proportionally to how much of the order has actually
+ * been received so far — never the calculated total upfront. Every call
+ * (triggered whenever a receipt against the order is confirmed) recomputes
+ * each employee's entitlement and how much of it is now justified, and tops
+ * up with a brand new `pending` record for the difference. Existing records
+ * — pending or already paid — are never edited or deleted, so a commission
+ * that's already been paid out can't be silently erased or reduced; if a
+ * later recalculation would imply paying back something already paid, that
+ * is surfaced as a warning for manual reconciliation instead.
+ *
+ * When `order.commission_release_mode === 'full'` (copied from the
+ * organization's setting when the order is created, and re-synced in
+ * process-payment.post.ts only while no commission was released), the
+ * received ratio is 0 until the plan exists, 1 when an `installment` line exists
+ * or the PAID lines cover the total, and never proportional (down payments and
+ * one-off receipts before the plan generate no commission in 'full').
+ *
+ * D4: nenhuma comissão nova é liberada (automático) enquanto a OS não estiver
+ * 'completed', inclusive em modo 'full'. Estornos de pendentes continuam valendo.
+ * O recálculo manual é barrado com 409 no handler generate-commissions.
+ */
+export async function releaseServiceOrderCommissions({
+  supabase,
+  organizationId,
+  orderId,
+  userEmail,
+  userName,
+  triggeringInstallmentId,
+  employeeId,
+  reason,
+  overrideAction,
+  overrideCommissionPlanId,
+  history,
+  recalculateAll,
+  referenceDate,
+  allowReduction
+}: ReleaseServiceOrderCommissionsParams) {
+  const warnings: string[] = []
+  const trimmedReason = String(reason || '').trim()
+  const manualMode = Boolean(employeeId) || Boolean(recalculateAll)
+
+  if (manualMode && !trimmedReason) {
+    throw createError({ statusCode: 400, statusMessage: 'Informe o motivo do recálculo.' })
+  }
+  if (trimmedReason.length > 500) {
+    throw createError({ statusCode: 400, statusMessage: 'O motivo deve ter no máximo 500 caracteres.' })
+  }
+
+  if (overrideAction && !employeeId) {
+    throw createError({ statusCode: 400, statusMessage: 'employeeId é obrigatório para aplicar ou remover uma comissão manual.' })
+  }
+
+  let overridePlan: { id: string, name: string } | null = null
+  if (overrideAction === 'apply') {
+    if (!overrideCommissionPlanId) {
+      throw createError({ statusCode: 400, statusMessage: 'Selecione a configuração de comissão a aplicar.' })
+    }
+    const plan = await fetchCommissionPlan(supabase, organizationId, overrideCommissionPlanId)
+    if (!plan || !plan.active) {
+      throw createError({ statusCode: 400, statusMessage: 'Configuração de comissão inválida ou inativa.' })
+    }
+    overridePlan = { id: plan.id, name: plan.name }
+  }
+
+  const calc = await calculateCommissionEntitlements({ supabase, organizationId, orderId, employeeId, overrideAction, overridePlan })
+  const { order, employeesById, existingLog, entitlements, totalCommission, itemsSnapshot } = calc
+  assertEmployeeIsResponsible(calc, employeeId)
+  // D4: manual (generate-commissions) exige OS concluída; falha antes de qualquer escrita.
+  if (manualMode) assertOrderCompletedForCommissionRelease(order)
+  const recordReferenceDate = resolveRecordReferenceDate(referenceDate, order.entry_date)
+
+  // Manual (employeeId ou recalculateAll): diff calculado ANTES de qualquer escrita; pago => 409 sem tocar em nada.
+  let state = manualMode ? await loadCommissionRecalcState(supabase, organizationId, orderId, order) : null
+  const diff = state ? buildCommissionRecalcDiff(calc, state, employeeId) : null
+  if (employeeId && diff?.employees.some(entry => entry.hasPaid)) {
+    const employeeName = employeesById.get(employeeId)?.name || 'este funcionário'
+    throw createError({
+      statusCode: 409,
+      statusMessage: `Não é possível recalcular: ${employeeName} já possui comissão paga nesta OS.`
+    })
+  }
+
+  await supabase
+    .from('service_orders')
+    .update({ items: itemsSnapshot.items, commission_amount: totalCommission, updated_by: userEmail || null })
+    .eq('id', orderId)
+
+  const zeroEntitlement = (id: string): EmployeeEntitlement => ({
+    employeeId: id,
+    totalAmount: 0,
+    commissionType: null,
+    commissionPercentage: null,
+    commissionBase: null,
+    itemAmount: 0,
+    itemCost: 0,
+    commissionPlanId: null,
+    commissionRuleId: null,
+    commissionRuleVersionId: null,
+    commissionRuleName: null,
+    commissionAmountSnapshot: null
+  })
+
+  state = state ?? await loadCommissionRecalcState(supabase, organizationId, orderId, order)
+  const receivedRatio = state.receivedRatio
+  const protectFromReduction = state.fullWithoutPlan && !manualMode && !allowReduction
+  const recordsByEmployee = state.recordsByEmployee
+
+  // Recálculo manual: todo funcionário recalculável do escopo, mesmo sem regra (zero), para remover pendentes inválidos.
+  // Automático (KF-26): responsável ativo que perdeu a regra (direito 0) mas ainda tem registros entra com direito zero,
+  // para o pendente ser recolhido pelo fluxo normal de estorno (pagos nunca são tocados).
+  let targetEntitlements: EmployeeEntitlement[]
+  let zeroedEmployeeIds = new Set<string>()
+  if (manualMode) {
+    targetEntitlements = diff!.employees.filter(entry => entry.recalculable).map(entry => entitlements.find(e => e.employeeId === entry.employeeId) ?? zeroEntitlement(entry.employeeId))
+  } else {
+    const withEntitlement = new Set(entitlements.map(e => e.employeeId))
+    const zeroed = [...state.recordsByEmployee.keys()]
+      .filter(id => !withEntitlement.has(id) && calc.responsibleEmployeeIds.includes(id) && employeesById.has(id))
+      .map(zeroEntitlement)
+    zeroedEmployeeIds = new Set(zeroed.map(e => e.employeeId))
+    targetEntitlements = [...entitlements, ...zeroed]
+  }
+
+  // PR-12: pendentes de quem NÃO é mais responsável da OS (removido). Pagos e bônus nunca entram
+  // (loadCommissionRecalcState só lê record_type 'commission'; aqui só 'pending'). Não se aplica ao recálculo de um único funcionário.
+  const stillResponsible = new Set(calc.responsibleEmployeeIds)
+  const removedEmployeePending: Array<{ employeeId: string, record: ExistingCommissionRecord }> = []
+  if (!employeeId) {
+    for (const [removedId, records] of state.recordsByEmployee) {
+      if (stillResponsible.has(removedId)) continue
+      for (const record of records) if (record.status === 'pending') removedEmployeePending.push({ employeeId: removedId, record })
+    }
+  }
+
+  const targetIdSet = new Set(targetEntitlements.map(e => e.employeeId))
+  const hasOrphanPaid = !manualMode && [...state.recordsByEmployee.entries()].some(([id, records]) => !targetIdSet.has(id) && records.some(record => record.status === 'paid'))
+  if (!manualMode && targetEntitlements.length === 0 && removedEmployeePending.length === 0 && !hasOrphanPaid) {
+    return {
+      orderId,
+      commissions: [],
+      totalCommission: 0,
+      warnings: ['No responsible employees with commission, or no items, on this service order'],
+      commissionChanges: [] as CommissionRecordChange[],
+      reconciliationRequired: false,
+      reconciliationEmployees: [] as Array<{ employeeId: string, name: string }>
+    }
+  }
 
   const createdCommissions: unknown[] = []
-  let recalculationLogEntry: CommissionManualAdjustmentLogEntry | null = null
+  // PR-14 (US-08): mudanças por registro (só o que o banco confirmou), para a trilha de auditoria do handler.
+  const commissionChanges: CommissionRecordChange[] = []
+  const historyEvents: OsEventInput[] = []
+  const historyScope = history ? (history.scope ?? requestScope(history.event)) : ''
+  const releaseMode = order.commission_release_mode === 'full' ? 'full' : 'proportional'
+  // D4: guard defensivo das chamadas automáticas. Só bloqueia NOVA liberação quando a OS não está em status liberável (completed/invoiced/delivered);
+  // chamadas legítimas pós-conclusão (pagar parcela, extra, excluir parcela, estorno) não são afetadas.
+  const releaseBlockedByStatus = !manualMode && !isCommissionReleasableStatus(order.status)
+  let blockedWarningAdded = false
+  // F1/F4: sinal estruturado de conciliação manual (comissão paga divergente). id -> nome.
+  const reconciliationEmployees = new Map<string, string>()
+  const eventBase = (entityId: string, key: string) => ({ organizationId, serviceOrderId: orderId, entityType: 'employee_financial_record', entityId, idempotencyKey: key })
+  const recalculationLogEntries: CommissionManualAdjustmentLogEntry[] = []
+  const recalcSummaries: { employee_id: string, employee_name: string | null, before: { amount: number | null }, after: { amount: number | null }, removed: { id: string, amount: number | null }[] }[] = []
 
-  async function insertCommissionRecord(entitlement: EmployeeEntitlement, amount: number) {
+  // Recálculo manual herda a vigência dos pendentes que serão removidos (a MENOR). Leitura tolerante: coluna ausente/erro => null.
+  async function loadInheritedDueDate(pendingIds: string[]): Promise<string | null> {
+    if (!pendingIds.length) return null
+    try {
+      const { data, error } = await supabase
+        .from('employee_financial_records')
+        .select('id, due_date')
+        .eq('organization_id', organizationId)
+        .in('id', pendingIds)
+      if (error || !data) return null
+      const dates = (data as Array<{ due_date?: string | null }>)
+        .map(row => (typeof row.due_date === 'string' ? row.due_date.slice(0, 10) : null))
+        .filter((value): value is string => Boolean(value))
+        .sort()
+      return dates[0] ?? null
+    } catch {
+      return null
+    }
+  }
+
+  // Vigência (due_date): regra da org lida uma única vez por geração (lazy: só se houver insert); evento = conclusão da OS
+  // (BRT), ou o dia da geração (BRT) quando a OS ainda não tem completion_date. Passado é aceito.
+  let dueRulePromise: Promise<CommissionDueRule | null> | null = null
+  async function resolveGeneratedDueDate(): Promise<string | null> {
+    dueRulePromise = dueRulePromise ?? loadCommissionDueRule(supabase, organizationId)
+    const rule = await dueRulePromise
+    if (!rule) return null
+    try {
+      const eventDay = dayKeyBRT(order.completion_date as string | null | undefined) ?? dayKeyBRT(new Date())
+      return eventDay ? computeCommissionDueDate(rule, eventDay) : null
+    } catch {
+      return null
+    }
+  }
+
+  // inheritedDueDate: menor due_date dos pendentes que o recálculo manual está substituindo (undefined/null = calcular pela regra).
+  async function insertCommissionRecord(entitlement: EmployeeEntitlement, amount: number, inheritedDueDate?: string | null) {
+    const dueDate = inheritedDueDate || await resolveGeneratedDueDate()
     const basePayload = {
       organization_id: organizationId,
       employee_id: entitlement.employeeId,
@@ -453,7 +749,7 @@ export async function releaseServiceOrderCommissions({
       amount,
       status: 'pending',
       description: `Comissão - #${order.number}`,
-      reference_date: order.entry_date || new Date().toISOString().split('T')[0],
+      reference_date: recordReferenceDate || order.entry_date || new Date().toISOString().split('T')[0],
       created_by: userEmail || null,
       updated_by: userEmail || null
     }
@@ -476,16 +772,29 @@ export async function releaseServiceOrderCommissions({
       commission_amount_snapshot: entitlement.commissionAmountSnapshot
     }
 
+    const duePayload = dueDate ? { due_date: dueDate } : {}
+
     let { data: commissionRecord, error: commissionError } = await supabase
       .from('employee_financial_records')
-      .insert({ ...basePayload, ...snapshotPayload })
+      .insert({ ...basePayload, ...duePayload, ...snapshotPayload })
       .select()
       .single()
+
+    // Coluna due_date ausente (migration 125 não aplicada): reinsere sem a vigência.
+    let withDue = Object.keys(duePayload).length > 0
+    if (commissionError && withDue && isMissingDueDateColumn(commissionError)) {
+      withDue = false
+      ;({ data: commissionRecord, error: commissionError } = await supabase
+        .from('employee_financial_records')
+        .insert({ ...basePayload, ...snapshotPayload })
+        .select()
+        .single())
+    }
 
     if (commissionError && isMissingCommissionSnapshotColumn(commissionError)) {
       ({ data: commissionRecord, error: commissionError } = await supabase
         .from('employee_financial_records')
-        .insert(basePayload)
+        .insert(withDue ? { ...basePayload, ...duePayload } : basePayload)
         .select()
         .single())
     }
@@ -494,25 +803,34 @@ export async function releaseServiceOrderCommissions({
       throw createError({ statusCode: 500, statusMessage: commissionError.message })
     }
 
-    if (commissionRecord) createdCommissions.push(commissionRecord)
+    if (commissionRecord) {
+      createdCommissions.push(commissionRecord)
+      commissionChanges.push({ id: String(commissionRecord.id), employee_id: entitlement.employeeId, service_order_id: orderId, op: 'create', after: { status: 'pending', amount } })
+      // Pelo fluxo manual (employeeId) o evento é `commission.recalculated` (por funcionário), não `released`.
+      if (history && !manualMode && commissionRecord.id) {
+        historyEvents.push(osEvent('commission.released', eventBase(String(commissionRecord.id), OS_EVENT_KEYS.commissionReleased(String(commissionRecord.id))), {
+          employee_name: employeesById.get(entitlement.employeeId)?.name ?? null,
+          amount: snapshotMoney(amount),
+          release_mode: releaseMode,
+          rule_name: entitlement.commissionRuleName ?? null
+        }))
+      }
+    }
   }
 
-  for (const entitlement of targetEntitlements) {
-    const existingForEmployee = recordsByEmployee.get(entitlement.employeeId) || []
+  // Falha parcial (recálculo geral): funcionários já concluídos precisam de log/evento antes do erro subir.
+  let partialFailure: { employee_id: string, employee_name: string | null } | null = null
+  let loopError: unknown = null
+  try {
+    for (const entitlement of targetEntitlements) {
+      partialFailure = { employee_id: entitlement.employeeId, employee_name: employeesById.get(entitlement.employeeId)?.name ?? null }
+      const existingForEmployee = recordsByEmployee.get(entitlement.employeeId) || []
 
-    if (employeeId && existingForEmployee.some(record => record.status === 'paid')) {
-      const employeeName = employeesById.get(entitlement.employeeId)?.name || 'este funcionário'
-      throw createError({
-        statusCode: 400,
-        statusMessage: `Não é possível recalcular: ${employeeName} já possui comissão paga nesta OS.`
-      })
-    }
+      const released = roundCurrency(Math.min(entitlement.totalAmount, entitlement.totalAmount * receivedRatio))
+      const existingSum = roundCurrency(existingForEmployee.reduce((sum, record) => sum + record.amount, 0))
+      const delta = roundCurrency(released - existingSum)
 
-    const released = roundCurrency(Math.min(entitlement.totalAmount, entitlement.totalAmount * receivedRatio))
-    const existingSum = roundCurrency(existingForEmployee.reduce((sum, record) => sum + record.amount, 0))
-    const delta = roundCurrency(released - existingSum)
-
-    if (employeeId) {
+      if (manualMode) {
       // Manual recalculation (Recalcular / apply-or-remove override):
       // consolidate this employee's PENDING records on this order into a
       // single row reflecting the fresh total, instead of layering another
@@ -522,73 +840,245 @@ export async function releaseServiceOrderCommissions({
       // back incrementally — each installment paid legitimately justifies
       // another slice, unlike a manual recalculation correcting the same
       // total.
-      const pendingRecords = existingForEmployee.filter(record => record.status === 'pending')
-      for (const record of pendingRecords) {
-        await supabase.from('employee_financial_records').delete().eq('id', record.id)
-      }
+      //
+      // Order matters (PR-9 / US-09): insert the new pending record FIRST and
+      // remove the old ones only after the insert succeeded, so a failed
+      // insert never leaves the OS without commission (insert errors throw
+      // inside insertCommissionRecord, before any delete runs). If removing
+      // an old record fails, the OS keeps TEMPORARILY DUPLICATED pending
+      // records (new + leftover old) — accepted and documented risk, chosen
+      // over losing the commission — and a 500 listing the leftover ids is
+      // raised so it can be cleaned up manually.
+        const pendingRecords = existingForEmployee.filter(record => record.status === 'pending')
 
-      if (released >= 0.01) {
-        await insertCommissionRecord(entitlement, released)
-      }
-    } else if (delta >= 0.01) {
-      await insertCommissionRecord(entitlement, delta)
-    } else if (delta <= -0.01) {
+        // Recálculo geral: quem não tem nada antes nem depois não gera ruído no log/evento.
+        if (!employeeId && pendingRecords.length === 0 && released < 0.01 && existingSum < 0.01) continue
+
+        if (released >= 0.01) {
+          await insertCommissionRecord(entitlement, released, await loadInheritedDueDate(pendingRecords.map(record => record.id)))
+        }
+
+        const leftoverIds: string[] = []
+        for (const record of pendingRecords) {
+          const { error: removeError } = await supabase
+            .from('employee_financial_records')
+            .delete()
+            .eq('id', record.id)
+            .eq('organization_id', organizationId)
+            .is('deleted_at', null)
+          if (removeError) leftoverIds.push(record.id)
+          else commissionChanges.push({ id: record.id, employee_id: entitlement.employeeId, service_order_id: orderId, op: 'delete', before: { status: 'pending', amount: record.amount } })
+        }
+
+        if (leftoverIds.length) {
+          throw createError({
+            statusCode: 500,
+            statusMessage: `Falha ao remover comissões pendentes antigas (ids que sobraram: ${leftoverIds.join(', ')}). A nova comissão foi criada; remova os registros antigos para evitar duplicidade.`
+          })
+        }
+      } else if (delta >= 0.01) {
+        // D4: sem liberar comissão em OS que não está concluída (nem em modo 'full'). Estorno (delta < 0) segue permitido.
+        if (releaseBlockedByStatus) {
+          if (!blockedWarningAdded) {
+            warnings.push('Comissão não liberada: a OS ainda não está concluída. O valor estimado segue na OS.')
+            blockedWarningAdded = true
+          }
+        } else {
+          await insertCommissionRecord(entitlement, delta)
+        }
+      } else if (delta <= -0.01 && !protectFromReduction) {
       // Receipts were reversed since the last release — claw back from
       // pending records first (most recent first), never from ones already
       // paid out.
-      let remainingToRemove = Math.abs(delta)
-      const pendingRecords = existingForEmployee
-        .filter(record => record.status === 'pending')
-        .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+        let remainingToRemove = Math.abs(delta)
+        const pendingRecords = existingForEmployee
+          .filter(record => record.status === 'pending')
+          .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
 
-      for (const record of pendingRecords) {
-        if (remainingToRemove <= 0.01) break
+        for (const record of pendingRecords) {
+          if (remainingToRemove <= 0.01) break
 
-        if (record.amount <= remainingToRemove + 0.01) {
-          await supabase.from('employee_financial_records').delete().eq('id', record.id)
-          remainingToRemove = roundCurrency(remainingToRemove - record.amount)
-        } else {
-          await supabase
-            .from('employee_financial_records')
-            .update({ amount: roundCurrency(record.amount - remainingToRemove), updated_by: userEmail || null })
-            .eq('id', record.id)
-          remainingToRemove = 0
+          if (record.amount <= remainingToRemove + 0.01) {
+            const { error: removeError } = await supabase.from('employee_financial_records').delete().eq('id', record.id)
+            remainingToRemove = roundCurrency(remainingToRemove - record.amount)
+            if (!removeError) commissionChanges.push({ id: record.id, employee_id: entitlement.employeeId, service_order_id: orderId, op: 'delete', before: { status: 'pending', amount: record.amount } })
+            // Só registra o que o banco confirmou (delete sem erro).
+            // Funcionário sem regra (direito 0, KF-26): recolhido sem evento (contrato de f1-handlers-review-fixes: sem commission.* nesse cenário).
+            if (history && !removeError && !zeroedEmployeeIds.has(entitlement.employeeId)) {
+              historyEvents.push(osEvent('commission.removed', eventBase(record.id, OS_EVENT_KEYS.commissionRemoved(record.id)), commissionRemovedPayload(
+                { id: record.id, amount: record.amount, status: record.status },
+                employeesById.get(entitlement.employeeId)?.name ?? null,
+                'recalculated'
+              )))
+            }
+          } else {
+            const { error: reduceError } = await supabase
+              .from('employee_financial_records')
+              .update({ amount: roundCurrency(record.amount - remainingToRemove), updated_by: userEmail || null })
+              .eq('id', record.id)
+            if (!reduceError) commissionChanges.push({ id: record.id, employee_id: entitlement.employeeId, service_order_id: orderId, op: 'update', before: { status: 'pending', amount: record.amount }, after: { status: 'pending', amount: roundCurrency(record.amount - remainingToRemove) } })
+            if (history && !reduceError) {
+              historyEvents.push(osEvent('commission.recalculated', eventBase(record.id, OS_EVENT_KEYS.commissionRecalculatedRecord(record.id, historyScope)), {
+                employee_name: employeesById.get(entitlement.employeeId)?.name ?? null,
+                previous_amount: snapshotMoney(record.amount),
+                new_amount: snapshotMoney(record.amount - remainingToRemove)
+              }))
+            }
+            remainingToRemove = 0
+          }
+        }
+
+        if (remainingToRemove > 0.01) {
+          const paidName = employeesById.get(entitlement.employeeId)?.name || entitlement.employeeId
+          warnings.push(
+            `Funcionário ${paidName}: comissão já paga (${remainingToRemove.toFixed(2)}) excede o valor agora liberado. Requer reconciliação manual.`
+          )
+          reconciliationEmployees.set(entitlement.employeeId, paidName)
         }
       }
 
-      if (remainingToRemove > 0.01) {
-        warnings.push(
-          `Funcionário ${entitlement.employeeId}: comissão já paga (${remainingToRemove.toFixed(2)}) excede o valor agora liberado. Requer reconciliação manual.`
-        )
+      if (manualMode) {
+        recalcSummaries.push({
+          employee_id: entitlement.employeeId,
+          employee_name: employeesById.get(entitlement.employeeId)?.name || null,
+          before: { amount: snapshotMoney(existingSum) },
+          after: { amount: snapshotMoney(released) },
+          removed: existingForEmployee.filter(record => record.status === 'pending').map(record => ({ id: record.id, amount: snapshotMoney(record.amount) }))
+        })
+        recalculationLogEntries.push({
+          employee_id: entitlement.employeeId,
+          employee_name: employeesById.get(entitlement.employeeId)?.name || null,
+          reason: trimmedReason,
+          previous_amount: existingSum,
+          new_amount: released,
+          recalculated_by_email: userEmail || null,
+          recalculated_by_name: userName || null,
+          recalculated_at: new Date().toISOString(),
+          ...(overrideAction
+            ? {
+                override_action: overrideAction,
+                override_commission_plan_id: overrideAction === 'apply' ? overridePlan!.id : null,
+                override_commission_plan_name: overrideAction === 'apply' ? overridePlan!.name : null
+              }
+            : {})
+        })
       }
+      partialFailure = null
     }
 
-    if (employeeId) {
-      recalculationLogEntry = {
-        employee_id: entitlement.employeeId,
-        employee_name: employeesById.get(entitlement.employeeId)?.name || null,
-        reason: trimmedReason,
-        previous_amount: existingSum,
-        new_amount: released,
-        recalculated_by_email: userEmail || null,
-        recalculated_by_name: userName || null,
-        recalculated_at: new Date().toISOString(),
-        ...(overrideAction
-          ? {
-              override_action: overrideAction,
-              override_commission_plan_id: overrideAction === 'apply' ? overridePlan!.id : null,
-              override_commission_plan_name: overrideAction === 'apply' ? overridePlan!.name : null
-            }
-          : {})
+    // PR-12: só depois de todos os inserts dos responsáveis atuais (uma falha acima aborta antes de recolher).
+    if (removedEmployeePending.length) {
+      const removedIds = [...new Set(removedEmployeePending.map(entry => entry.employeeId))]
+      const { data: removedEmployees } = await supabase
+        .from('employees')
+        .select('id, name')
+        .eq('organization_id', organizationId)
+        .in('id', removedIds)
+      const removedNames = new Map((removedEmployees || []).map(employee => [String(employee.id), (employee as { name?: string | null }).name ?? null]))
+      const leftoverRemovedIds: string[] = []
+      for (const { employeeId: removedId, record } of removedEmployeePending) {
+        const { error: removeError } = await supabase
+          .from('employee_financial_records')
+          .delete()
+          .eq('id', record.id)
+          .eq('organization_id', organizationId)
+          .eq('service_order_id', orderId)
+          .eq('status', 'pending')
+          .is('deleted_at', null)
+        if (removeError) {
+          leftoverRemovedIds.push(record.id)
+          continue
+        }
+        commissionChanges.push({ id: record.id, employee_id: removedId, service_order_id: orderId, op: 'delete', before: { status: 'pending', amount: record.amount } })
+        if (history) {
+          historyEvents.push(osEvent('commission.removed', eventBase(record.id, OS_EVENT_KEYS.commissionRemoved(record.id)), commissionRemovedPayload(
+            { id: record.id, amount: record.amount, status: record.status },
+            removedNames.get(removedId) ?? null,
+            'employee_removed'
+          )))
+        }
       }
+      if (leftoverRemovedIds.length) {
+        warnings.push(`Não foi possível recolher comissões pendentes de funcionário removido da OS (ids: ${leftoverRemovedIds.join(', ')}).`)
+      }
+    }
+  } catch (error) {
+    loopError = error
+  }
+
+  // F1: automático — comissão PAGA de funcionário fora do alvo do cálculo (removido da OS, inativo ou ausente) não é
+  // tocada nem recalculável aqui; sinaliza conciliação manual. Falha ao montar o aviso nunca derruba a liberação.
+  if (!manualMode && !loopError) {
+    try {
+      const targetIds = new Set(targetEntitlements.map(e => e.employeeId))
+      const orphanPaid = [...state.recordsByEmployee.entries()]
+        .filter(([id, records]) => !targetIds.has(id) && records.some(record => record.status === 'paid'))
+        .map(([id]) => id)
+      if (orphanPaid.length) {
+        const missing = orphanPaid.filter(id => !employeesById.get(id)?.name)
+        const fetched = new Map<string, string>()
+        if (missing.length) {
+          const { data: rows } = await supabase.from('employees').select('id, name').eq('organization_id', organizationId).in('id', missing)
+          for (const row of rows || []) fetched.set(String(row.id), String(row.name))
+        }
+        for (const id of orphanPaid) {
+          if (reconciliationEmployees.has(id)) continue
+          const name = employeesById.get(id)?.name || fetched.get(id) || 'Funcionário não identificado'
+          reconciliationEmployees.set(id, name)
+          warnings.push(`Funcionário ${name}: possui comissão já paga nesta OS, mas não é mais responsável ativo dela. Requer reconciliação manual.`)
+        }
+      }
+    } catch (orphanError) {
+      console.error('[commissions] falha ao verificar comissão paga de funcionário fora da OS', orphanError)
     }
   }
 
-  if (recalculationLogEntry) {
-    await supabase
-      .from('service_orders')
-      .update({ commission_manual_adjustments_log: [...existingLog, recalculationLogEntry] })
-      .eq('id', orderId)
+  if (recalculationLogEntries.length) {
+    try {
+      await flushRecalculation()
+    } catch (flushError) {
+      // Em falha parcial o erro original é o que importa; não o mascare.
+      if (!loopError) throw flushError
+      console.error('[commissions] falha ao gravar log/evento do recálculo parcial', flushError)
+    }
+  } else if (history && historyEvents.length) {
+    try {
+      await recordWithContext(history, supabase, () => historyEvents)
+    } catch (flushError) {
+      if (!loopError) throw flushError
+    }
+  }
+  if (loopError) throw loopError
+
+  async function flushRecalculation() {
+    if (recalculationLogEntries.length) {
+      const { error: logError } = await supabase
+        .from('service_orders')
+        .update({ commission_manual_adjustments_log: [...existingLog, ...recalculationLogEntries] })
+        .eq('id', orderId)
+
+      // UM único commission.recalculated por aplicação (PR-8). O topo mantém o formato anterior (funcionário único)
+      // e `employees` traz o antes/depois/removidos por funcionário.
+      if (history && !logError) {
+        const first = recalculationLogEntries[0]!
+        const sumOf = (key: 'previous_amount' | 'new_amount') => recalculationLogEntries.reduce((total, entry) => total + Number(entry[key] || 0), 0)
+        historyEvents.push(osEvent('commission.recalculated', { organizationId, serviceOrderId: orderId, entityType: employeeId ? 'employee' : 'service_order', entityId: employeeId || orderId, idempotencyKey: OS_EVENT_KEYS.commissionRecalculatedEmployee(orderId, employeeId || 'all', historyScope) }, {
+          employee_name: employeeId ? (first.employee_name ?? null) : null,
+          previous_amount: snapshotMoney(employeeId ? first.previous_amount : sumOf('previous_amount')),
+          new_amount: snapshotMoney(employeeId ? first.new_amount : sumOf('new_amount')),
+          reason: first.reason || null,
+          override_action: first.override_action ?? null,
+          override_plan_name: first.override_commission_plan_name ?? null,
+          reference_date: recordReferenceDate,
+          employees: recalcSummaries,
+          ...(loopError ? { partial_failure: partialFailure } : {})
+        }))
+      }
+    }
+
+    if (history && historyEvents.length) {
+      await recordWithContext(history, supabase, () => historyEvents)
+    }
   }
 
   return {
@@ -596,6 +1086,11 @@ export async function releaseServiceOrderCommissions({
     commissions: createdCommissions,
     totalCommission,
     warnings,
-    recalculationLogEntry
+    recalculationLogEntry: recalculationLogEntries[0] ?? null,
+    diff,
+    commissionChanges,
+    // F4: sinal estruturado (não depende do texto dos avisos).
+    reconciliationRequired: reconciliationEmployees.size > 0,
+    reconciliationEmployees: [...reconciliationEmployees.entries()].map(([employeeId, name]) => ({ employeeId, name }))
   }
 }

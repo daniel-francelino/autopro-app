@@ -1,9 +1,10 @@
 import { createError, defineEventHandler, getRouterParam, readBody } from 'h3'
 import { requireAuthUser } from '../../../utils/require-auth'
+import { requireOrgPermission } from '../../../utils/require-org-permission'
 import { getSupabaseAdminClient } from '../../../utils/supabase'
 import { resolveOrganizationId } from '../../../utils/organization'
 import { getEmployeeCommissionReport } from '../../../utils/employee-commission-report'
-import { buildReportDownloadData } from '../../../utils/report-export'
+import { buildReportDownloadData, toSafeExportError } from '../../../utils/report-export'
 import { formatCurrency, formatOptionalDate } from '../../../utils/report-helpers'
 
 function formatDateTime(value: Date) {
@@ -31,6 +32,7 @@ function formatCommissionRule(type: string | null, base: string | null, percenta
 
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
+  await requireOrgPermission(authUser.id, 'employees.read', event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
   const employeeId = getRouterParam(event, 'id')
@@ -99,12 +101,10 @@ export default defineEventHandler(async (event) => {
 
     return { success: true, data }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Failed to export employee commissions'
-
-    if (message === 'Employee not found') {
+    if (error instanceof Error && error.message === 'Employee not found') {
       throw createError({ statusCode: 404, statusMessage: 'Funcionário não encontrado' })
     }
 
-    throw createError({ statusCode: 500, statusMessage: message })
+    throw toSafeExportError(error, 'employees-export-commissions')
   }
 })

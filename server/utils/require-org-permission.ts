@@ -1,6 +1,9 @@
 import { createError } from 'h3'
 import { getSupabaseAdminClient } from './supabase'
 import { resolveOrgLicense } from './license'
+import { setAuditContext } from './audit/context'
+import { isOrganizationSuspended } from './organization'
+import type { H3Event } from 'h3'
 
 // Mirrors ACTION_PLAN_REQUIREMENTS in app/composables/usePlans.ts — keep in sync.
 const ACTION_PLAN_REQUIREMENTS: Record<string, string> = {
@@ -34,13 +37,14 @@ function hasPlanAccess(current: string | null, required: string): boolean {
  *
  * @param userId  - auth user ID (from requireAuthUser)
  * @param actionCode - e.g. 'service_invoice.create'
+ * @param event - opcional; quando vier, grava organização e papel no contexto de auditoria
  */
-export async function requireOrgPermission(userId: string, actionCode: string): Promise<void> {
+export async function requireOrgPermission(userId: string, actionCode: string, event?: H3Event): Promise<void> {
   const supabase = getSupabaseAdminClient()
 
   const { data: profile, error: profileError } = await supabase
     .from('user_profiles')
-    .select('organization_id, role_id, is_owner, is_active')
+    .select('organization_id, role_id, is_owner, is_active, organizations(suspended_at)')
     .eq('user_id', userId)
     .maybeSingle()
 
@@ -56,6 +60,12 @@ export async function requireOrgPermission(userId: string, actionCode: string): 
   if (!organizationId) {
     throw createError({ statusCode: 403, statusMessage: 'Usuário não vinculado a uma organização.' })
   }
+
+  if (isOrganizationSuspended(profile)) {
+    throw createError({ statusCode: 403, statusMessage: 'Oficina suspensa. Entre em contato com o suporte.' })
+  }
+
+  setAuditContext(event, { organizationId })
 
   // ── 1. Plan gate (org-level, no bypass) ──────────────────────────────────
   const requiredPlan = ACTION_PLAN_REQUIREMENTS[actionCode]
@@ -73,7 +83,10 @@ export async function requireOrgPermission(userId: string, actionCode: string): 
   // ── 2. Role gate (admins/owners bypass) ──────────────────────────────────
   const isOwner = profile.is_owner === true
 
-  if (isOwner) return
+  if (isOwner) {
+    setAuditContext(event, { role: 'owner' })
+    return
+  }
 
   const roleId = profile.role_id as string | null
   if (!roleId) {
@@ -86,6 +99,8 @@ export async function requireOrgPermission(userId: string, actionCode: string): 
     .select('name, is_system_role')
     .eq('id', roleId)
     .maybeSingle()
+
+  setAuditContext(event, { role: (role?.name as string | undefined) ?? undefined })
 
   const isAdmin = role?.name === 'admin' && role?.is_system_role === true
   if (isAdmin) return

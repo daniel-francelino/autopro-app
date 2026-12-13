@@ -64,11 +64,39 @@ export function formatOrderStatusLabel(status: string) {
   return value ? value.replace(/_/g, ' ').replace(/\b\w/g, char => char.toUpperCase()) : '—'
 }
 
-export function orderStatusColor(status: string): 'neutral' | 'info' | 'warning' | 'success' | 'error' {
+export function orderStatusColor(status: string): 'neutral' | 'info' | 'warning' | 'success' | 'error' | 'primary' {
   const value = String(status || '').toLowerCase()
   if (value === 'open') return 'info'
   if (value === 'in_progress' || value === 'waiting_for_part') return 'warning'
-  if (value === 'completed' || value === 'invoiced' || value === 'delivered') return 'success'
+  if (value === 'invoiced') return 'primary'
+  if (value === 'completed' || value === 'delivered') return 'success'
   if (value === 'cancelled') return 'error'
   return 'neutral'
+}
+
+// Mesmos ícones do status de OS na lista de Ordens de Serviço (OrderCard).
+export function orderStatusIcon(status: string) {
+  const icons: Record<string, string> = {
+    estimate: 'i-lucide-file-text',
+    open: 'i-lucide-circle-dot',
+    in_progress: 'i-lucide-wrench',
+    waiting_for_part: 'i-lucide-clock-3',
+    completed: 'i-lucide-circle-check',
+    invoiced: 'i-lucide-file-badge',
+    delivered: 'i-lucide-truck',
+    cancelled: 'i-lucide-x-circle'
+  }
+  return icons[String(status || '').toLowerCase()] ?? 'i-lucide-circle-dot'
+}
+
+export function formatDaysOverdue(days: number) {
+  const n = Math.max(0, Math.floor(Number(days) || 0))
+  return `${n} ${n === 1 ? 'dia' : 'dias'}`
+}
+
+// Percentual inteiro de `part` sobre `total`; 0 quando o total é 0 (evita NaN/Infinity).
+export function percentOf(part: number | undefined | null, total: number | undefined | null) {
+  const t = Number(total) || 0
+  if (t <= 0) return 0
+  return Math.round(((Number(part) || 0) / t) * 100)
 }

@@ -116,11 +116,11 @@ async function lookupPlate() {
 const errors = reactive<Record<string, string>>({})
 
 function clearError(field: string) {
-  delete errors[field]
+  Reflect.deleteProperty(errors, field)
 }
 
 function validate() {
-  Object.keys(errors).forEach(k => delete errors[k])
+  Object.keys(errors).forEach(k => Reflect.deleteProperty(errors, k))
   if (!form.client_id)
     errors.client_id = 'Selecione o cliente proprietário'
   return Object.keys(errors).length === 0
@@ -151,7 +151,7 @@ watch(
   () => props.open,
   (opened) => {
     if (!opened) return
-    Object.keys(errors).forEach(k => delete errors[k])
+    Object.keys(errors).forEach(k => Reflect.deleteProperty(errors, k))
     loadClients()
 
     if (props.vehicle) {
@@ -288,7 +288,7 @@ async function save() {
         <!-- Ano -->
         <UFormField label="Ano">
           <UInput
-            v-model="form.year"
+            v-model.number="form.year"
             type="number"
             min="1900"
             max="2100"
@@ -322,7 +322,7 @@ async function save() {
         <!-- Quilometragem -->
         <UFormField label="Quilometragem" class="sm:col-span-2">
           <UInput
-            v-model="form.mileage"
+            v-model.number="form.mileage"
             type="number"
             min="0"
             class="w-full"
@@ -338,7 +338,7 @@ async function save() {
     </template>
 
     <template #footer>
-      <div class="flex justify-end gap-2">
+      <div class="flex justify-between gap-2">
         <UButton
           label="Cancelar"
           color="neutral"

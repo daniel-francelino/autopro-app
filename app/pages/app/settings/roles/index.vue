@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import RoleDetailsSlideover from '~/components/roles/RoleDetailsSlideover.vue'
+import RoleRowActions from '~/components/roles/RoleRowActions.vue'
 import { ActionCode } from '~/constants/action-codes'
+import { rolePermissionsLabel, roleUsersLabel, sortRolesForList } from '~/utils/role-permissions'
 
 definePageMeta({ layout: 'app' })
 useSeoMeta({ title: 'Permissões' })
@@ -10,7 +12,7 @@ const workshop = useWorkshopPermissions()
 const requestFetch = useRequestFetch()
 const requestHeaders = import.meta.server ? useRequestHeaders(['cookie']) : undefined
 
-const canView = computed(() => workshop.can(ActionCode.ROLES_VIEW))
+const canView = computed(() => workshop.can(ActionCode.ROLES_READ))
 const canCreate = computed(() => workshop.can(ActionCode.ROLES_CREATE))
 const canUpdate = computed(() => workshop.can(ActionCode.ROLES_UPDATE))
 const canDelete = computed(() => workshop.can(ActionCode.ROLES_DELETE))
@@ -21,30 +23,12 @@ type Role = {
   display_name: string | null
   description: string | null
   is_system_role: boolean
-}
-
-type ActionItem = {
-  id: string
-  code: string
-  name: string | null
-  description: string | null
-  resource: string | null
-}
-
-type RoleAction = {
-  id: string
-  role_id: string
-  action_id: string
-  is_granted: boolean
+  assigned_users_count?: number
+  granted_actions_count?: number
 }
 
 type RolesResponse = {
   items: Role[]
-}
-
-type RoleActionsResponse = {
-  actions: ActionItem[]
-  role_actions: RoleAction[]
 }
 
 const { data, status, refresh } = await useAsyncData(
@@ -52,7 +36,7 @@ const { data, status, refresh } = await useAsyncData(
   () => requestFetch<RolesResponse>('/api/roles', { headers: requestHeaders })
 )
 
-const roles = computed(() => data.value?.items ?? [])
+const sortedRoles = computed(() => sortRolesForList(data.value?.items ?? []))
 
 const showRoleModal = ref(false)
 const isEditingRole = ref(false)
@@ -68,9 +52,6 @@ const showDeleteConfirm = ref(false)
 const deletingRoleId = ref<string | null>(null)
 const pendingDeleteRole = ref<Role | null>(null)
 
-const selectedPermissionsRoleId = ref<string | null>(null)
-const actionsData = ref<RoleActionsResponse | null>(null)
-const isLoadingActions = ref(false)
 const detailsRoleId = ref<string | null>(null)
 const detailsSlideoverOpen = ref(false)
 
@@ -160,11 +141,6 @@ async function confirmDeleteRole() {
     await $fetch(`/api/roles/${pendingDeleteRole.value.id}`, { method: 'DELETE' })
     toast.add({ title: 'Papel removido', color: 'success' })
 
-    if (selectedPermissionsRoleId.value === pendingDeleteRole.value.id) {
-      selectedPermissionsRoleId.value = null
-      actionsData.value = null
-    }
-
     showDeleteConfirm.value = false
     pendingDeleteRole.value = null
     await refresh()
@@ -177,38 +153,6 @@ async function confirmDeleteRole() {
     })
   } finally {
     deletingRoleId.value = null
-  }
-}
-
-async function fetchRolePermissions(roleId: string) {
-  const response = await $fetch<RoleActionsResponse>(`/api/roles/${roleId}/actions`)
-  actionsData.value = response
-}
-
-async function openPermissions(role: Role) {
-  if (selectedPermissionsRoleId.value === role.id) {
-    selectedPermissionsRoleId.value = null
-    actionsData.value = null
-    return
-  }
-
-  selectedPermissionsRoleId.value = role.id
-  isLoadingActions.value = true
-
-  try {
-    await fetchRolePermissions(role.id)
-  } catch (error: unknown) {
-    selectedPermissionsRoleId.value = null
-    actionsData.value = null
-
-    const err = error as { data?: { statusMessage?: string }, statusMessage?: string }
-    toast.add({
-      title: 'Erro',
-      description: err?.data?.statusMessage || err?.statusMessage || 'Não foi possível carregar permissões',
-      color: 'error'
-    })
-  } finally {
-    isLoadingActions.value = false
   }
 }
 
@@ -246,90 +190,73 @@ function openRoleDetails(role: Role | null) {
       />
     </UPageCard>
 
-    <div class="grid grid-cols-1 gap-4">
-      <UPageCard variant="subtle">
-        <div v-if="status === 'pending'" class="space-y-3">
-          <USkeleton v-for="i in 5" :key="i" class="h-16 w-full rounded-lg" />
-        </div>
+    <div v-if="status === 'pending'" class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <USkeleton v-for="i in 4" :key="i" class="h-32 w-full rounded-xl" />
+    </div>
 
-        <div v-else-if="roles.length" class="space-y-2">
-          <div
-            v-for="role in roles"
-            :key="role.id"
-            role="button"
-            tabindex="0"
-            class="flex w-full items-start justify-between gap-3 rounded-lg border px-3 py-3 text-left transition-colors"
-            :class="selectedPermissionsRoleId === role.id ? 'border-primary bg-primary/5' : 'border-default hover:bg-elevated/60'"
-            @click="openPermissions(role)"
-            @keydown.enter.prevent="openPermissions(role)"
-            @keydown.space.prevent="openPermissions(role)"
+    <ul v-else-if="sortedRoles.length" class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <li
+        v-for="role in sortedRoles"
+        :key="role.id"
+        class="flex min-w-0 flex-col gap-3 rounded-xl border border-default bg-default p-4 shadow-xs"
+      >
+        <div class="flex min-w-0 items-start gap-3">
+          <span
+            class="flex size-10 shrink-0 items-center justify-center rounded-lg"
+            :class="role.is_system_role ? 'bg-elevated text-muted' : 'bg-primary/10 text-primary'"
+            aria-hidden="true"
           >
-            <div class="min-w-0 space-y-1">
-              <div class="flex flex-wrap items-center gap-2">
-                <p class="text-sm font-medium text-highlighted">
-                  {{ roleLabel(role) }}
-                </p>
-                <UBadge
-                  v-if="role.is_system_role"
-                  label="Sistema"
-                  color="neutral"
-                  variant="subtle"
-                  size="xs"
-                />
-              </div>
-
-              <p v-if="role.description" class="text-xs text-muted">
-                {{ role.description }}
-              </p>
-
-              <p v-else class="text-xs text-muted">
-                -
-              </p>
-            </div>
-
-            <div class="flex shrink-0 items-center gap-1">
-              <UTooltip text="Ver detalhes">
-                <UButton
-                  icon="i-lucide-eye"
-                  color="neutral"
-                  variant="ghost"
-                  size="xs"
-                  @click.stop="openRoleDetails(role)"
-                />
-              </UTooltip>
-              <UTooltip v-if="canUpdate && !role.is_system_role" text="Editar papel">
-                <UButton
-                  icon="i-lucide-pencil"
-                  color="neutral"
-                  variant="ghost"
-                  size="xs"
-                  @click.stop="openEditRole(role)"
-                />
-              </UTooltip>
-              <UTooltip v-if="canDelete && !role.is_system_role" text="Remover papel">
-                <UButton
-                  icon="i-lucide-trash-2"
-                  color="error"
-                  variant="ghost"
-                  size="xs"
-                  :loading="deletingRoleId === role.id"
-                  @click.stop="requestDeleteRole(role)"
-                />
-              </UTooltip>
-            </div>
+            <UIcon name="i-lucide-shield" class="size-5" />
+          </span>
+          <div class="min-w-0 flex-1">
+            <p class="break-words text-base font-semibold text-highlighted">
+              {{ roleLabel(role) }}
+            </p>
+            <p v-if="role.is_system_role" class="mt-0.5 flex items-center gap-1 text-xs text-muted">
+              <UIcon name="i-lucide-lock" class="size-3.5 shrink-0" aria-hidden="true" />
+              Sistema · Somente leitura
+            </p>
+            <UBadge
+              v-else
+              label="Personalizado"
+              color="primary"
+              variant="subtle"
+              size="sm"
+              class="mt-0.5"
+            />
           </div>
+          <RoleRowActions
+            class="shrink-0 self-start"
+            :role-name="roleLabel(role)"
+            :can-edit="canUpdate && !role.is_system_role"
+            :can-delete="canDelete && !role.is_system_role"
+            :deleting="deletingRoleId === role.id"
+            @view="openRoleDetails(role)"
+            @edit="openEditRole(role)"
+            @delete="requestDeleteRole(role)"
+          />
         </div>
+        <div class="flex flex-wrap gap-2">
+          <span class="inline-flex items-center gap-1.5 rounded-full bg-elevated px-3 py-1 text-sm text-default">
+            <UIcon name="i-lucide-users" class="size-4 text-muted" aria-hidden="true" />
+            {{ roleUsersLabel(role.assigned_users_count) }}
+          </span>
+          <span class="inline-flex items-center gap-1.5 rounded-full bg-elevated px-3 py-1 text-sm text-default">
+            <UIcon name="i-lucide-key-round" class="size-4 text-muted" aria-hidden="true" />
+            {{ rolePermissionsLabel(role.granted_actions_count) }}
+          </span>
+        </div>
+      </li>
+    </ul>
 
-        <div v-else class="rounded-lg border border-dashed border-default px-4 py-8 text-center">
-          <UIcon name="i-lucide-shield-off" class="mx-auto mb-2 size-8 text-muted" />
-          <p class="text-sm font-medium text-highlighted">
-            Nenhum papel cadastrado
-          </p>
-          <p class="mt-1 text-sm text-muted">
-            Crie um papel para organizar o acesso da equipe.
-          </p>
-        </div>
-      </UPageCard>
+    <div v-else class="rounded-lg border border-dashed border-default px-4 py-8 text-center">
+      <UIcon name="i-lucide-shield-off" class="mx-auto mb-2 size-8 text-muted" />
+      <p class="text-sm font-medium text-highlighted">
+        Nenhum papel cadastrado
+      </p>
+      <p class="mt-1 text-sm text-muted">
+        Crie um papel para organizar o acesso da equipe.
+      </p>
     </div>
   </template>
 
@@ -364,7 +291,7 @@ function openRoleDetails(role: Role | null) {
     </template>
 
     <template #footer>
-      <div class="flex w-full justify-end gap-2">
+      <div class="flex w-full justify-between gap-2">
         <UButton
           label="Cancelar"
           color="neutral"
@@ -388,6 +315,7 @@ function openRoleDetails(role: Role | null) {
     confirm-label="Remover"
     confirm-color="error"
     :loading="Boolean(deletingRoleId)"
+    :confirm-disabled="Boolean(pendingDeleteRole?.assigned_users_count)"
     @update:open="
       (value: boolean) => {
         showDeleteConfirm = value
@@ -401,6 +329,14 @@ function openRoleDetails(role: Role | null) {
         Tem certeza que deseja remover o papel
         <strong class="text-highlighted">{{ pendingDeleteRole ? roleLabel(pendingDeleteRole) : 'selecionado' }}</strong>?
         Esta ação não pode ser desfeita.
+      </p>
+      <p
+        v-if="pendingDeleteRole?.assigned_users_count"
+        class="mt-2 text-sm text-warning"
+      >
+        Este papel tem {{ pendingDeleteRole.assigned_users_count }}
+        usuário(s) vinculado(s). A exclusão só é aceita depois de
+        desvinculá-los.
       </p>
     </template>
   </AppConfirmModal>

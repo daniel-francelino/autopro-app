@@ -2,6 +2,8 @@
 import { watchDebounced } from '@vueuse/core'
 import type { RowSelectionState, SortingState } from '@tanstack/table-core'
 import { ActionCode } from '~/constants/action-codes'
+import type { ServiceOrder as ServiceOrderFull } from '~/types/service-orders'
+import type { BadgeColor, ViewMode } from '~/types/ui'
 
 type Vehicle = {
   id: string
@@ -18,14 +20,7 @@ type Vehicle = {
   clients?: { name: string } | null
 }
 
-type ServiceOrder = {
-  id: string
-  number: string | null
-  status: string
-  entry_date: string | null
-  reported_defect: string | null
-  total_amount: number | null
-}
+type ServiceOrder = Pick<ServiceOrderFull, 'id' | 'number' | 'status' | 'entry_date' | 'reported_defect' | 'total_amount'>
 
 type VehiclesResponse = {
   items: Vehicle[]
@@ -36,8 +31,6 @@ type VehiclesResponse = {
 
 definePageMeta({ layout: 'app' })
 useSeoMeta({ title: 'Veículos' })
-
-type ViewMode = 'table' | 'card'
 
 const DEFAULT_PAGE_SIZE = 10
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100]
@@ -60,6 +53,7 @@ const route = useRoute()
 const router = useRouter()
 
 const canRead = computed(() => workshop.can(ActionCode.VEHICLES_READ))
+const canReadOrders = computed(() => workshop.can(ActionCode.ORDERS_READ))
 const canCreate = computed(() => workshop.can(ActionCode.VEHICLES_CREATE))
 const canUpdate = computed(() => workshop.can(ActionCode.VEHICLES_UPDATE))
 const canDelete = computed(() => workshop.can(ActionCode.VEHICLES_DELETE))
@@ -284,10 +278,6 @@ async function confirmBulkDelete() {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function getVehicleInitial(vehicle: Vehicle): string {
-  return (vehicle.brand ?? vehicle.model ?? 'V').trim().charAt(0).toUpperCase()
-}
-
 function getVehicleTitle(vehicle: Vehicle): string {
   return [vehicle.brand, vehicle.model].filter(Boolean).join(' ') || 'Veículo'
 }
@@ -306,7 +296,7 @@ function fuelLabel(value: string | null | undefined): string {
   return fuelTypeOptions.find(o => o.value === value)?.label ?? value ?? '—'
 }
 
-const statusColorMap: Record<string, string> = {
+const statusColorMap: Record<string, BadgeColor> = {
   estimate: 'neutral',
   open: 'info',
   in_progress: 'warning',
@@ -396,11 +386,17 @@ const showDetails = ref(false)
 const selectedVehicle = ref<Vehicle | null>(null)
 const vehicleOrders = ref<ServiceOrder[]>([])
 const isLoadingOrders = ref(false)
+const ordersForbidden = ref(false)
+const showOrderHistory = computed(() =>
+  canShowOrderHistory(canReadOrders.value, ordersForbidden.value ? { statusCode: 403 } : null)
+)
 
 async function openDetails(v: Vehicle) {
   selectedVehicle.value = v
   showDetails.value = true
   vehicleOrders.value = []
+  ordersForbidden.value = false
+  if (!canReadOrders.value) return
   isLoadingOrders.value = true
   try {
     const result = await $fetch<{
@@ -409,8 +405,9 @@ async function openDetails(v: Vehicle) {
       query: { vehicleId: v.id, limit: 50 }
     })
     vehicleOrders.value = result.data.items
-  } catch {
+  } catch (err) {
     vehicleOrders.value = []
+    ordersForbidden.value = isForbiddenError(err)
   } finally {
     isLoadingOrders.value = false
   }
@@ -766,7 +763,7 @@ const lineColumns = [
   <USlideover
     v-model:open="showDetails"
     side="right"
-    :ui="{ width: 'max-w-2xl' }"
+    :ui="{ content: 'max-w-2xl' }"
   >
     <template #header>
       <div
@@ -859,10 +856,10 @@ const lineColumns = [
           </div>
         </div>
 
-        <USeparator />
+        <USeparator v-if="showOrderHistory" />
 
         <!-- Histórico de Manutenção -->
-        <div>
+        <div v-if="showOrderHistory">
           <h3
             class="mb-4 flex items-center gap-2 font-semibold text-highlighted"
           >

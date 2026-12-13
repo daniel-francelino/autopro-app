@@ -96,6 +96,8 @@ Acesso local: `http://localhost:3000`
 | `NUVEM_FISCAL_CLIENT_SECRET` | sim (fiscal) | Client Secret OAuth da Nuvem Fiscal |
 | `NUVEM_FISCAL_ENVIRONMENT` | sim (fiscal) | `production` ou `sandbox` |
 
+> **Ambientes locais (dev persistente, e2e, produção), seed demo e portas:** ver [docs/engineering/ambientes-locais.md](docs/engineering/ambientes-locais.md). O `.env` padrão aponta para a stack dev local (`pnpm dev:stack:up` + `pnpm dev:stack:seed`); produção fica em `.env.prod`.
+
 ## Scripts disponíveis
 
 | Comando | Descrição |

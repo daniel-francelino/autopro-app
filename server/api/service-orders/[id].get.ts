@@ -1,6 +1,7 @@
 import { defineEventHandler, getRouterParam, createError } from 'h3'
 import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
+import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 
 /**
@@ -9,6 +10,7 @@ import { resolveOrganizationId } from '../../utils/organization'
  */
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
+  await requireOrgPermission(authUser.id, 'orders.read', event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
 
@@ -32,7 +34,7 @@ export default defineEventHandler(async (event) => {
   }
 
   // Fetch related data in parallel
-  const [clientResult, vehicleResult, masterProductResult, employeesResult, installmentsResult, paidTransactionsResult, commissionsResult, editLogsResult] = await Promise.all([
+  const [clientResult, vehicleResult, masterProductResult, employeesResult, installmentsResult, paidTransactionsResult, commissionsResult] = await Promise.all([
     order.client_id
       ? supabase.from('clients').select('*').eq('id', order.client_id).maybeSingle()
       : Promise.resolve({ data: null, error: null }),
@@ -45,8 +47,7 @@ export default defineEventHandler(async (event) => {
     supabase.from('employees').select('*').eq('organization_id', organizationId).is('deleted_at', null),
     supabase.from('service_order_installments').select('*').eq('service_order_id', orderId).eq('organization_id', organizationId).is('deleted_at', null),
     supabase.from('financial_transactions').select('id, service_order_installment_id, amount, due_date, payment_method, bank_account_id').eq('service_order_id', orderId).eq('organization_id', organizationId).eq('type', 'income').eq('status', 'paid').is('deleted_at', null),
-    supabase.from('employee_financial_records').select('*').eq('service_order_id', orderId).eq('organization_id', organizationId).eq('record_type', 'commission'),
-    supabase.from('service_order_edit_logs').select('*').eq('service_order_id', orderId).order('created_at', { ascending: false })
+    supabase.from('employee_financial_records').select('*').eq('service_order_id', orderId).eq('organization_id', organizationId).eq('record_type', 'commission').is('deleted_at', null)
   ])
 
   type EmployeeListItem = { id: string, name: string | null }
@@ -98,7 +99,6 @@ export default defineEventHandler(async (event) => {
       employees: employeesResult.data || [],
       installments,
       commissions: commissionsResult.data || [],
-      editLogs: editLogsResult.data || [],
       responsibleNames
     }
   }

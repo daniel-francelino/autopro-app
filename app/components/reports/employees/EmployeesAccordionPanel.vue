@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import type { BadgeColor } from '~/types/ui'
+import { orderStatusColor, orderStatusIcon } from '~/utils/report-debtors'
+import { PAYMENT_STATUS_COLOR, PAYMENT_STATUS_ICON, PAYMENT_STATUS_LABEL } from '~/utils/service-orders'
 /**
  * Report content for a single employee inside one accordion item on the
  * Employees report page. Mounted lazily by ReportsEmployeesAccordion (only
@@ -7,7 +10,6 @@
  * selected in the filter.
  */
 
-type BadgeColor = 'neutral' | 'primary' | 'secondary' | 'success' | 'info' | 'warning' | 'error'
 type ViewMode = 'orders' | 'commissions' | 'items'
 
 interface EmployeeOrderRow {
@@ -16,7 +18,10 @@ interface EmployeeOrderRow {
   entryDate: string | null
   clientName: string
   status: string | null
-  paymentStatus: 'paid' | 'pending' | 'cancelled' | null
+  paymentStatus: 'paid' | 'pending' | 'partial' | 'cancelled' | null
+  baseDate: string | null
+  responsibleCount: number
+  responsibles?: Array<{ id: string, name: string }>
   totalAmount: number
   totalCostAmount: number
   employeeCommission: number
@@ -27,11 +32,14 @@ interface EmployeeOrderRow {
 interface EmployeeCommissionRow {
   id: string
   referenceDate: string | null
+  dueDate?: string | null
+  dueDateIsStored?: boolean
+  paymentDate?: string | null
   description: string | null
   orderId: string | null
   orderNumber: string | null
   orderStatus: string | null
-  orderPaymentStatus: 'paid' | 'pending' | 'cancelled' | null
+  orderPaymentStatus: 'paid' | 'pending' | 'partial' | 'cancelled' | null
   amount: number
   status: 'paid' | 'pending' | 'cancelled'
   recordType: string | null
@@ -58,7 +66,13 @@ interface EmployeeReportSummary {
   totalCommissions: number
   otherEmployeesCommissions: number
   netSales: number
+  netAfterCommission: number
+  paidCommissions: number
+  pendingCommissions: number
   orderCount: number
+  averageTicket: number
+  unlaunched?: { total: number, orders: number, releasableNow: number, awaitingReceipt: number } | null
+  unlaunchedUnavailable?: boolean
 }
 
 interface EmployeeReportResponse {
@@ -79,7 +93,7 @@ const props = defineProps<{
   paymentStatusFilters: string[]
   paymentMethods: string[]
   commissionStatus: string[]
-  recordType: string[]
+  viewMode: 'completed' | 'custom'
 }>()
 
 const toast = useToast()
@@ -89,32 +103,60 @@ const ordersView = ref<EmployeeOrderRow[]>([])
 const commissionsView = ref<EmployeeCommissionRow[]>([])
 const itemsView = ref<EmployeeItemRow[]>([])
 const isLoading = ref(false)
+const loadError = ref<string | null>(null)
+
+// Só a última requisição vale: uma resposta antiga (filtro mudou no meio) é cancelada e ignorada.
+let currentRequest: AbortController | null = null
+let requestSeq = 0
+
+function errorMessageFrom(err: unknown) {
+  const e = err as { statusCode?: number, data?: { statusMessage?: string }, statusMessage?: string } | null
+  if (e?.statusCode === 400) {
+    const detail = e.data?.statusMessage || e.statusMessage
+    return detail ? `Período ou filtros inválidos: ${detail}` : 'Período ou filtros inválidos. Revise os filtros.'
+  }
+  return 'Não foi possível carregar o relatório deste funcionário.'
+}
 
 async function loadReport() {
+  currentRequest?.abort()
+  const controller = new AbortController()
+  currentRequest = controller
+  const seq = ++requestSeq
   isLoading.value = true
+  loadError.value = null
   try {
     const res = await $fetch<EmployeeReportResponse>('/api/reports/employees', {
+      signal: controller.signal,
       query: {
         dateFrom: props.dateFrom,
         dateTo: props.dateTo,
         employeeId: props.employeeId,
+        viewMode: props.viewMode,
         orderStatusFilters: props.orderStatusFilters.length ? props.orderStatusFilters : undefined,
         paymentStatusFilters: props.paymentStatusFilters.length ? props.paymentStatusFilters : undefined,
         paymentMethods: props.paymentMethods.length ? props.paymentMethods : undefined,
-        commissionStatus: props.commissionStatus.length ? props.commissionStatus : undefined,
-        recordType: props.recordType.length ? props.recordType : undefined
+        commissionStatus: props.commissionStatus.length ? props.commissionStatus : undefined
       }
     })
+    if (seq !== requestSeq) return
     summary.value = res.data?.summary ?? null
     ordersView.value = res.data?.ordersView ?? []
     commissionsView.value = res.data?.commissionsView ?? []
     itemsView.value = res.data?.itemsView ?? []
-  } catch {
-    toast.add({ title: 'Erro ao carregar relatório do funcionário', color: 'error' })
+  } catch (err) {
+    if (seq !== requestSeq) return
+    summary.value = null
+    ordersView.value = []
+    commissionsView.value = []
+    itemsView.value = []
+    loadError.value = errorMessageFrom(err)
   } finally {
-    isLoading.value = false
+    if (seq === requestSeq) isLoading.value = false
   }
 }
+
+onBeforeUnmount(() => currentRequest?.abort())
 
 onMounted(loadReport)
 
@@ -125,7 +167,7 @@ watch(
   [
     () => props.dateFrom, () => props.dateTo, () => props.orderStatusFilters,
     () => props.paymentStatusFilters, () => props.paymentMethods,
-    () => props.commissionStatus, () => props.recordType
+    () => props.commissionStatus, () => props.viewMode
   ],
   loadReport,
   { deep: true }
@@ -148,41 +190,42 @@ const viewItems = [
 // Every column gets a view-prefixed `id` (Vue disallows two <template #slot>
 // blocks with the same slot name in one element, even guarded by different
 // v-if branches, so the 3 views can't share slot names like "orderNumber").
-const columnsByView: Record<ViewMode, { accessorKey?: string, id: string, header: string }[]> = {
+// Data-base das linhas: conclusão em "Por OS concluída"; entrada em "Personalizado".
+const baseDateHeader = computed(() => props.viewMode === 'custom' ? 'Entrada' : 'Conclusão')
+
+// Colunas compactas: dados relacionados dividem a célula (duas linhas) e o cabeçalho traz os dois nomes ("A / B").
+const columnsByView = computed<Record<ViewMode, { accessorKey?: string, id: string, header: string, enableSorting?: boolean, meta?: { class?: { th?: string } } }[]>>(() => ({
   orders: [
-    { id: 'o_number', accessorKey: 'number', header: 'OS' },
-    { id: 'o_entryDate', accessorKey: 'entryDate', header: 'Entrada' },
+    { id: 'o_number', accessorKey: 'baseDate', header: `OS / ${baseDateHeader.value}` },
     { id: 'o_clientName', accessorKey: 'clientName', header: 'Cliente' },
-    { id: 'o_status', header: 'Status' },
-    { id: 'o_payment', header: 'Pagamento' },
-    { id: 'o_totalAmount', accessorKey: 'totalAmount', header: 'Venda bruta' },
+    { id: 'o_status', header: 'Status / Pagamento', meta: { class: { th: 'text-left' } } },
+    { id: 'o_totalAmount', accessorKey: 'totalAmount', header: 'Venda bruta (itens)' },
     { id: 'o_totalCostAmount', accessorKey: 'totalCostAmount', header: 'Despesas' },
     { id: 'o_employeeCommission', accessorKey: 'employeeCommission', header: 'Comissão' },
-    { id: 'o_netAmount', accessorKey: 'netAmount', header: 'Líquido' }
+    { id: 'o_netAmount', accessorKey: 'netAmount', header: 'Ganho líquido' },
+    { id: 'actions', header: '', enableSorting: false }
   ],
   commissions: [
-    { id: 'c_referenceDate', accessorKey: 'referenceDate', header: 'Referência' },
+    { id: 'c_dueDate', accessorKey: 'dueDate', header: 'Vigência' },
     { id: 'c_orderNumber', accessorKey: 'orderNumber', header: 'OS' },
-    { id: 'c_description', accessorKey: 'description', header: 'Descrição' },
-    { id: 'c_orderStatus', header: 'Status OS' },
-    { id: 'c_orderPayment', header: 'Pagamento OS' },
+    { id: 'c_orderStatus', header: 'Status OS / Pagamento', meta: { class: { th: 'text-left' } } },
     { id: 'c_amount', accessorKey: 'amount', header: 'Valor' },
-    { id: 'c_status', header: 'Status comissão' }
+    { id: 'c_status', header: 'Status comissão' },
+    { id: 'actions', header: '', enableSorting: false }
   ],
   items: [
-    { id: 'i_orderNumber', accessorKey: 'orderNumber', header: 'OS' },
-    { id: 'i_date', accessorKey: 'date', header: 'Data' },
-    { id: 'i_itemDescription', accessorKey: 'itemDescription', header: 'Item' },
-    { id: 'i_categoryName', accessorKey: 'categoryName', header: 'Categoria' },
+    { id: 'i_orderNumber', accessorKey: 'date', header: `OS / ${baseDateHeader.value}` },
+    { id: 'i_itemDescription', accessorKey: 'itemDescription', header: 'Item / Categoria' },
     { id: 'i_quantity', accessorKey: 'quantity', header: 'Qtd' },
     { id: 'i_totalValue', accessorKey: 'totalValue', header: 'Valor' },
     { id: 'i_totalCost', accessorKey: 'totalCost', header: 'Custo' },
     { id: 'i_commissionCost', accessorKey: 'commissionCost', header: 'Comissão' },
-    { id: 'i_profit', accessorKey: 'profit', header: 'Líquido' }
+    { id: 'i_profit', accessorKey: 'profit', header: 'Ganho líquido' },
+    { id: 'actions', header: '', enableSorting: false }
   ]
-}
+}))
 
-const columns = computed(() => columnsByView[view.value])
+const columns = computed(() => columnsByView.value[view.value])
 
 const emptyStateByView: Record<ViewMode, { icon: string, title: string, description: string }> = {
   orders: { icon: 'i-lucide-clipboard-list', title: 'Nenhuma OS encontrada', description: 'Não há ordens de serviço para esse funcionário no período selecionado.' },
@@ -191,19 +234,17 @@ const emptyStateByView: Record<ViewMode, { icon: string, title: string, descript
 }
 const emptyState = computed(() => emptyStateByView[view.value])
 
-// Status maps
-const orderStatusColorMap: Record<string, BadgeColor> = {
-  open: 'info', in_progress: 'warning', waiting_for_part: 'warning',
-  completed: 'success', invoiced: 'primary', delivered: 'success', estimate: 'neutral'
-}
+// Status maps (mesmo padrão do card de OS: ícone + cor + px-2.5 py-1)
 const orderStatusLabelMap: Record<string, string> = {
   open: 'Aberta', in_progress: 'Em andamento', waiting_for_part: 'Aguard. peça',
-  completed: 'Concluída', invoiced: 'Faturada', delivered: 'Entregue', estimate: 'Orçamento'
+  completed: 'Concluída', invoiced: 'Faturada', delivered: 'Entregue', estimate: 'Orçamento', cancelled: 'Cancelada'
 }
-const paymentStatusColorMap: Record<string, BadgeColor> = { pending: 'warning', paid: 'success', partial: 'info' }
-const paymentStatusLabelMap: Record<string, string> = { pending: 'Pendente', paid: 'Pago', partial: 'Parcial' }
+const paymentStatusColorMap: Record<string, BadgeColor> = { ...PAYMENT_STATUS_COLOR, cancelled: 'error' }
+const paymentStatusLabelMap: Record<string, string> = { ...PAYMENT_STATUS_LABEL, cancelled: 'Cancelado' }
+const paymentStatusIconMap: Record<string, string> = { ...PAYMENT_STATUS_ICON, cancelled: 'i-lucide-x-circle' }
 const commissionStatusColorMap: Record<string, BadgeColor> = { pending: 'warning', paid: 'success', cancelled: 'error' }
 const commissionStatusLabelMap: Record<string, string> = { pending: 'Pendente', paid: 'Pago', cancelled: 'Cancelado' }
+const commissionStatusIconMap: Record<string, string> = { pending: 'i-lucide-clock', paid: 'i-lucide-circle-check', cancelled: 'i-lucide-x-circle' }
 
 function formatCurrency(v: number | string) {
   return parseFloat(String(v || 0)).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
@@ -223,6 +264,11 @@ function commissionRow(row: { original: unknown }): EmployeeCommissionRow {
 }
 function itemRow(row: { original: unknown }): EmployeeItemRow {
   return row.original as EmployeeItemRow
+}
+function openOrderId(row: { original: unknown }): string | null {
+  if (view.value === 'orders') return orderRow(row).id || null
+  if (view.value === 'commissions') return commissionRow(row).orderId || null
+  return itemRow(row).orderId || null
 }
 
 // Export
@@ -256,11 +302,11 @@ async function exportReport(format: 'csv' | 'pdf') {
           dateFrom: props.dateFrom,
           dateTo: props.dateTo,
           employeeId: props.employeeId,
+          viewMode: props.viewMode,
           orderStatusFilters: props.orderStatusFilters.length ? props.orderStatusFilters : undefined,
           paymentStatusFilters: props.paymentStatusFilters.length ? props.paymentStatusFilters : undefined,
           paymentMethods: props.paymentMethods.length ? props.paymentMethods : undefined,
-          commissionStatus: props.commissionStatus.length ? props.commissionStatus : undefined,
-          recordType: props.recordType.length ? props.recordType : undefined
+          commissionStatus: props.commissionStatus.length ? props.commissionStatus : undefined
         }
       }
     )
@@ -286,151 +332,234 @@ async function exportReport(format: 'csv' | 'pdf') {
 
 <template>
   <div class="space-y-4">
-    <ReportsEmployeesStats :summary="summary" />
+    <UAlert
+      v-if="loadError"
+      color="error"
+      variant="subtle"
+      icon="i-lucide-circle-alert"
+      title="Erro ao carregar"
+      :description="loadError"
+      :actions="[{ label: 'Tentar novamente', icon: 'i-lucide-refresh-cw', color: 'neutral', variant: 'outline', onClick: () => loadReport() }]"
+    />
 
-    <div class="flex items-center justify-between gap-3">
-      <UTabs
-        v-model="view"
-        :items="viewItems"
-        variant="link"
-        class="w-auto"
-      />
+    <template v-else>
+      <ReportsEmployeesStats :summary="summary" :loading="isLoading && !summary" :view-mode="viewMode" />
 
-      <UTooltip :text="`Exportar relatório de ${employeeName}`">
-        <UDropdownMenu
-          :items="exportItems"
-          :content="{ align: 'end' }"
-          :ui="{ content: 'min-w-44' }"
-        >
-          <UButton
-            icon="i-lucide-download"
-            color="neutral"
-            variant="outline"
-            size="sm"
-            square
-            :loading="exporting !== null"
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0 max-w-full overflow-x-auto overflow-y-hidden">
+          <UTabs
+            v-model="view"
+            :items="viewItems"
+            :content="false"
+            variant="link"
+            class="w-auto"
           />
-        </UDropdownMenu>
-      </UTooltip>
-    </div>
+        </div>
 
-    <AppDataTableInfinite
-      :key="view"
-      class="rounded-lg! border-0! shadow-none!"
-      :columns="columns"
-      :data="activeData"
-      :loading="isLoading"
-      :has-more="false"
-      :total="activeData.length"
-      :empty-icon="emptyState.icon"
-      :empty-title="emptyState.title"
-      :empty-description="emptyState.description"
-    >
-      <!-- OS trabalhadas -->
-      <template #o_number-cell="{ row }">
-        <span class="font-mono text-sm text-muted">#{{ orderRow(row).number }}</span>
-      </template>
-      <template #o_entryDate-cell="{ row }">
-        {{ formatDate(orderRow(row).entryDate) }}
-      </template>
-      <template #o_status-cell="{ row }">
-        <UBadge
-          v-if="orderRow(row).status"
-          :color="orderStatusColorMap[orderRow(row).status || ''] ?? 'neutral'"
-          variant="subtle"
-          :label="orderStatusLabelMap[orderRow(row).status || ''] ?? String(orderRow(row).status)"
-          size="sm"
-        />
-        <span v-else class="text-sm text-muted">—</span>
-      </template>
-      <template #o_payment-cell="{ row }">
-        <UBadge
-          v-if="orderRow(row).paymentStatus"
-          :color="paymentStatusColorMap[orderRow(row).paymentStatus || ''] ?? 'neutral'"
-          variant="subtle"
-          :label="paymentStatusLabelMap[orderRow(row).paymentStatus || ''] ?? String(orderRow(row).paymentStatus)"
-          size="sm"
-        />
-        <span v-else class="text-sm text-muted">—</span>
-      </template>
-      <template #o_totalAmount-cell="{ row }">
-        {{ formatCurrency(orderRow(row).totalAmount) }}
-      </template>
-      <template #o_totalCostAmount-cell="{ row }">
-        <span class="text-error">{{ formatCurrency(orderRow(row).totalCostAmount) }}</span>
-      </template>
-      <template #o_employeeCommission-cell="{ row }">
-        <span class="text-warning">{{ formatCurrency(orderRow(row).employeeCommission) }}</span>
-      </template>
-      <template #o_netAmount-cell="{ row }">
-        <span class="font-bold" :class="orderRow(row).netAmount >= 0 ? 'text-success' : 'text-error'">
-          {{ formatCurrency(orderRow(row).netAmount) }}
-        </span>
-      </template>
+        <UTooltip :text="`Exportar relatório de ${employeeName}`">
+          <UDropdownMenu
+            :items="exportItems"
+            :content="{ align: 'end' }"
+            :ui="{ content: 'min-w-44' }"
+          >
+            <UButton
+              icon="i-lucide-download"
+              color="neutral"
+              variant="outline"
+              size="sm"
+              square
+              aria-label="Exportar relatório"
+              :loading="exporting !== null"
+              :disabled="loadError !== null"
+            />
+          </UDropdownMenu>
+        </UTooltip>
+      </div>
 
-      <!-- Comissões -->
-      <template #c_referenceDate-cell="{ row }">
-        {{ formatDate(commissionRow(row).referenceDate) }}
-      </template>
-      <template #c_orderNumber-cell="{ row }">
-        <span v-if="commissionRow(row).orderNumber" class="font-mono text-sm text-muted">
-          #{{ commissionRow(row).orderNumber }}
-        </span>
-        <span v-else class="text-muted">—</span>
-      </template>
-      <template #c_orderStatus-cell="{ row }">
-        <UBadge
-          v-if="commissionRow(row).orderStatus"
-          :color="orderStatusColorMap[commissionRow(row).orderStatus || ''] ?? 'neutral'"
-          variant="subtle"
-          :label="orderStatusLabelMap[commissionRow(row).orderStatus || ''] ?? String(commissionRow(row).orderStatus)"
-          size="sm"
-        />
-        <span v-else class="text-sm text-muted">—</span>
-      </template>
-      <template #c_orderPayment-cell="{ row }">
-        <UBadge
-          v-if="commissionRow(row).orderPaymentStatus"
-          :color="paymentStatusColorMap[commissionRow(row).orderPaymentStatus || ''] ?? 'neutral'"
-          variant="subtle"
-          :label="paymentStatusLabelMap[commissionRow(row).orderPaymentStatus || ''] ?? String(commissionRow(row).orderPaymentStatus)"
-          size="sm"
-        />
-        <span v-else class="text-sm text-muted">—</span>
-      </template>
-      <template #c_amount-cell="{ row }">
-        <span class="font-bold text-success">{{ formatCurrency(commissionRow(row).amount) }}</span>
-      </template>
-      <template #c_status-cell="{ row }">
-        <UBadge
-          :color="commissionStatusColorMap[commissionRow(row).status] ?? 'neutral'"
-          variant="subtle"
-          :label="commissionStatusLabelMap[commissionRow(row).status] ?? String(commissionRow(row).status)"
-          size="sm"
-        />
-      </template>
+      <AppDataTableInfinite
+        :key="view"
+        class="rounded-lg! border-0! shadow-none!"
+        :columns="columns"
+        :data="activeData"
+        :loading="isLoading"
+        :has-more="false"
+        :total="activeData.length"
+        :empty-icon="emptyState.icon"
+        :empty-title="emptyState.title"
+        :empty-description="emptyState.description"
+      >
+        <!-- Abrir a OS em nova aba (coluna de ações compartilhada pelas 3 views) -->
+        <template #actions-cell="{ row }">
+          <UTooltip v-if="openOrderId(row)" text="Abrir OS">
+            <UButton
+              :to="`/app/service-orders/${openOrderId(row)}`"
+              target="_blank"
+              icon="i-lucide-external-link"
+              aria-label="Abrir OS"
+              color="neutral"
+              variant="ghost"
+              size="xs"
+            />
+          </UTooltip>
+        </template>
+        <!-- OS trabalhadas -->
+        <template #o_number-cell="{ row }">
+          <div class="leading-tight">
+            <p class="flex items-center gap-1.5 whitespace-nowrap">
+              <span class="font-mono text-sm text-muted">#{{ orderRow(row).number }}</span>
+              <span v-if="(orderRow(row).responsibles?.length ?? 0) > 1" class="flex -space-x-1.5">
+                <UTooltip
+                  v-for="responsible in orderRow(row).responsibles"
+                  :key="responsible.id"
+                  :text="responsible.name"
+                >
+                  <UAvatar :alt="responsible.name" size="2xs" class="ring-2 ring-default" />
+                </UTooltip>
+              </span>
+            </p>
+            <p class="text-xs text-muted">
+              {{ formatDate(orderRow(row).baseDate) }}
+            </p>
+          </div>
+        </template>
+        <template #o_status-cell="{ row }">
+          <div class="flex flex-nowrap items-center gap-1 whitespace-nowrap">
+            <UBadge
+              v-if="orderRow(row).status"
+              :color="orderStatusColor(orderRow(row).status || '')"
+              :leading-icon="orderStatusIcon(orderRow(row).status || '')"
+              variant="subtle"
+              :label="orderStatusLabelMap[orderRow(row).status || ''] ?? String(orderRow(row).status)"
+              size="sm"
+              class="px-2.5 py-1"
+            />
+            <UBadge
+              v-if="orderRow(row).paymentStatus"
+              :color="paymentStatusColorMap[orderRow(row).paymentStatus || ''] ?? 'neutral'"
+              :leading-icon="paymentStatusIconMap[orderRow(row).paymentStatus || ''] ?? 'i-lucide-credit-card'"
+              variant="subtle"
+              :label="paymentStatusLabelMap[orderRow(row).paymentStatus || ''] ?? String(orderRow(row).paymentStatus)"
+              size="sm"
+              class="px-2.5 py-1"
+            />
+            <span v-if="!orderRow(row).status && !orderRow(row).paymentStatus" class="text-sm text-muted">—</span>
+          </div>
+        </template>
+        <template #o_totalAmount-cell="{ row }">
+          {{ formatCurrency(orderRow(row).totalAmount) }}
+        </template>
+        <template #o_totalCostAmount-cell="{ row }">
+          <span class="text-error">{{ formatCurrency(orderRow(row).totalCostAmount) }}</span>
+        </template>
+        <template #o_employeeCommission-cell="{ row }">
+          <span class="text-warning">{{ formatCurrency(orderRow(row).employeeCommission) }}</span>
+        </template>
+        <template #o_netAmount-cell="{ row }">
+          <span class="font-bold" :class="orderRow(row).netAmount >= 0 ? 'text-success' : 'text-error'">
+            {{ formatCurrency(orderRow(row).netAmount) }}
+          </span>
+        </template>
 
-      <!-- Itens vendidos -->
-      <template #i_orderNumber-cell="{ row }">
-        <span class="font-mono text-sm text-muted">#{{ itemRow(row).orderNumber }}</span>
-      </template>
-      <template #i_date-cell="{ row }">
-        {{ formatDate(itemRow(row).date) }}
-      </template>
-      <template #i_totalValue-cell="{ row }">
-        {{ formatCurrency(itemRow(row).totalValue) }}
-      </template>
-      <template #i_totalCost-cell="{ row }">
-        <span class="text-error">{{ formatCurrency(itemRow(row).totalCost) }}</span>
-      </template>
-      <template #i_commissionCost-cell="{ row }">
-        <span class="text-warning">{{ formatCurrency(itemRow(row).commissionCost) }}</span>
-      </template>
-      <template #i_profit-cell="{ row }">
-        <span class="font-bold" :class="itemRow(row).profit >= 0 ? 'text-success' : 'text-error'">
-          {{ formatCurrency(itemRow(row).profit) }}
-        </span>
-      </template>
-    </AppDataTableInfinite>
+        <!-- Comissões -->
+        <template #c_dueDate-cell="{ row }">
+          <span
+            :title="commissionRow(row).dueDateIsStored === false ? 'Sem vigência gravada; mostrando a data de referência' : undefined"
+            :class="commissionRow(row).dueDateIsStored === false ? 'cursor-help underline decoration-dotted decoration-muted underline-offset-4' : ''"
+          >
+            {{ formatDate(commissionRow(row).dueDate || commissionRow(row).referenceDate) }}
+          </span>
+        </template>
+        <template #c_orderNumber-cell="{ row }">
+          <div class="min-w-0 leading-tight">
+            <p v-if="commissionRow(row).orderNumber" class="font-mono text-sm text-muted">
+              #{{ commissionRow(row).orderNumber }}
+            </p>
+            <!-- Sem OS (lançamento avulso): a descrição é a única identificação da linha. -->
+            <p v-else class="max-w-64 truncate text-sm text-muted" :title="commissionRow(row).description || undefined">
+              {{ commissionRow(row).description || '—' }}
+            </p>
+          </div>
+        </template>
+        <template #c_orderStatus-cell="{ row }">
+          <div class="flex flex-nowrap items-center gap-1 whitespace-nowrap">
+            <UBadge
+              v-if="commissionRow(row).orderStatus"
+              :color="orderStatusColor(commissionRow(row).orderStatus || '')"
+              :leading-icon="orderStatusIcon(commissionRow(row).orderStatus || '')"
+              variant="subtle"
+              :label="orderStatusLabelMap[commissionRow(row).orderStatus || ''] ?? String(commissionRow(row).orderStatus)"
+              size="sm"
+              class="px-2.5 py-1"
+            />
+            <UBadge
+              v-if="commissionRow(row).orderPaymentStatus"
+              :color="paymentStatusColorMap[commissionRow(row).orderPaymentStatus || ''] ?? 'neutral'"
+              :leading-icon="paymentStatusIconMap[commissionRow(row).orderPaymentStatus || ''] ?? 'i-lucide-credit-card'"
+              variant="subtle"
+              :label="paymentStatusLabelMap[commissionRow(row).orderPaymentStatus || ''] ?? String(commissionRow(row).orderPaymentStatus)"
+              size="sm"
+              class="px-2.5 py-1"
+            />
+            <span v-if="!commissionRow(row).orderStatus && !commissionRow(row).orderPaymentStatus" class="text-sm text-muted">—</span>
+          </div>
+        </template>
+        <template #c_amount-cell="{ row }">
+          <span class="font-bold text-success">{{ formatCurrency(commissionRow(row).amount) }}</span>
+        </template>
+        <template #c_status-cell="{ row }">
+          <div class="flex justify-center">
+            <UBadge
+              :color="commissionStatusColorMap[commissionRow(row).status] ?? 'neutral'"
+              :leading-icon="commissionStatusIconMap[commissionRow(row).status] ?? 'i-lucide-circle-dot'"
+              variant="subtle"
+              :label="commissionStatusLabelMap[commissionRow(row).status] ?? String(commissionRow(row).status)"
+              size="sm"
+              class="px-2.5 py-1"
+            />
+          </div>
+        </template>
+
+        <!-- Itens vendidos -->
+        <template #i_orderNumber-cell="{ row }">
+          <div class="leading-tight">
+            <p class="font-mono text-sm text-muted">
+              #{{ itemRow(row).orderNumber }}
+            </p>
+            <p class="text-xs text-muted">
+              {{ formatDate(itemRow(row).date) }}
+            </p>
+          </div>
+        </template>
+        <template #i_itemDescription-cell="{ row }">
+          <div class="min-w-0 space-y-1 leading-tight">
+            <p class="truncate">
+              {{ itemRow(row).itemDescription }}
+            </p>
+            <UBadge
+              v-if="itemRow(row).categoryName"
+              color="neutral"
+              variant="subtle"
+              size="sm"
+              :label="itemRow(row).categoryName"
+              class="max-w-full px-2.5 py-1"
+            />
+          </div>
+        </template>
+        <template #i_totalValue-cell="{ row }">
+          {{ formatCurrency(itemRow(row).totalValue) }}
+        </template>
+        <template #i_totalCost-cell="{ row }">
+          <span class="text-error">{{ formatCurrency(itemRow(row).totalCost) }}</span>
+        </template>
+        <template #i_commissionCost-cell="{ row }">
+          <span class="text-warning">{{ formatCurrency(itemRow(row).commissionCost) }}</span>
+        </template>
+        <template #i_profit-cell="{ row }">
+          <span class="font-bold" :class="itemRow(row).profit >= 0 ? 'text-success' : 'text-error'">
+            {{ formatCurrency(itemRow(row).profit) }}
+          </span>
+        </template>
+      </AppDataTableInfinite>
+    </template>
   </div>
 </template>

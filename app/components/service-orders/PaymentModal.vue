@@ -1,19 +1,9 @@
 <script setup lang="ts">
 import type { ServiceOrder } from '~/types/service-orders'
+import type { BankAccountItem, PaymentMethod, PaymentTerminalItem } from '~/types/financial'
+import { canReceiveRemaining } from '~/utils/service-order-receivable'
 
-type PaymentMethod = 'pix' | 'cash' | 'credit_card' | 'debit_card' | 'bank_slip' | 'transfer' | 'check'
 type PaymentMethodOption = { label: string, value: PaymentMethod, icon: string }
-type BankAccountItem = {
-  id: string
-  account_name: string
-  bank_name: string | null
-  preferred_payment_method: string | null
-}
-type PaymentTerminalItem = {
-  id: string
-  terminal_name: string
-  provider_company: string | null
-}
 type InstallmentStatus = 'paid' | 'pending'
 type PlanRowKind = 'down_payment' | 'installment'
 type PlanRow = {
@@ -37,7 +27,8 @@ const emit = defineEmits<{
   'paid': []
 }>()
 
-type DetailInstallment = { kind: string, amount: number | string | null }
+type DetailInstallment = { kind: string, status: string | null, amount: number | string | null }
+type DetailOrder = { status: string, payment_status: string | null, total_amount: number | string | null }
 
 const toast = useToast()
 const isSaving = ref(false)
@@ -45,6 +36,8 @@ const isLoadingOptions = ref(false)
 const bankAccounts = ref<BankAccountItem[]>([])
 const paymentTerminals = ref<PaymentTerminalItem[]>([])
 const priorDownPaymentsTotal = ref(0)
+// Estado atual vindo do GET /:id; false => a regra do servidor recusaria (sem chamar a API).
+const receivableStateOk = ref(true)
 
 const PAYMENT_METHOD_OPTIONS: PaymentMethodOption[] = [
   { label: 'Pix', value: 'pix', icon: 'i-lucide-qr-code' },
@@ -55,16 +48,16 @@ const PAYMENT_METHOD_OPTIONS: PaymentMethodOption[] = [
   { label: 'Transferência', value: 'transfer', icon: 'i-lucide-arrow-right-left' },
   { label: 'Cheque', value: 'check', icon: 'i-lucide-scroll-text' }
 ]
-const INSTALLMENT_STATUS_OPTIONS = [
+const INSTALLMENT_STATUS_OPTIONS: { label: string, value: InstallmentStatus }[] = [
   { label: 'Pago', value: 'paid' },
   { label: 'Pendente', value: 'pending' }
-] as const
+]
 const INSTALLMENT_COUNT_OPTIONS = Array.from({ length: 12 }, (_, index) => {
   const value = index + 1
   return { label: value === 1 ? '1 parcela' : `${value} parcelas`, value }
 })
 
-const today = () => new Date().toISOString().split('T')[0]
+const today = () => new Date().toISOString().slice(0, 10)
 
 const form = reactive({
   paymentDate: today(),
@@ -75,20 +68,32 @@ const form = reactive({
   // overridden individually afterwards.
   paymentMethod: 'pix' as PaymentMethod,
   bankAccountId: '',
-  paymentTerminalId: '',
-  // One-way choice for this order: release 100% of employee commission now
-  // instead of proportionally to what's received (server/utils/service-order-commissions.ts).
-  releaseCommissionsInFull: false
+  paymentTerminalId: ''
 })
 
-const commissionReleaseModeAlreadyFull = computed(() => props.order?.commission_release_mode === 'full')
+// Commission release mode is an organization setting (Configurações > Empresa);
+// the server applies it, there is no per-order override here.
+const COMMISSION_MODE_LABELS: Record<string, string> = {
+  proportional: 'Conforme o recebimento',
+  full: 'Integral ao gerar o pagamento'
+}
+const orgCommissionReleaseMode = ref<string | null>(null)
+// Mirrors the server rule: an order with released commission keeps its own
+// (fixed) mode; otherwise the organization's mode applies.
+const orderHasReleasedCommission = ref(false)
+const commissionModeLabel = computed(() => {
+  const mode = orderHasReleasedCommission.value
+    ? (props.order?.commission_release_mode ?? null)
+    : (orgCommissionReleaseMode.value ?? props.order?.commission_release_mode ?? null)
+  return mode ? (COMMISSION_MODE_LABELS[mode] ?? null) : null
+})
 
 const rows = ref<PlanRow[]>([])
 
 const orderTotalAmount = computed(() => Number(props.order?.total_amount || 0))
-// Down payments (sinal) received before the order was completed are netted
+// Down payments (adiantamento) received before the order was completed are netted
 // out here. The total can still have changed since then, so this can be
-// zero (sinal already covers everything) or even negative (scope shrank —
+// zero (adiantamento already covers everything) or even negative (scope shrank —
 // handled as its own blocking state, see balanceDueIsNegative).
 const balanceDue = computed(() => Number((orderTotalAmount.value - priorDownPaymentsTotal.value).toFixed(2)))
 const balanceDueIsNegative = computed(() => balanceDue.value < -0.01)
@@ -134,7 +139,7 @@ function rowShowsTerminal(row: PlanRow) {
 function addMonthsToDate(value: string, months: number) {
   const baseDate = new Date(`${value}T00:00:00`)
   baseDate.setMonth(baseDate.getMonth() + months)
-  return baseDate.toISOString().split('T')[0]
+  return baseDate.toISOString().slice(0, 10)
 }
 
 function distributeInstallments(count: number, totalAmount: number, paymentDate: string, firstPaid: boolean) {
@@ -149,8 +154,9 @@ function distributeInstallments(count: number, totalAmount: number, paymentDate:
   }))
   const difference = Number((totalAmount - (baseAmount * count)).toFixed(2))
 
-  if (generated.length > 0) {
-    generated[0].amount = Number((generated[0].amount + difference).toFixed(2))
+  const first = generated[0]
+  if (first) {
+    first.amount = Number((first.amount + difference).toFixed(2))
   }
 
   return generated
@@ -232,7 +238,6 @@ function resetForm() {
   form.paymentMethod = 'pix'
   form.bankAccountId = ''
   form.paymentTerminalId = ''
-  form.releaseCommissionsInFull = false
   rebuildRows()
 }
 
@@ -240,17 +245,42 @@ async function loadPriorDownPayments() {
   if (!props.order) return
 
   try {
-    const res = await $fetch<{ data: { installments: DetailInstallment[] } }>(`/api/service-orders/${props.order.id}`)
-    priorDownPaymentsTotal.value = (res.data.installments || [])
-      .filter(installment => installment.kind === 'down_payment')
-      .reduce((sum, installment) => sum + Number(installment.amount || 0), 0)
+    const res = await $fetch<{ data: { order: DetailOrder, installments: DetailInstallment[], commissions?: unknown[] } }>(`/api/service-orders/${props.order.id}`)
+    orderHasReleasedCommission.value = (res.data.commissions?.length ?? 0) > 0
+    const installments = res.data.installments || []
+    // Mesma soma do servidor (down_payment + extra de qualquer status = valor alocado), em centavos.
+    priorDownPaymentsTotal.value = installments
+      .filter(installment => installment.kind === 'down_payment' || installment.kind === 'extra')
+      .reduce((sum, installment) => sum + Math.round(Number(installment.amount || 0) * 100), 0) / 100
+    // Permissões já foram checadas por quem abriu o modal: aqui só o estado.
+    const o = res.data.order
+    receivableStateOk.value = canReceiveRemaining({
+      canUpdate: true,
+      canReceive: true,
+      status: o.status,
+      paymentStatus: o.payment_status,
+      totalAmount: o.total_amount,
+      installments
+    })
   } catch {
     priorDownPaymentsTotal.value = 0
+    orderHasReleasedCommission.value = false
+    receivableStateOk.value = true
+  }
+}
+
+async function loadOrgCommissionMode() {
+  try {
+    const org = await $fetch<{ commission_release_mode?: string | null }>('/api/organizations')
+    orgCommissionReleaseMode.value = org?.commission_release_mode ?? null
+  } catch {
+    orgCommissionReleaseMode.value = null
   }
 }
 
 async function loadReferenceData() {
   isLoadingOptions.value = true
+  void loadOrgCommissionMode()
   try {
     const [accountsResponse, terminalsResponse] = await Promise.all([
       $fetch<{ items: BankAccountItem[] }>('/api/bank-accounts', {
@@ -287,6 +317,7 @@ watch(() => props.open, async (open) => {
 
   resetForm()
   priorDownPaymentsTotal.value = 0
+  receivableStateOk.value = true
   await Promise.all([loadReferenceData(), loadPriorDownPayments()])
   rebuildRows()
 })
@@ -296,13 +327,29 @@ watch(() => form.hasDownPayment, rebuildRows)
 watch(() => form.downPaymentAmount, rebuildRows)
 watch(() => form.installmentCount, rebuildRows)
 
-watch(() => form.paymentMethod, () => {
+// Changing a default while the plan is still being built reflects on every
+// row right away (rows can still be tweaked individually afterwards).
+function applyDefaultToRows(patch: Partial<Pick<PlanRow, 'paymentMethod' | 'bankAccountId' | 'paymentTerminalId'>>) {
+  for (const row of rows.value) Object.assign(row, patch)
+}
+
+watch(() => form.paymentMethod, (method) => {
   if (!showTerminalField.value)
     form.paymentTerminalId = ''
+  applyDefaultToRows({
+    paymentMethod: method,
+    ...(showTerminalField.value ? {} : { paymentTerminalId: '' })
+  })
+})
+
+watch(() => form.paymentTerminalId, (terminalId) => {
+  applyDefaultToRows({ paymentTerminalId: terminalId })
 })
 
 watch(() => form.bankAccountId, (bankAccountId, previousId) => {
   if (!bankAccountId || bankAccountId === previousId) return
+
+  applyDefaultToRows({ bankAccountId })
 
   const preferredPaymentMethod = normalizePaymentMethod(selectedBankAccount.value?.preferred_payment_method)
   if (preferredPaymentMethod)
@@ -318,6 +365,11 @@ function formatCurrency(value: number | string | null | undefined) {
 
 async function save() {
   if (!props.order || isSaving.value) return
+
+  if (!receivableStateOk.value) {
+    toast.add({ title: 'Esta OS não tem mais saldo a receber por aqui', description: 'Atualize a tela e confira o estado do pagamento.', color: 'warning' })
+    return
+  }
 
   if (balanceDueIsNegative.value) {
     toast.add({ title: 'O adiantamento recebido é maior que o valor final da OS', description: 'Cancele o pagamento registrado e devolva a diferença ao cliente antes de continuar.', color: 'error' })
@@ -342,13 +394,12 @@ async function save() {
   isSaving.value = true
   try {
     const body = balanceDueIsSettled.value
-      ? { releaseCommissionsInFull: form.releaseCommissionsInFull }
+      ? {}
       : {
           paymentMethod: form.paymentMethod,
           paymentDate: form.paymentDate,
           bankAccountId: form.bankAccountId,
           paymentTerminalId: form.paymentTerminalId || null,
-          releaseCommissionsInFull: form.releaseCommissionsInFull,
           installments: rows.value.map(row => ({
             kind: row.kind,
             amount: Number(row.amount || 0),
@@ -416,7 +467,7 @@ async function save() {
               </div>
               <div class="rounded-xl border border-default bg-default px-3 py-2">
                 <p class="text-[11px] uppercase tracking-wide text-muted">
-                  {{ priorDownPaymentsTotal > 0 ? 'Saldo a receber' : 'Condição' }}
+                  {{ priorDownPaymentsTotal > 0 ? 'Restante a receber' : 'Condição' }}
                 </p>
                 <p class="mt-1 font-medium text-highlighted">
                   {{ priorDownPaymentsTotal > 0 ? formatCurrency(balanceDue) : conditionLabel }}
@@ -424,6 +475,10 @@ async function save() {
               </div>
             </div>
           </div>
+        </div>
+
+        <div v-if="!receivableStateOk && !balanceDueIsNegative" class="rounded-xl border border-warning/30 bg-warning/5 p-4 text-sm text-warning">
+          Esta OS não tem saldo a receber por aqui (já quitada, com plano de parcelas ou fora do estado de recebimento). Feche e atualize a tela.
         </div>
 
         <div v-if="balanceDueIsNegative" class="rounded-xl border border-error/30 bg-error/5 p-4 text-sm text-error">
@@ -436,28 +491,14 @@ async function save() {
         </div>
 
         <template v-else>
-          <div v-if="commissionReleaseModeAlreadyFull" class="rounded-xl border border-default bg-default p-4 text-sm text-muted">
+          <div v-if="commissionModeLabel" class="rounded-xl border border-default bg-default p-4 text-sm text-muted">
             <div class="flex items-center gap-2">
               <UIcon name="i-lucide-badge-percent" class="size-4 text-primary" />
-              A comissão desta OS já foi liberada integralmente — nenhuma pergunta adicional é necessária.
+              Comissão: {{ commissionModeLabel }}
             </div>
           </div>
 
-          <div v-else class="rounded-xl border border-default p-4">
-            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <p class="text-sm font-medium text-highlighted">
-                  Liberar 100% da comissão agora
-                </p>
-                <p class="text-xs text-muted">
-                  Em vez de liberar a comissão proporcionalmente conforme o cliente paga, libera o valor total já ao confirmar este plano de pagamento. Essa escolha vale para esta OS e não pode ser desfeita pela tela.
-                </p>
-              </div>
-              <USwitch v-model="form.releaseCommissionsInFull" label="Liberar 100% da comissão" />
-            </div>
-          </div>
-
-          <div v-if="balanceDueIsSettled" class="rounded-xl border border-success/30 bg-success/5 p-4 text-sm text-success">
+          <div v-if="balanceDueIsSettled && receivableStateOk" class="rounded-xl border border-success/30 bg-success/5 p-4 text-sm text-success">
             O adiantamento já recebido cobre o valor total da OS. Confirme para concluir o pagamento — nenhum valor adicional será cobrado.
           </div>
 
@@ -467,175 +508,175 @@ async function save() {
               Carregando contas e maquininhas...
             </div>
 
-          <div class="rounded-xl border border-default p-4 space-y-4">
-            <p class="text-sm font-medium text-highlighted">
-              Valores padrão das linhas
-            </p>
-            <p class="text-xs text-muted">
-              Usados ao gerar a entrada e as parcelas — cada linha pode ser ajustada individualmente depois.
-            </p>
-
-            <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <UFormField label="Conta bancária" required>
-                <USelectMenu
-                  v-model="form.bankAccountId"
-                  :items="bankAccountOptions"
-                  value-key="value"
-                  placeholder="Selecione a conta bancária"
-                  class="w-full"
-                />
-              </UFormField>
-
-              <UFormField label="Data do pagamento" required>
-                <UiDatePicker v-model="form.paymentDate" class="w-full" />
-              </UFormField>
-            </div>
-
-            <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <UFormField label="Forma de pagamento" required>
-                <USelectMenu
-                  v-model="form.paymentMethod"
-                  :items="PAYMENT_METHOD_OPTIONS"
-                  value-key="value"
-                  label-key="label"
-                  class="w-full"
-                />
-              </UFormField>
-
-              <UFormField v-if="showTerminalField" label="Maquininha">
-                <USelectMenu
-                  v-model="form.paymentTerminalId"
-                  :items="paymentTerminalOptions"
-                  value-key="value"
-                  placeholder="Selecionar maquininha"
-                  class="w-full"
-                />
-              </UFormField>
-            </div>
-          </div>
-
-          <div class="rounded-xl border border-default p-4 space-y-4">
-            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <p class="text-sm font-medium text-highlighted">
-                  Entrada
-                </p>
-                <p class="text-xs text-muted">
-                  Valor recebido agora, antes de parcelar o restante.
-                </p>
-              </div>
-              <USwitch v-model="form.hasDownPayment" label="Receber entrada" />
-            </div>
-
-            <UFormField v-if="form.hasDownPayment" label="Valor da entrada" required>
-              <UiCurrencyInput v-model="form.downPaymentAmount" class="w-full" />
-            </UFormField>
-          </div>
-
-          <div v-if="remainingAmount > 0" class="rounded-xl border border-default p-4 space-y-4">
-            <div>
+            <div class="rounded-xl border border-default p-4 space-y-4">
               <p class="text-sm font-medium text-highlighted">
-                Parcelamento do restante
+                Valores padrão das linhas
               </p>
               <p class="text-xs text-muted">
-                {{ formatCurrency(remainingAmount) }} a dividir.
+                Usados ao gerar a entrada e as parcelas — cada linha pode ser ajustada individualmente depois.
               </p>
-            </div>
 
-            <UFormField label="Número de parcelas" required>
-              <USelectMenu
-                v-model="form.installmentCount"
-                :items="INSTALLMENT_COUNT_OPTIONS"
-                value-key="value"
-                class="w-full max-w-xs"
-              />
-            </UFormField>
-          </div>
+              <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <UFormField label="Conta bancária" required>
+                  <USelectMenu
+                    v-model="form.bankAccountId"
+                    :items="bankAccountOptions"
+                    value-key="value"
+                    placeholder="Selecione a conta bancária"
+                    class="w-full"
+                  />
+                </UFormField>
 
-          <div class="rounded-xl border border-default p-4 space-y-4">
-            <div
-              class="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3 py-2 text-sm"
-              :class="rowsMatch ? 'border-success/30 bg-success/5' : 'border-error/30 bg-error/5'"
-            >
-              <div class="flex flex-wrap items-center gap-4">
-                <span class="text-muted">Saldo a receber: <strong class="text-highlighted">{{ formatCurrency(balanceDue) }}</strong></span>
-                <span class="text-muted">Total das linhas: <strong :class="rowsMatch ? 'text-success' : 'text-error'">{{ formatCurrency(rowsTotal) }}</strong></span>
-                <span class="text-muted">Pago agora: <strong class="text-highlighted">{{ paidRowsCount }}</strong></span>
+                <UFormField label="Data do pagamento" required>
+                  <UiDatePicker v-model="form.paymentDate" class="w-full" />
+                </UFormField>
               </div>
-              <UIcon
-                :name="rowsMatch ? 'i-lucide-circle-check-big' : 'i-lucide-circle-alert'"
-                class="size-4 shrink-0"
-                :class="rowsMatch ? 'text-success' : 'text-error'"
-              />
+
+              <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <UFormField label="Forma de pagamento" required>
+                  <USelectMenu
+                    v-model="form.paymentMethod"
+                    :items="PAYMENT_METHOD_OPTIONS"
+                    value-key="value"
+                    label-key="label"
+                    class="w-full"
+                  />
+                </UFormField>
+
+                <UFormField v-if="showTerminalField" label="Maquininha">
+                  <USelectMenu
+                    v-model="form.paymentTerminalId"
+                    :items="paymentTerminalOptions"
+                    value-key="value"
+                    placeholder="Selecionar maquininha"
+                    class="w-full"
+                  />
+                </UFormField>
+              </div>
             </div>
 
-            <div class="space-y-2">
-              <p class="text-xs font-medium uppercase tracking-wide text-muted">
-                Linhas do plano de pagamento
-              </p>
-              <div class="overflow-hidden rounded-xl border border-default">
-                <div
-                  v-for="row in rows"
-                  :key="`${row.kind}-${row.number}`"
-                  class="space-y-2 border-b border-default p-3 last:border-b-0"
-                >
-                  <div class="grid grid-cols-1 gap-2 md:grid-cols-[110px_minmax(0,1fr)_minmax(0,1fr)_140px]">
-                    <div class="flex items-center gap-2 text-sm font-medium text-highlighted">
-                      <UIcon :name="row.kind === 'down_payment' ? 'i-lucide-hand-coins' : 'i-lucide-hash'" class="size-4 text-primary" />
-                      {{ row.kind === 'down_payment' ? 'Entrada' : `${row.number}ª parcela` }}
-                    </div>
-
-                    <UiCurrencyInput v-model="row.amount" class="w-full" />
-
-                    <UiDatePicker v-model="row.due_date" class="w-full" />
-
-                    <USelectMenu
-                      v-if="row.kind === 'installment'"
-                      v-model="row.status"
-                      :items="INSTALLMENT_STATUS_OPTIONS"
-                      value-key="value"
-                      class="w-full"
-                    />
-                  </div>
-
-                  <div class="grid grid-cols-1 gap-2 md:grid-cols-3">
-                    <USelectMenu
-                      v-model="row.paymentMethod"
-                      :items="PAYMENT_METHOD_OPTIONS"
-                      value-key="value"
-                      label-key="label"
-                      class="w-full"
-                    />
-                    <USelectMenu
-                      v-model="row.bankAccountId"
-                      :items="bankAccountOptions"
-                      value-key="value"
-                      placeholder="Conta bancária"
-                      class="w-full"
-                    />
-                    <USelectMenu
-                      v-if="rowShowsTerminal(row)"
-                      v-model="row.paymentTerminalId"
-                      :items="paymentTerminalOptions"
-                      value-key="value"
-                      placeholder="Maquininha"
-                      class="w-full"
-                    />
-                  </div>
+            <div class="rounded-xl border border-default p-4 space-y-4">
+              <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p class="text-sm font-medium text-highlighted">
+                    Entrada
+                  </p>
+                  <p class="text-xs text-muted">
+                    Valor recebido agora, antes de parcelar o restante.
+                  </p>
                 </div>
-                <p v-if="rows.length === 0" class="p-4 text-sm text-muted">
-                  Defina uma entrada ou um número de parcelas para montar o plano de pagamento.
+                <USwitch v-model="form.hasDownPayment" label="Receber entrada" />
+              </div>
+
+              <UFormField v-if="form.hasDownPayment" label="Valor da entrada" required>
+                <UiCurrencyInput v-model="form.downPaymentAmount" class="w-full" />
+              </UFormField>
+            </div>
+
+            <div v-if="remainingAmount > 0" class="rounded-xl border border-default p-4 space-y-4">
+              <div>
+                <p class="text-sm font-medium text-highlighted">
+                  Parcelamento do restante
+                </p>
+                <p class="text-xs text-muted">
+                  {{ formatCurrency(remainingAmount) }} a dividir.
                 </p>
               </div>
+
+              <UFormField label="Número de parcelas" required>
+                <USelectMenu
+                  v-model="form.installmentCount"
+                  :items="INSTALLMENT_COUNT_OPTIONS"
+                  value-key="value"
+                  class="w-full max-w-xs"
+                />
+              </UFormField>
             </div>
-          </div>
+
+            <div class="rounded-xl border border-default p-4 space-y-4">
+              <div
+                class="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3 py-2 text-sm"
+                :class="rowsMatch ? 'border-success/30 bg-success/5' : 'border-error/30 bg-error/5'"
+              >
+                <div class="flex flex-wrap items-center gap-4">
+                  <span class="text-muted">Restante a receber: <strong class="text-highlighted">{{ formatCurrency(balanceDue) }}</strong></span>
+                  <span class="text-muted">Total das linhas: <strong :class="rowsMatch ? 'text-success' : 'text-error'">{{ formatCurrency(rowsTotal) }}</strong></span>
+                  <span class="text-muted">Pago agora: <strong class="text-highlighted">{{ paidRowsCount }}</strong></span>
+                </div>
+                <UIcon
+                  :name="rowsMatch ? 'i-lucide-circle-check-big' : 'i-lucide-circle-alert'"
+                  class="size-4 shrink-0"
+                  :class="rowsMatch ? 'text-success' : 'text-error'"
+                />
+              </div>
+
+              <div class="space-y-2">
+                <p class="text-xs font-medium uppercase tracking-wide text-muted">
+                  Linhas do plano de pagamento
+                </p>
+                <div class="overflow-hidden rounded-xl border border-default">
+                  <div
+                    v-for="row in rows"
+                    :key="`${row.kind}-${row.number}`"
+                    class="space-y-2 border-b border-default p-3 last:border-b-0"
+                  >
+                    <div class="grid grid-cols-1 gap-2 md:grid-cols-[110px_minmax(0,1fr)_minmax(0,1fr)_140px]">
+                      <div class="flex items-center gap-2 text-sm font-medium text-highlighted">
+                        <UIcon :name="row.kind === 'down_payment' ? 'i-lucide-hand-coins' : 'i-lucide-hash'" class="size-4 text-primary" />
+                        {{ row.kind === 'down_payment' ? 'Entrada' : `${row.number}ª parcela` }}
+                      </div>
+
+                      <UiCurrencyInput v-model="row.amount" class="w-full" />
+
+                      <UiDatePicker v-model="row.due_date" class="w-full" />
+
+                      <USelectMenu
+                        v-if="row.kind === 'installment'"
+                        v-model="row.status"
+                        :items="INSTALLMENT_STATUS_OPTIONS"
+                        value-key="value"
+                        class="w-full"
+                      />
+                    </div>
+
+                    <div class="grid grid-cols-1 gap-2 md:grid-cols-3">
+                      <USelectMenu
+                        v-model="row.paymentMethod"
+                        :items="PAYMENT_METHOD_OPTIONS"
+                        value-key="value"
+                        label-key="label"
+                        class="w-full"
+                      />
+                      <USelectMenu
+                        v-model="row.bankAccountId"
+                        :items="bankAccountOptions"
+                        value-key="value"
+                        placeholder="Conta bancária"
+                        class="w-full"
+                      />
+                      <USelectMenu
+                        v-if="rowShowsTerminal(row)"
+                        v-model="row.paymentTerminalId"
+                        :items="paymentTerminalOptions"
+                        value-key="value"
+                        placeholder="Maquininha"
+                        class="w-full"
+                      />
+                    </div>
+                  </div>
+                  <p v-if="rows.length === 0" class="p-4 text-sm text-muted">
+                    Defina uma entrada ou um número de parcelas para montar o plano de pagamento.
+                  </p>
+                </div>
+              </div>
+            </div>
           </template>
         </template>
       </div>
     </template>
 
     <template #footer>
-      <div class="flex justify-end gap-2">
+      <div class="flex justify-between gap-2">
         <UButton
           label="Cancelar"
           color="neutral"
@@ -647,7 +688,7 @@ async function save() {
           :label="balanceDueIsSettled ? 'Confirmar' : 'Registrar pagamento'"
           color="success"
           :loading="isSaving"
-          :disabled="isSaving || isLoadingOptions || balanceDueIsNegative"
+          :disabled="isSaving || isLoadingOptions || balanceDueIsNegative || !receivableStateOk"
           @click="save"
         />
       </div>

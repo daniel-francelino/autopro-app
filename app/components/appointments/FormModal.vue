@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Appointment } from '~/types/appointments'
+import { ActionCode } from '~/constants/action-codes'
 
 const props = defineProps<{
   open: boolean
@@ -50,6 +51,9 @@ async function loadOptions() {
 // ─── Form ─────────────────────────────────────────────────────────────────────
 const NO_PRIORITY = 'none'
 const isEditing = computed(() => props.appointment !== null)
+const workshop = useWorkshopPermissions()
+const canUpdate = computed(() => workshop.can(ActionCode.APPOINTMENTS_UPDATE))
+const canDelete = computed(() => workshop.can(ActionCode.APPOINTMENTS_DELETE))
 const title = computed(() => isEditing.value ? 'Editar agendamento' : 'Novo agendamento')
 
 const statusFormOptions = [
@@ -143,11 +147,26 @@ watch(
 
 async function save() {
   if (isSaving.value) return
-  if (!form.client_id) { toast.add({ title: 'Cliente obrigatório', color: 'warning' }); return }
-  if (!form.vehicle_id) { toast.add({ title: 'Veículo obrigatório', color: 'warning' }); return }
-  if (!form.appointment_date) { toast.add({ title: 'Data obrigatória', color: 'warning' }); return }
-  if (!form.time) { toast.add({ title: 'Horário obrigatório', color: 'warning' }); return }
-  if (!form.service_type) { toast.add({ title: 'Tipo de serviço obrigatório', color: 'warning' }); return }
+  if (!form.client_id) {
+    toast.add({ title: 'Cliente obrigatório', color: 'warning' })
+    return
+  }
+  if (!form.vehicle_id) {
+    toast.add({ title: 'Veículo obrigatório', color: 'warning' })
+    return
+  }
+  if (!form.appointment_date) {
+    toast.add({ title: 'Data obrigatória', color: 'warning' })
+    return
+  }
+  if (!form.time) {
+    toast.add({ title: 'Horário obrigatório', color: 'warning' })
+    return
+  }
+  if (!form.service_type) {
+    toast.add({ title: 'Tipo de serviço obrigatório', color: 'warning' })
+    return
+  }
 
   isSaving.value = true
   try {
@@ -300,15 +319,7 @@ async function remove() {
 
     <template #footer>
       <div class="flex items-center justify-between gap-2">
-        <UButton
-          v-if="isEditing"
-          label="Excluir"
-          color="error"
-          variant="ghost"
-          :loading="isDeleting"
-          @click="remove"
-        />
-        <div class="ml-auto flex gap-2">
+        <div class="flex gap-2">
           <UButton
             label="Cancelar"
             color="neutral"
@@ -316,13 +327,22 @@ async function remove() {
             @click="emit('update:open', false)"
           />
           <UButton
-            label="Salvar"
-            color="neutral"
-            :loading="isSaving"
-            :disabled="isSaving"
-            @click="save"
+            v-if="isEditing && canDelete"
+            label="Excluir"
+            color="error"
+            variant="ghost"
+            :loading="isDeleting"
+            @click="remove"
           />
         </div>
+        <UButton
+          v-if="!isEditing || canUpdate"
+          label="Salvar"
+          color="neutral"
+          :loading="isSaving"
+          :disabled="isSaving"
+          @click="save"
+        />
       </div>
     </template>
   </UModal>

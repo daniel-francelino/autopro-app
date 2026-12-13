@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { formatCurrency } from '~/utils/service-orders'
+import type { CommissionLineCalc } from '~/utils/commission-calc'
 
 export type CommissionBreakdownLine = {
   label: string
   sublabel?: string | null
   amount: number
+  /** Passo a passo do cálculo — usado só na exportação em PDF; o popover não o exibe. */
+  calc?: CommissionLineCalc
 }
 
 defineProps<{

@@ -1,0 +1,9 @@
+-- =============================================================================
+-- ROLLBACK (manual) de 20240101000119_report_customers_client_history
+-- NAO fica em supabase/migrations: nunca roda automaticamente.
+-- Volta a funcao report_customers para a definicao da migration 118 (sem lastVisitAll/firstOrderDate).
+-- ATENCAO: o endpoint /api/reports/customers usa esses campos para inatividade e "cliente novo";
+-- sem eles esses indicadores ficam vazios (sem erro).
+-- Execucao: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/20240101000118_create_report_customers_rpc.sql
+-- (a 118 usa CREATE OR REPLACE e reaplica os GRANTs; nenhuma tabela/dado e alterado)
+-- =============================================================================

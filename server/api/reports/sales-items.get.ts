@@ -1,30 +1,25 @@
 import { defineEventHandler, getQuery } from 'h3'
 import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
+import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
 import type { SupabaseClientLike } from '../../utils/supabase-pagination'
-import { parseDateRange, toNumber, roundMoney, paginate, sortFactor, normalizeReportStatus, formatStatusLabel, normalizeId } from '../../utils/report-helpers'
+import { assertValidDateRange, toNumber, roundMoney, paginate, sortFactor, normalizeReportStatus, formatStatusLabel, normalizeId } from '../../utils/report-helpers'
 import { enforceReportAccess } from '../../utils/license'
+import { normalizeSalesItemsScope, salesItemsBaseDay, isSalesItemsCompletedStatus, isSalesItemsExcludedStatus, allocateOrderTotalAcrossItems, SALES_ITEMS_CUSTOM_STATUSES } from '../../utils/sales-items-scope'
+import type { ClientNameRecord, EmployeeNameRecord, SalesItemsOrderRecord } from '../../types/reports'
 import {
   normalizeNumber,
-  isCommissionRecord,
+  isActiveCommissionRecord,
+  buildCommissionRecordTotalsByOrder,
+  reconcileItemCommissionsToRecords,
   buildCommissionTotalsByOrderEmployeeMap,
   buildOrdersWithPersistedCommissionSet,
   getResponsibles,
   getItemResponsiblesFromCommissions,
   computeOrderItemCommissionMap
 } from '../../utils/sales-item-commissions'
-
-interface ClientRecord {
-  id: string
-  name?: string | null
-}
-
-interface EmployeeRecord {
-  id: string
-  name?: string | null
-}
 
 interface ProductRecord {
   id: string
@@ -38,49 +33,13 @@ interface CategoryRecord {
   name?: string | null
 }
 
-interface CommissionRecord {
-  employee_id?: string | null
-  amount?: number | string | null
-}
-
-interface ServiceOrderItem {
-  product_id?: string | null
-  category_id?: string | null
-  description?: string | null
-  name?: string | null
-  quantity?: number | string | null
-  cost_amount?: number | string | null
-  total_amount?: number | string | null
-  unit_price?: number | string | null
-  commission_total?: number | string | null
-  commissions?: CommissionRecord[] | null
-}
-
-interface ResponsibleEmployee {
-  employee_id?: string | null
-}
-
-interface ServiceOrderRecord {
-  id?: string | null
-  number?: string | number | null
-  client_id?: string | null
-  employee_responsible_id?: string | null
-  responsible_employees?: ResponsibleEmployee[] | null
-  status?: string | null
-  payment_status?: string | null
-  payment_method?: string | null
-  entry_date?: string | null
-  discount?: number | string | null
-  total_taxes_amount?: number | string | null
-  items?: ServiceOrderItem[] | null
-}
-
 interface EmployeeFinancialRecord {
   id: string
   employee_id?: string | null
   service_order_id?: string | null
   record_type?: string | null
   amount?: number | string | null
+  status?: string | null
 }
 
 interface ExpandedItemRow {
@@ -208,6 +167,7 @@ function mergeFilterLists(...values: unknown[]): string[] {
 
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
+  await requireOrgPermission(authUser.id, 'reports.sales', event)
   const supabase = getSupabaseAdminClient()
   const reportSupabase = supabase as unknown as SupabaseClientLike
   const organizationId = await resolveOrganizationId(event, authUser.id)
@@ -215,12 +175,16 @@ export default defineEventHandler(async (event) => {
 
   const query = getQuery(event)
 
+  assertValidDateRange(query.dateFrom, query.dateTo)
   const dateFrom = parseDateStart(query.dateFrom as string)
   const dateTo = parseDateEnd(query.dateTo as string)
   const clientIds = mergeFilterLists(query.clientIds, query.clientId)
   const orderIds = mergeFilterLists(query.orderIds, query.orderId)
   const responsibleIds = mergeFilterLists(query.responsibleIds, query.responsibleId)
-  const statusFilters = mergeFilterLists(query.statusFilters, query.status)
+  const scope = normalizeSalesItemsScope(query.scope)
+  const isCustomScope = scope === 'custom'
+  // completed: status fixo (finalizadas); statusFilters/status antigos são ignorados. custom: status livre.
+  const statusFilters = isCustomScope ? mergeFilterLists(query.statusFilters, query.status) : []
   const paymentStatusFilters = mergeFilterLists(query.paymentStatusFilters)
   const paymentMethodFilters = mergeFilterLists(query.paymentMethodFilters, query.paymentMethods, query.formasPagamento)
   const categoryIds = mergeFilterLists(query.categoryIds, query.categoryId)
@@ -247,19 +211,19 @@ export default defineEventHandler(async (event) => {
   const costSourcesSet = new Set(costSources.filter(value => value === 'item' || value === 'product' || value === 'none'))
 
   const [orders, clients, employees, products, categories, employeeFinancialRecords] = await Promise.all([
-    fetchAllOrganizationRows<ServiceOrderRecord>(reportSupabase, {
+    fetchAllOrganizationRows<SalesItemsOrderRecord>(reportSupabase, {
       table: 'service_orders',
       organizationId,
       nullColumns: ['deleted_at'],
       order: { column: 'entry_date' }
     }),
-    fetchAllOrganizationRows<ClientRecord>(reportSupabase, {
+    fetchAllOrganizationRows<ClientNameRecord>(reportSupabase, {
       table: 'clients',
       organizationId,
       columns: 'id, name',
       nullColumns: ['deleted_at']
     }),
-    fetchAllOrganizationRows<EmployeeRecord>(reportSupabase, {
+    fetchAllOrganizationRows<EmployeeNameRecord>(reportSupabase, {
       table: 'employees',
       organizationId,
       columns: 'id, name',
@@ -280,21 +244,24 @@ export default defineEventHandler(async (event) => {
     fetchAllOrganizationRows<EmployeeFinancialRecord>(reportSupabase, {
       table: 'employee_financial_records',
       organizationId,
-      columns: 'id, employee_id, service_order_id, record_type, amount',
+      columns: 'id, employee_id, service_order_id, record_type, amount, status',
       nullColumns: ['deleted_at'],
       order: { column: 'reference_date' }
     })
   ])
 
-  const clientsMap = new Map<string, ClientRecord>(clients.map(client => [String(client.id), client]))
-  const employeesMap = new Map<string, EmployeeRecord>(employees.map(employee => [String(employee.id), employee]))
+  const clientsMap = new Map<string, ClientNameRecord>(clients.map(client => [String(client.id), client]))
+  const employeesMap = new Map<string, EmployeeNameRecord>(employees.map(employee => [String(employee.id), employee]))
   const productsMap = new Map<string, ProductRecord>(products.map(product => [String(product.id), product]))
   const categoriesMap = new Map<string, CategoryRecord>(categories.map(category => [String(category.id), category]))
-  const commissionRecords = employeeFinancialRecords.filter(record => isCommissionRecord(record.record_type) && normalizeNumber(record.amount) > 0)
+  const commissionRecords = employeeFinancialRecords.filter(record => isActiveCommissionRecord(record))
+  const commissionRecordTotalsByOrder = buildCommissionRecordTotalsByOrder(commissionRecords)
   const commissionTotalsByOrderEmployee = buildCommissionTotalsByOrderEmployeeMap(commissionRecords)
   const ordersWithPersistedCommission = buildOrdersWithPersistedCommissionSet(commissionRecords)
 
   let filteredOrders = orders.filter((order) => {
+    if (!isCustomScope && !isSalesItemsCompletedStatus(order?.status)) return false
+    if (isSalesItemsExcludedStatus(order?.status)) return false
     if (statusFiltersSet.size > 0 && !statusFiltersSet.has(String(order?.status || ''))) return false
     if (paymentStatusFiltersSet.size > 0 && !paymentStatusFiltersSet.has(normalizeReportStatus(order?.payment_status))) return false
     if (paymentMethodFiltersSet.size > 0 && !paymentMethodFiltersSet.has(String(order?.payment_method || 'no_payment'))) return false
@@ -313,7 +280,8 @@ export default defineEventHandler(async (event) => {
       if (!orderCandidates.some(candidate => orderIdsSet.has(candidate))) return false
     }
 
-    const entryDate = order?.entry_date ? new Date(`${order.entry_date}T00:00:00`) : null
+    const baseDay = salesItemsBaseDay(order, scope)
+    const entryDate = baseDay ? new Date(`${baseDay}T00:00:00`) : null
     if ((dateFrom || dateTo) && (!entryDate || Number.isNaN(entryDate.getTime()))) return false
     if (dateFrom && entryDate && entryDate < dateFrom) return false
     if (dateTo && entryDate && entryDate > dateTo) return false
@@ -347,7 +315,7 @@ export default defineEventHandler(async (event) => {
     const status = String(order?.status || '')
     const paymentStatus = normalizeReportStatus(order?.payment_status)
     const paymentMethod = String(order?.payment_method || 'no_payment')
-    const date = String(order?.entry_date || '')
+    const date = String(salesItemsBaseDay(order, scope) || '')
     const responsibles = getResponsibles(order, employeesMap)
 
     const normalizedItems = items.map((item, index) => {
@@ -380,6 +348,11 @@ export default defineEventHandler(async (event) => {
         costSource
       }
     })
+
+    // Valor líquido por item: rateia o total da OS (igual à Visão Geral) entre os itens. A comissão continua
+    // calculada sobre o valor bruto do item (totalValue), sem mudança de regra.
+    const netValues = allocateOrderTotalAcrossItems(normalizedItems.map(item => item.totalValue), order?.total_amount)
+    const netValueByKey = new Map(normalizedItems.map((item, index) => [item.key, roundMoney(netValues[index] ?? item.totalValue)]))
 
     const hasPersistedCommissionRecords = ordersWithPersistedCommission.has(orderId)
     const hasStoredCommissions = normalizedItems.length > 0
@@ -421,6 +394,9 @@ export default defineEventHandler(async (event) => {
       })
     }
 
+    // A comissão de cada OS fecha com o que foi lançado (mesma base do relatório de Comissões).
+    commissionByItemKey = reconcileItemCommissionsToRecords(commissionByItemKey, normalizedItems, commissionRecordTotalsByOrder.get(orderId), responsibleIdsSet)
+
     for (const item of normalizedItems) {
       if (categoryIdsSet.size > 0 && !item.categoryId) continue
       if (categoryIdsSet.size > 0 && item.categoryId && !categoryIdsSet.has(item.categoryId)) continue
@@ -438,7 +414,7 @@ export default defineEventHandler(async (event) => {
 
       const commissionCost = roundMoney(normalizeNumber(commissionByItemKey.get(item.key)))
       const totalCost = item.totalCost
-      const totalValue = item.totalValue
+      const totalValue = netValueByKey.get(item.key) ?? item.totalValue
       const totalCostWithCommission = roundMoney(totalCost + commissionCost)
       const profit = roundMoney(totalValue - totalCostWithCommission)
       const responsible = itemResponsibles.length > 0
@@ -628,15 +604,23 @@ export default defineEventHandler(async (event) => {
           availableClients: clients
             .map(client => ({ value: client.id, label: client.name || 'Cliente sem nome' }))
             .sort((clientA, clientB) => clientA.label.localeCompare(clientB.label, 'pt-BR', { sensitivity: 'base' })),
+          // O número já pode vir com o prefixo ("OS4986"): não repetir. Ordem numérica ("OS99" antes de "OS100").
           availableOrders: filteredOrders
-            .map(order => ({ value: String(order.id || ''), label: `OS ${order.number || '-'}` }))
-            .sort((orderA, orderB) => orderA.label.localeCompare(orderB.label, 'pt-BR', { sensitivity: 'base' })),
+            .map((order) => {
+              const number = String(order.number || '-')
+              const clientId = order.client_id ? String(order.client_id) : ''
+              return {
+                value: String(order.id || ''),
+                label: /^os/i.test(number) ? number : `OS ${number}`,
+                description: clientId ? clientsMap.get(clientId)?.name || '' : ''
+              }
+            })
+            .sort((orderA, orderB) => orderA.label.localeCompare(orderB.label, 'pt-BR', { sensitivity: 'base', numeric: true })),
           availableResponsibles: employees
             .map(employee => ({ value: employee.id, label: employee.name || 'Sem nome' }))
             .sort((employeeA, employeeB) => employeeA.label.localeCompare(employeeB.label, 'pt-BR', { sensitivity: 'base' })),
-          availableStatuses: Array.from(new Set(orders.map(order => String(order?.status || '')).filter(Boolean)))
-            .sort((statusA, statusB) => statusA.localeCompare(statusB, 'pt-BR', { sensitivity: 'base' }))
-            .map(status => ({ value: status, label: formatStatusLabel(status) })),
+          // Lista fixa (todos os status de OS exceto orçamento), não só os que aparecem nos dados.
+          availableStatuses: SALES_ITEMS_CUSTOM_STATUSES.map(status => ({ value: status, label: formatStatusLabel(status) })),
           availableCategories: categories
             .map(category => ({ value: category.id, label: category.name || 'Sem categoria' }))
             .sort((categoryA, categoryB) => categoryA.label.localeCompare(categoryB.label, 'pt-BR', { sensitivity: 'base' }))
@@ -653,7 +637,8 @@ export default defineEventHandler(async (event) => {
           items: paginatedItems,
           pagination,
           sort: { sortBy, sortOrder },
-          viewMode
+          viewMode,
+          scope
         }
       }
     }

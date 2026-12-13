@@ -1,9 +1,12 @@
 import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
+import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
+import { recordAudit } from '../../utils/audit/record'
 
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
+  await requireOrgPermission(authUser.id, 'bank_accounts.update', event)
   const supabase = getSupabaseAdminClient()
 
   const organizationId = await resolveOrganizationId(event, authUser.id)
@@ -12,7 +15,7 @@ export default defineEventHandler(async (event) => {
   if (!id) throw createError({ statusCode: 400, statusMessage: 'ID obrigatório' })
 
   const { data: existing } = await supabase
-    .from('bank_accounts').select('id').eq('id', id).eq('organization_id', organizationId).is('deleted_at', null).maybeSingle()
+    .from('bank_accounts').select('*').eq('id', id).eq('organization_id', organizationId).is('deleted_at', null).maybeSingle()
 
   if (!existing) throw createError({ statusCode: 404, statusMessage: 'Registro não encontrado' })
 
@@ -48,11 +51,14 @@ export default defineEventHandler(async (event) => {
       updated_by: authUser.email
     })
     .eq('id', id)
+    .eq('organization_id', organizationId)
     .select()
     .single()
 
   if (error)
     throw createError({ statusCode: 500, statusMessage: error.message })
+
+  recordAudit(event, { before: existing, after: item })
 
   return { item }
 })

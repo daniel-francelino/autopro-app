@@ -1,88 +1,16 @@
 <script setup lang="ts">
-import type { TagFilterOption } from '~/components/ui/TagFilter.vue'
-
 const props = withDefaults(
   defineProps<{
     dateLabel?: string
-    orderStatusLabel?: string
-    paymentStatusLabel?: string
   }>(),
   {
-    dateLabel: 'Período',
-    orderStatusLabel: 'Status da OS',
-    paymentStatusLabel: 'Pagamento'
+    dateLabel: 'Período'
   }
 )
 
 const dateFrom = defineModel<string>('dateFrom')
 const dateTo = defineModel<string>('dateTo')
-const orderStatusFilters = defineModel<string[]>('orderStatusFilters', {
-  default: () => []
-})
-const paymentStatusFilters = defineModel<string[]>('paymentStatusFilters', {
-  default: () => []
-})
-
-const orderStatusOptions: TagFilterOption[] = [
-  {
-    value: 'open',
-    label: 'Aberta',
-    color: 'info',
-    icon: 'i-lucide-circle-dot'
-  },
-  {
-    value: 'in_progress',
-    label: 'Em andamento',
-    color: 'warning',
-    icon: 'i-lucide-wrench'
-  },
-  {
-    value: 'waiting_for_part',
-    label: 'Aguard. peça',
-    color: 'warning',
-    icon: 'i-lucide-package-search'
-  },
-  {
-    value: 'completed',
-    label: 'Concluída',
-    color: 'success',
-    icon: 'i-lucide-check-circle-2'
-  },
-  {
-    value: 'invoiced',
-    label: 'Faturada',
-    color: 'primary',
-    icon: 'i-lucide-file-check-2'
-  },
-  {
-    value: 'delivered',
-    label: 'Entregue',
-    color: 'success',
-    icon: 'i-lucide-truck'
-  },
-  {
-    value: 'estimate',
-    label: 'Orçamento',
-    color: 'neutral',
-    icon: 'i-lucide-file-text'
-  }
-]
-
-const paymentStatusOptions: TagFilterOption[] = [
-  {
-    value: 'pending',
-    label: 'Pendente',
-    color: 'warning',
-    icon: 'i-lucide-clock'
-  },
-  {
-    value: 'paid',
-    label: 'Pago',
-    color: 'success',
-    icon: 'i-lucide-circle-check'
-  },
-  { value: 'partial', label: 'Parcial', color: 'info', icon: 'i-lucide-split' }
-]
+const searchTerm = defineModel<string>('searchTerm', { default: '' })
 </script>
 
 <template>
@@ -97,28 +25,29 @@ const paymentStatusOptions: TagFilterOption[] = [
         v-model:to="dateTo"
         :label="props.dateLabel"
       />
-      <div />
       <div>
         <p class="mb-1 text-xs font-medium text-muted">
-          {{ props.orderStatusLabel }}
+          Cliente
         </p>
-        <UiTagFilter
-          v-model="orderStatusFilters"
-          :options="orderStatusOptions"
-          placeholder="Todos"
+        <UInput
+          v-model="searchTerm"
+          icon="i-lucide-search"
+          placeholder="Buscar cliente pelo nome..."
           class="w-full"
-        />
-      </div>
-      <div>
-        <p class="mb-1 text-xs font-medium text-muted">
-          {{ props.paymentStatusLabel }}
-        </p>
-        <UiTagFilter
-          v-model="paymentStatusFilters"
-          :options="paymentStatusOptions"
-          placeholder="Todos"
-          class="w-full"
-        />
+          aria-label="Buscar cliente pelo nome"
+          :ui="{ base: 'h-9', trailing: 'pe-1' }"
+        >
+          <template v-if="searchTerm" #trailing>
+            <UButton
+              color="neutral"
+              variant="link"
+              size="sm"
+              icon="i-lucide-circle-x"
+              aria-label="Limpar busca"
+              @click="searchTerm = ''"
+            />
+          </template>
+        </UInput>
       </div>
     </div>
   </UCard>

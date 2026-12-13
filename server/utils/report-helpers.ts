@@ -1,5 +1,21 @@
 // Shared helpers for report endpoints (server/api/reports/)
 
+import { createError } from 'h3'
+import { dayKeyBRT } from '../../lib/utils/brazil-time'
+
+// ─── Dia civil de Brasília (independe do TZ do processo) ─────────────────────
+
+/** Dia civil de hoje em Brasília, 'YYYY-MM-DD'. */
+export function todayKeyBRT(now: Date = new Date()): string {
+  return dayKeyBRT(now) as string
+}
+
+/** Dias inteiros entre dois dias 'YYYY-MM-DD' (to - from), sem Date local. */
+export function diffDayKeys(from: string, to: string): number {
+  const toUtc = (k: string) => Date.UTC(Number(k.slice(0, 4)), Number(k.slice(5, 7)) - 1, Number(k.slice(8, 10)))
+  return Math.round((toUtc(to) - toUtc(from)) / 86400000)
+}
+
 // ─── Query parameter helpers ─────────────────────────────────────────────────
 
 /** Normalizes a query param value (string | string[] | undefined) to a string array. */
@@ -23,12 +39,41 @@ export function parseDateEnd(value?: string): Date | null {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/
+
+function isValidDateKey(value: string): boolean {
+  if (!DATE_KEY_RE.test(value)) return false
+  const [y, m, d] = [Number(value.slice(0, 4)), Number(value.slice(5, 7)), Number(value.slice(8, 10))]
+  const probe = new Date(Date.UTC(y, m - 1, d))
+  return probe.getUTCFullYear() === y && probe.getUTCMonth() === m - 1 && probe.getUTCDate() === d
+}
+
+/**
+ * BL-23: valida os parametros de periodo. Data informada e invalida ('YYYY-MM-DD' real)
+ * ou "de" maior que "ate" => 400 com mensagem clara (antes: ignorado em silencio).
+ * Valor vazio/ausente continua aceito (a exigencia das duas datas e decisao separada).
+ */
+export function assertValidDateRange(from?: unknown, to?: unknown): void {
+  const f = from === undefined || from === null ? '' : String(from).trim()
+  const t = to === undefined || to === null ? '' : String(to).trim()
+  if (f && !isValidDateKey(f)) {
+    throw createError({ statusCode: 400, statusMessage: 'Data inicial inválida. Use o formato AAAA-MM-DD.' })
+  }
+  if (t && !isValidDateKey(t)) {
+    throw createError({ statusCode: 400, statusMessage: 'Data final inválida. Use o formato AAAA-MM-DD.' })
+  }
+  if (f && t && f > t) {
+    throw createError({ statusCode: 400, statusMessage: 'A data inicial não pode ser maior que a data final.' })
+  }
+}
+
 /**
  * Parses a date range from `from`/`to` strings.
  * When `to` is absent but `from` is provided (single-day selection),
  * defaults `to` to end-of-day of the same date as `from`.
  */
 export function parseDateRange(from?: string, to?: string): { dateFrom: Date | null, dateTo: Date | null } {
+  assertValidDateRange(from, to)
   const effectiveTo = (from && !to) ? from : to
   return {
     dateFrom: parseDateStart(from),
@@ -66,6 +111,18 @@ export function toNumber(value: unknown, fallback: number): number {
 
 export function roundMoney(value: number): number {
   return Number.parseFloat(Number(value || 0).toFixed(2))
+}
+
+/**
+ * Payment-method filter shared by the commissions report and export.
+ * "Sem pagamento" is sent by the front as `no_payment_method` (legacy `no_payment`
+ * also accepted) and matches orders with null/empty/`no_payment` payment_method.
+ */
+export function matchesPaymentMethodFilter(filters: string[], paymentMethod: unknown): boolean {
+  if (filters.length === 0) return true
+  const method = String(paymentMethod ?? '').trim() || 'no_payment'
+  if (filters.includes(method)) return true
+  return method === 'no_payment' && filters.includes('no_payment_method')
 }
 
 // ─── Array / string helpers ──────────────────────────────────────────────────
@@ -146,6 +203,7 @@ export function formatStatusLabel(value: unknown): string {
     in_progress: 'Em andamento',
     waiting_for_part: 'Aguardando peça',
     completed: 'Concluída',
+    invoiced: 'Faturada',
     delivered: 'Entregue',
     estimate: 'Orçamento',
     cancelled: 'Cancelada',
@@ -254,9 +312,10 @@ export function formatCurrency(value: unknown): string {
 export function formatOptionalDate(value: unknown): string {
   if (!value) return '-'
   try {
-    const date = new Date(String(value).includes('T') ? String(value) : `${String(value)}T00:00:00`)
-    if (Number.isNaN(date.getTime())) return '-'
-    return new Intl.DateTimeFormat('pt-BR').format(date)
+    const key = dayKeyBRT(String(value).includes('T') ? String(value) : String(value).slice(0, 10))
+    if (!key) return '-'
+    const [y, m, d] = key.split('-')
+    return `${d}/${m}/${y}`
   } catch {
     return '-'
   }
@@ -264,11 +323,10 @@ export function formatOptionalDate(value: unknown): string {
 
 // ─── Purchase payment status ──────────────────────────────────────────────────
 
-export function getPurchasePaymentStatus(purchase: { payment_status?: unknown, due_date?: string | null } | null | undefined): string {
+export function getPurchasePaymentStatus(purchase: { payment_status?: unknown, due_date?: string | null } | null | undefined, now: Date = new Date()): string {
   if (normalizeReportStatus(purchase?.payment_status) === 'paid') return 'paid'
-  if (purchase?.due_date) {
-    const due = new Date(`${purchase.due_date}T00:00:00`)
-    if (!Number.isNaN(due.getTime()) && due < new Date()) return 'overdue'
-  }
+  // Vencida só quando o dia de vencimento é anterior a "hoje" em Brasília (vence hoje = pendente).
+  const due = dayKeyBRT(purchase?.due_date)
+  if (due && due < todayKeyBRT(now)) return 'overdue'
   return 'pending'
 }

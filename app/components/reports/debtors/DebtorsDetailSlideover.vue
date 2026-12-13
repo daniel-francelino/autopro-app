@@ -2,10 +2,12 @@
 import {
   debtorStatusColor,
   debtorStatusIcon,
+  formatDaysOverdue,
   formatDebtorStatusLabel,
   formatOrderStatusLabel,
   formatPaymentMethodLabel,
   orderStatusColor,
+  orderStatusIcon,
   paymentMethodColor,
   paymentMethodIcon
 } from '~/utils/report-debtors'
@@ -14,7 +16,9 @@ export interface DebtorPendingItem {
   type: string
   id: string
   orderId?: string | null
+  orderNumber?: string | null
   number: string
+  installmentLabel?: string | null
   amount: number
   dueDate: string | null
   paymentMethod: string | null
@@ -232,7 +236,9 @@ const headerSubtitle = computed(() => {
                 :color="debtorStatusColor(data.status)"
                 variant="subtle"
                 :label="formatDebtorStatusLabel(data.status)"
-                size="xs"
+                :leading-icon="debtorStatusIcon(data.status)"
+                size="sm"
+                class="px-2.5 py-1"
               />
             </div>
             <div v-if="data.mode === 'orders' && data.orderNumber" class="flex items-center justify-between gap-3 text-sm">
@@ -337,13 +343,9 @@ const headerSubtitle = computed(() => {
             <p class="text-sm font-semibold text-highlighted">
               Pendências
             </p>
-            <UBadge
-              :label="String(sortedItems.length)"
-              color="neutral"
-              variant="subtle"
-              size="xs"
-              class="ml-auto"
-            />
+            <span class="ml-auto text-sm font-medium tabular-nums text-muted">
+              {{ sortedItems.length }}
+            </span>
           </div>
           <div class="divide-y divide-default/70">
             <div
@@ -353,8 +355,15 @@ const headerSubtitle = computed(() => {
             >
               <!-- Item content row -->
               <div class="flex items-start gap-3 px-4 py-3">
-                <div class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-error/10">
-                  <UIcon :name="debtorStatusIcon(item.status)" class="size-3.5 text-error" />
+                <div
+                  class="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg"
+                  :class="item.status === 'overdue' ? 'bg-error/10' : 'bg-success/10'"
+                >
+                  <UIcon
+                    :name="debtorStatusIcon(item.status)"
+                    class="size-4"
+                    :class="item.status === 'overdue' ? 'text-error' : 'text-success'"
+                  />
                 </div>
 
                 <div class="min-w-0 flex-1">
@@ -364,40 +373,43 @@ const headerSubtitle = computed(() => {
                     </p>
                     <UBadge
                       :color="pendingItemTypeColor(item.type)"
-                      variant="outline"
-                      size="xs"
-                    >
-                      {{ formatPendingItemType(item.type) }}
-                    </UBadge>
+                      variant="subtle"
+                      :label="item.installmentLabel || formatPendingItemType(item.type)"
+                      :leading-icon="item.type === 'installment' ? 'i-lucide-layers' : 'i-lucide-file-text'"
+                      size="sm"
+                      class="px-2.5 py-1"
+                    />
                     <UBadge
                       :color="debtorStatusColor(item.status)"
                       variant="subtle"
                       :label="formatDebtorStatusLabel(item.status)"
-                      size="xs"
+                      :leading-icon="debtorStatusIcon(item.status)"
+                      size="sm"
+                      class="px-2.5 py-1"
                     />
                     <UBadge
                       v-if="item.orderStatus"
                       :color="orderStatusColor(item.orderStatus)"
-                      variant="soft"
-                      size="xs"
-                    >
-                      {{ formatOrderStatusLabel(item.orderStatus) }}
-                    </UBadge>
+                      variant="subtle"
+                      :label="formatOrderStatusLabel(item.orderStatus)"
+                      :leading-icon="orderStatusIcon(item.orderStatus)"
+                      size="sm"
+                      class="px-2.5 py-1"
+                    />
                   </div>
                   <div class="mt-1.5 flex flex-wrap items-center gap-3">
-                    <span class="flex items-center gap-1 text-xs text-muted">
-                      <UIcon name="i-lucide-calendar" class="size-3" />
+                    <span class="flex items-center gap-1.5 text-sm text-muted">
+                      <UIcon name="i-lucide-calendar" class="size-4" />
                       {{ formatDate(item.dueDate) }}
                     </span>
                     <UBadge
                       :color="paymentMethodColor(String(item.paymentMethod || 'no_payment'))"
-                      variant="outline"
-                      size="xs"
-                      class="gap-0.5"
-                    >
-                      <UIcon :name="paymentMethodIcon(String(item.paymentMethod || 'no_payment'))" class="size-3" />
-                      {{ formatPaymentMethodLabel(String(item.paymentMethod || 'no_payment')) }}
-                    </UBadge>
+                      variant="subtle"
+                      :label="formatPaymentMethodLabel(String(item.paymentMethod || 'no_payment'))"
+                      :leading-icon="paymentMethodIcon(String(item.paymentMethod || 'no_payment'))"
+                      size="sm"
+                      class="px-2.5 py-1"
+                    />
                   </div>
                 </div>
 
@@ -405,8 +417,8 @@ const headerSubtitle = computed(() => {
                   <p class="text-sm font-bold text-highlighted">
                     {{ formatCurrency(item.amount) }}
                   </p>
-                  <p v-if="item.daysOverdue > 0" class="text-xs text-muted">
-                    {{ item.daysOverdue }} dia(s) de atraso
+                  <p v-if="item.daysOverdue > 0" class="text-xs text-error">
+                    {{ formatDaysOverdue(item.daysOverdue) }} em atraso
                   </p>
                 </div>
               </div>
@@ -418,7 +430,7 @@ const headerSubtitle = computed(() => {
               >
                 <UButton
                   v-if="data.phone"
-                  size="xs"
+                  size="sm"
                   color="success"
                   variant="soft"
                   icon="i-lucide-message-circle"
@@ -427,12 +439,12 @@ const headerSubtitle = computed(() => {
                 />
                 <UButton
                   v-if="item.orderId"
-                  size="xs"
+                  size="sm"
                   color="neutral"
                   variant="outline"
                   icon="i-lucide-external-link"
                   label="Ver OS"
-                  :to="`/app/service-orders?id=${item.orderId}`"
+                  :to="`/app/service-orders/${item.orderId}`"
                   target="_blank"
                 />
               </div>

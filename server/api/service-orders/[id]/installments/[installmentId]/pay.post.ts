@@ -1,9 +1,26 @@
 import { getSupabaseAdminClient } from '../../../../../utils/supabase'
 import { requireAuthUser } from '../../../../../utils/require-auth'
+import { requireOrgPermission } from '../../../../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../../../../utils/organization'
+import { recordAudit } from '../../../../../utils/audit/record'
+import { recordCommissionRecordChanges } from '../../../../../utils/audit/commission-changes'
 import { recalculateServiceOrderPaymentStatus } from '../../../../../utils/service-order-payment-status'
 import { createIncomeTransaction } from '../../../../../utils/financial-income'
+import { dayKeyBRT, strictDayKeyBRT } from '../../../../../../lib/utils/brazil-time'
 import { releaseServiceOrderCommissions } from '../../../../../utils/service-order-commissions'
+import { recordOsEvents } from '../../../../../utils/os-history/record'
+import { OS_EVENT_KEYS, OS_SOURCE_POLICIES, historyContext } from '../../../../../utils/os-history/events'
+
+// Normalização só para o payload do histórico (não afeta o pagamento).
+function normalizeEventMethod(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim().slice(0, 30) : null
+}
+
+function normalizeEventDate(value: unknown): string | null {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
+  const d = new Date(`${value}T00:00:00Z`)
+  return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== value ? null : value
+}
 
 function roundMoney(value: number) {
   return Number(value.toFixed(2))
@@ -18,9 +35,11 @@ function roundMoney(value: number) {
  */
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
+  await requireOrgPermission(authUser.id, 'orders.pay', event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
 
+  const history = historyContext(event, OS_SOURCE_POLICIES.osDetail)
   const orderId = getRouterParam(event, 'id')
   const installmentId = getRouterParam(event, 'installmentId')
 
@@ -29,7 +48,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const body = await readBody(event)
-  const paymentDate: string = body?.payment_date || new Date().toISOString().split('T')[0]
+  const paymentDate: string = strictDayKeyBRT(body?.payment_date) ?? dayKeyBRT(new Date())!
   const requestedAmountRaw = body?.amount
   const requestedBankAccountId: string | null = body?.bank_account_id || null
   const requestedPaymentMethod: string | null = body?.payment_method || null
@@ -54,6 +73,9 @@ export default defineEventHandler(async (event) => {
 
   const installmentAmount = roundMoney(Number(installment.amount || 0))
 
+  // Dados do recebimento, só para o histórico da OS (não influenciam a regra de negócio).
+  let receipt: { transactionId: string, amount: number, partial: boolean, paymentMethod: string | null } | null = null
+
   // An installment created before Phase 4 already carries a pending
   // placeholder transaction sized for the full amount — splitting that into
   // partial receipts isn't supported, so this path stays full-settlement
@@ -70,7 +92,10 @@ export default defineEventHandler(async (event) => {
       .from('financial_transactions')
       .update({
         status: 'paid',
+        // Os relatórios financeiros ainda leem due_date como data de caixa; mantém o
+        // comportamento anterior (due_date = dia efetivo) até migrarem para payment_date.
         due_date: paymentDate,
+        payment_date: paymentDate,
         service_order_installment_id: installmentId,
         updated_by: authUser.email
       })
@@ -143,6 +168,8 @@ export default defineEventHandler(async (event) => {
     if (updateInstallmentError) {
       throw createError({ statusCode: 500, statusMessage: updateInstallmentError.message })
     }
+
+    receipt = { transactionId: existingTransaction.id, amount: installmentAmount, partial: false, paymentMethod: existingTransaction.payment_method ?? installment.payment_method ?? null }
   } else {
     // No transaction exists yet for this installment — it can be settled in
     // full or in parts, possibly across more than one call. How much has
@@ -191,6 +218,7 @@ export default defineEventHandler(async (event) => {
       description: `Recebimento parcela ${installment.installment_number ?? ''} - #${order?.number ?? ''}`,
       amount: requestedAmount,
       dueDate: paymentDate,
+      paymentDate,
       status: 'paid',
       bankAccountId: requestedBankAccountId || installment.bank_account_id,
       paymentMethod: requestedPaymentMethod || installment.payment_method,
@@ -223,6 +251,29 @@ export default defineEventHandler(async (event) => {
     if (updateInstallmentError) {
       throw createError({ statusCode: 500, statusMessage: updateInstallmentError.message })
     }
+
+    receipt = { transactionId: transaction.id, amount: requestedAmount, partial: !isFullySettled, paymentMethod: requestedPaymentMethod || installment.payment_method || null }
+  }
+
+  // Histórico da OS (evento de prova da fatia F0): depois do último passo de negócio; falha aqui nunca derruba o recebimento.
+  if (receipt) {
+    await recordOsEvents(event, supabase, [{
+      organizationId,
+      serviceOrderId: orderId,
+      eventType: 'installment.paid',
+      category: 'payment',
+      visibility: 'financial',
+      entityType: 'installment',
+      entityId: installmentId,
+      idempotencyKey: OS_EVENT_KEYS.installmentPaid(installmentId, receipt.transactionId),
+      payload: {
+        installment_number: installment.installment_number ?? null,
+        amount: receipt.amount,
+        payment_method: normalizeEventMethod(receipt.paymentMethod),
+        payment_date: normalizeEventDate(paymentDate),
+        partial: receipt.partial
+      }
+    }], OS_SOURCE_POLICIES.osDetail)
   }
 
   // Recalculate service order payment_status from all installments
@@ -230,7 +281,8 @@ export default defineEventHandler(async (event) => {
     supabase,
     organizationId,
     orderId,
-    userEmail: authUser.email
+    userEmail: authUser.email,
+    history
   })
 
   // This payment increased the order's received total — release whatever
@@ -240,8 +292,24 @@ export default defineEventHandler(async (event) => {
     organizationId,
     orderId,
     userEmail: authUser.email,
-    triggeringInstallmentId: installmentId
+    triggeringInstallmentId: installmentId,
+    history
   })
+
+  const { data: updatedInstallment } = await supabase
+    .from('service_order_installments')
+    .select('*')
+    .eq('id', installmentId)
+    .eq('organization_id', organizationId)
+    .maybeSingle()
+
+  recordAudit(event, {
+    resourceId: orderId,
+    before: installment as Record<string, unknown>,
+    after: updatedInstallment as Record<string, unknown> | null,
+    extra: { installmentId, warnings: commissionResult.warnings }
+  })
+  recordCommissionRecordChanges(event, commissionResult.commissionChanges)
 
   return { success: true, warnings: commissionResult.warnings }
 })

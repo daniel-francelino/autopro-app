@@ -4,6 +4,13 @@ import { getSupabaseAdminClient } from '../../utils/supabase'
 import { getStripe, getStripeWebhookSecret } from '../../utils/stripe'
 import { deleteFocusNfeCompanyForOrg } from '../../utils/focus-nfe'
 import { ensureDefaultFinancialCategories } from '../../utils/financial-category-defaults'
+import { trackServerEvent, type ServerEventOptions } from '../../utils/analytics/record'
+import type { AnalyticsEvent } from '../../../lib/analytics/events'
+import { setAuditContext } from '../../utils/audit/context'
+import { claimStripeEvent, finishStripeEvent } from '../../utils/stripe-webhook-events'
+
+// Telemetria: o webhook não tem sessão, então grava com session_id='server' (sem tráfego/plataforma/país).
+type Track = (name: AnalyticsEvent, options?: ServerEventOptions) => void
 
 type SupabaseClient = ReturnType<typeof getSupabaseAdminClient>
 type SubRow = { id: string, organization_id: string }
@@ -66,12 +73,30 @@ export default defineEventHandler(async (event: H3Event) => {
   }
 
   const supabase = getSupabaseAdminClient()
+  // Auditoria: o webhook não tem usuário; registra o tipo do evento e, quando resolvida, a oficina.
+  setAuditContext(event, {
+    actorType: 'webhook',
+    action: `stripe.${stripeEvent.type}`,
+    resourceType: 'stripe_event',
+    resourceId: stripeEvent.id
+  })
+  const track: Track = (name, options) => {
+    setAuditContext(event, { organizationId: options?.organizationId ?? undefined })
+    trackServerEvent(event, name, { ...options, noSession: true })
+  }
+
+  // Idempotência: reentrega de um evento já processado não repete os efeitos (cobrança, e-mails, métricas).
+  const claim = await claimStripeEvent(supabase, stripeEvent, stripeEvent)
+  if (claim.kind === 'duplicate') {
+    return { received: true, duplicate: true }
+  }
 
   // ── Route events ──────────────────────────────────────────────────────────
+  let handled = true
   try {
     switch (stripeEvent.type) {
       case 'checkout.session.completed':
-        await handleCheckoutCompleted(stripeEvent.data.object as Stripe.Checkout.Session, supabase, stripe)
+        await handleCheckoutCompleted(stripeEvent.data.object as Stripe.Checkout.Session, supabase, stripe, track)
         break
 
       case 'invoice.payment_succeeded':
@@ -80,7 +105,7 @@ export default defineEventHandler(async (event: H3Event) => {
         break
 
       case 'invoice.payment_failed':
-        await handleInvoiceFailed(stripeEvent.data.object as Stripe.Invoice, supabase)
+        await handleInvoiceFailed(stripeEvent.data.object as Stripe.Invoice, supabase, track)
         break
 
       case 'customer.subscription.updated':
@@ -88,16 +113,25 @@ export default defineEventHandler(async (event: H3Event) => {
         break
 
       case 'customer.subscription.deleted':
-        await handleSubscriptionDeleted(stripeEvent.data.object as Stripe.Subscription, supabase)
+        await handleSubscriptionDeleted(stripeEvent.data.object as Stripe.Subscription, supabase, track)
         break
 
       default:
         // Ignore unhandled event types
+        handled = false
         break
     }
   } catch (err) {
     console.error(`[stripe/webhook] Error processing event ${stripeEvent.type}:`, err)
+    if (claim.tracked) await finishStripeEvent(supabase, stripeEvent.id, { status: 'failed', errorMessage: (err as Error)?.message })
     throw createError({ statusCode: 500, statusMessage: 'Webhook processing failed' })
+  }
+
+  if (claim.tracked) {
+    await finishStripeEvent(supabase, stripeEvent.id, {
+      status: handled ? 'processed' : 'ignored',
+      organizationId: event.context.audit?.organizationId ?? null
+    })
   }
 
   return { received: true }
@@ -115,7 +149,8 @@ export default defineEventHandler(async (event: H3Event) => {
 async function handleCheckoutCompleted(
   session: Stripe.Checkout.Session,
   supabase: ReturnType<typeof getSupabaseAdminClient>,
-  stripe: ReturnType<typeof getStripe>
+  stripe: ReturnType<typeof getStripe>,
+  track: Track
 ) {
   // Support multiple metadata key conventions:
   //   - user_id / user_email (explicit)
@@ -168,7 +203,8 @@ async function handleCheckoutCompleted(
       return
     }
 
-    organizationId = org.id
+    organizationId = org.id as string
+    track('org_created', { userId: profile.user_id as string, organizationId: org.id })
   }
 
   // ── Ensure default financial categories exist for this organization ─────
@@ -319,6 +355,8 @@ async function handleCheckoutCompleted(
         created_by: 'stripe-webhook'
       })
   }
+
+  track('subscription_started', { userId: profile.user_id as string, organizationId })
 }
 
 // =============================================================================
@@ -447,7 +485,8 @@ async function handleInvoicePaid(
  */
 async function handleInvoiceFailed(
   invoice: Stripe.Invoice,
-  supabase: SupabaseClient
+  supabase: SupabaseClient,
+  track: Track
 ) {
   const subscriptionId = getInvoiceSubscriptionId(invoice)
   const customerId = extractCustomerId(invoice.customer)
@@ -459,6 +498,8 @@ async function handleInvoiceFailed(
     .from('subscriptions')
     .update({ status: 'suspended', updated_by: 'stripe-webhook' })
     .eq('id', sub.id)
+
+  track('payment_failed', { userId: null, organizationId: sub.organization_id })
 }
 
 /**
@@ -514,7 +555,8 @@ async function handleSubscriptionUpdated(
  */
 async function handleSubscriptionDeleted(
   subscription: Stripe.Subscription,
-  supabase: SupabaseClient
+  supabase: SupabaseClient,
+  track: Track
 ) {
   const customerId = extractCustomerId(subscription.customer)
   const sub = await resolveSubscriptionRow(supabase, subscription.id, customerId)
@@ -534,6 +576,8 @@ async function handleSubscriptionDeleted(
       .update({ is_active: false, updated_by: 'stripe-webhook' })
       .eq('id', sub.organization_id)
   ])
+
+  track('subscription_cancelled', { userId: null, organizationId: sub.organization_id })
 
   await deleteFocusNfeCompanyForOrg(sub.organization_id)
 }

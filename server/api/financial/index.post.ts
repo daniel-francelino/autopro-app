@@ -1,11 +1,24 @@
 import { defineEventHandler, readBody, createError } from 'h3'
 import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
+import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
+import { dayKeyBRT } from '../../../lib/utils/brazil-time'
+import { recordAudit } from '../../utils/audit/record'
 import { resolveFinancialCategory } from '../../utils/resolve-financial-category'
 import { assertNotInstallmentAndRecurring } from '../../utils/financial-mutual-exclusion'
 
 const MAX_RECURRENCE_COUNT = 60
+
+// BL-57: série (recorrência/parcelamento) com status 'paid' grava o dia efetivo (BRT); caso contrário null.
+// Não gera extrato/saldo (comportamento anterior preservado).
+function seriesPaymentFields(status: string, paymentDate: unknown): { payment_date: string | null, payment_date_approx?: boolean } {
+  if (status !== 'paid') return { payment_date: null }
+  return {
+    payment_date: dayKeyBRT(paymentDate as string | null | undefined) ?? dayKeyBRT(new Date()),
+    payment_date_approx: false
+  }
+}
 
 /**
  * POST /api/financial
@@ -22,6 +35,7 @@ const MAX_RECURRENCE_COUNT = 60
  */
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
+  await requireOrgPermission(authUser.id, 'financial.create', event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
 
@@ -55,6 +69,7 @@ export default defineEventHandler(async (event) => {
     const recurrenceEndDate = occurrences[total - 1]!.due_date
 
     const first = occurrences[0]!
+    const rootStatus = first.status ?? body.status ?? 'pending'
     const { data: root, error: rootError } = await supabase
       .from('financial_transactions')
       .insert({
@@ -63,7 +78,8 @@ export default defineEventHandler(async (event) => {
         amount: first.amount,
         due_date: first.due_date,
         type: body.type,
-        status: first.status ?? body.status ?? 'pending',
+        status: rootStatus,
+        ...seriesPaymentFields(rootStatus, (first as { payment_date?: string }).payment_date ?? body.payment_date),
         category: resolvedCategory.name,
         category_id: resolvedCategory.id,
         recurrence: body.recurrence,
@@ -86,6 +102,7 @@ export default defineEventHandler(async (event) => {
       due_date: occ.due_date,
       type: body.type,
       status: occ.status ?? 'pending',
+      ...seriesPaymentFields(occ.status ?? 'pending', (occ as { payment_date?: string }).payment_date),
       category: resolvedCategory.name,
       category_id: resolvedCategory.id,
       recurrence: body.recurrence,
@@ -102,6 +119,7 @@ export default defineEventHandler(async (event) => {
       if (childError) throw createError({ statusCode: 500, statusMessage: childError.message })
     }
 
+    recordAudit(event, { resourceId: String(root.id), after: root, extra: { recurrence_count: total } })
     return { ...root, recurrence_count: total }
   }
 
@@ -111,6 +129,7 @@ export default defineEventHandler(async (event) => {
 
     // Create first installment (parent)
     const firstInst = installmentList[0]!
+    const parentStatus = firstInst.status ?? body.status ?? 'pending'
     const { data: parent, error: parentError } = await supabase
       .from('financial_transactions')
       .insert({
@@ -119,7 +138,8 @@ export default defineEventHandler(async (event) => {
         amount: firstInst.amount,
         due_date: firstInst.due_date,
         type: body.type,
-        status: firstInst.status ?? body.status ?? 'pending',
+        status: parentStatus,
+        ...seriesPaymentFields(parentStatus, (firstInst as { payment_date?: string }).payment_date ?? body.payment_date),
         category: resolvedCategory.name,
         category_id: resolvedCategory.id,
         recurrence: null,
@@ -144,6 +164,7 @@ export default defineEventHandler(async (event) => {
       due_date: inst.due_date,
       type: body.type,
       status: inst.status ?? 'pending',
+      ...seriesPaymentFields(inst.status ?? 'pending', (inst as { payment_date?: string }).payment_date),
       category: resolvedCategory.name,
       category_id: resolvedCategory.id,
       recurrence: null,
@@ -160,10 +181,14 @@ export default defineEventHandler(async (event) => {
     const { error: childError } = await supabase.from('financial_transactions').insert(remaining)
     if (childError) throw createError({ statusCode: 500, statusMessage: childError.message })
 
+    recordAudit(event, { resourceId: String(parent.id), after: parent, extra: { installment_count: total } })
     return { id: parent.id, installment_count: total }
   }
 
   // Single transaction
+  // BL-57: status 'paid' grava o dia efetivo (body.payment_date ou hoje BRT); caso contrário null.
+  const singleStatus = body.status ?? 'pending'
+  const singlePaymentDate = dayKeyBRT(body.payment_date) ?? dayKeyBRT(new Date())
   const { data: item, error } = await supabase
     .from('financial_transactions')
     .insert({
@@ -172,7 +197,8 @@ export default defineEventHandler(async (event) => {
       amount: body.amount,
       due_date: body.due_date,
       type: body.type,
-      status: body.status ?? 'pending',
+      status: singleStatus,
+      payment_date: singleStatus === 'paid' ? singlePaymentDate : null,
       category: resolvedCategory.name,
       category_id: resolvedCategory.id,
       recurrence: body.recurrence ?? null,
@@ -189,6 +215,8 @@ export default defineEventHandler(async (event) => {
     .single()
 
   if (error) throw createError({ statusCode: 500, statusMessage: error.message })
+
+  recordAudit(event, { after: item })
 
   return item
 })

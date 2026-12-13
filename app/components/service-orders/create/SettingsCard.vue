@@ -21,7 +21,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:applyTaxes': [v: boolean]
   'update:selectedTaxIds': [v: string[]]
-  'update:createAppointment': [v: boolean]
   'update:appointmentDate': [v: string | undefined]
   'update:appointmentTime': [v: string]
   'update:appointmentPriority': [v: string]
@@ -153,25 +152,19 @@ function getTaxCalculatedAmount(taxId: string) {
         </div>
       </div>
 
-      <!-- Appointment -->
-      <div class="space-y-4 rounded-2xl border border-default bg-elevated/30 p-4">
-        <div class="flex items-start justify-between gap-3">
-          <div class="min-w-0 flex-1 pr-2">
-            <p class="flex items-center gap-2 text-sm font-medium text-highlighted">
-              <UIcon name="i-lucide-calendar-clock" class="size-4 text-primary/70" />
-              Agendamento
-            </p>
-            <p class="text-xs text-muted">
-              Cria agenda automaticamente ao salvar.
-            </p>
-          </div>
-          <USwitch
-            :model-value="createAppointment"
-            @update:model-value="emit('update:createAppointment', $event)"
-          />
+      <!-- Appointment (ativado em Configurações > Empresa) -->
+      <div v-if="!isEditMode && createAppointment" class="space-y-4 rounded-2xl border border-default bg-elevated/30 p-4">
+        <div class="min-w-0 flex-1">
+          <p class="flex items-center gap-2 text-sm font-medium text-highlighted">
+            <UIcon name="i-lucide-calendar-clock" class="size-4 text-primary/70" />
+            Agendamento
+          </p>
+          <p class="text-xs text-muted">
+            Ativado nas configurações da empresa. A agenda é criada ao salvar.
+          </p>
         </div>
 
-        <div v-if="createAppointment" class="space-y-3 rounded-xl border border-primary/20 bg-primary/5 p-4">
+        <div class="space-y-3 rounded-xl border border-primary/20 bg-primary/5 p-4">
           <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
             <UFormField label="Data" required>
               <UiDatePicker

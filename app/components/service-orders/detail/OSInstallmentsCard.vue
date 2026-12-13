@@ -1,15 +1,18 @@
 <script setup lang="ts">
+import type { DropdownMenuItem } from '@nuxt/ui'
 import type { ServiceOrderInstallment, ServiceOrderInstallmentReceipt } from '~/types/service-orders'
-import { formatCurrency, formatDate } from '~/utils/service-orders'
-
-type PaymentMethod = 'pix' | 'cash' | 'credit_card' | 'debit_card' | 'bank_slip' | 'transfer' | 'check'
-type BankAccountItem = { id: string, account_name: string, bank_name: string | null }
-type PaymentTerminalItem = { id: string, terminal_name: string, provider_company: string | null }
+import { formatCurrency, formatDate, PAYMENT_STATUS_ICON } from '~/utils/service-orders'
+import type { BankAccountItem, PaymentMethod, PaymentTerminalItem } from '~/types/financial'
+import type { BadgeColor } from '~/types/ui'
+import { dayKeyBRT } from '../../../../lib/utils/brazil-time'
 
 const props = defineProps<{
   installments: ServiceOrderInstallment[]
   orderId: string
   canUpdate?: boolean
+  /** receber dinheiro (parcela, entrada, extra): exige orders.pay (D4) */
+  canReceive?: boolean
+  canCancel?: boolean
   canDeleteInstallment?: boolean
 }>()
 
@@ -17,11 +20,17 @@ const emit = defineEmits<{ changed: [] }>()
 
 const toast = useToast()
 
-const installmentStatusColor: Record<string, string> = {
+const installmentStatusColor: Record<string, BadgeColor> = {
   paid: 'success',
   partial: 'info',
   pending: 'warning',
   overdue: 'error'
+}
+
+// Mesmos ícones do status de pagamento da OS (detalhe e listagem); atrasada ganha o seu.
+const installmentStatusIcon: Record<string, string> = {
+  ...PAYMENT_STATUS_ICON,
+  overdue: 'i-lucide-circle-alert'
 }
 
 const installmentStatusLabel: Record<string, string> = {
@@ -51,17 +60,57 @@ const PAYMENT_METHOD_OPTIONS: { label: string, value: PaymentMethod }[] = [
   { label: 'Cheque', value: 'check' }
 ]
 
-const downPaymentTotal = computed(() =>
-  props.installments
-    .filter(installment => installment.kind === 'down_payment')
-    .reduce((sum, installment) => sum + Number(installment.amount || 0), 0)
-)
+// Total de parcelas numeradas do plano (para "Parcela 1 de 2"): o maior entre a contagem e o maior número.
+const numberedInstallmentsTotal = computed(() => {
+  const numbered = props.installments.filter(i => i.kind !== 'down_payment' && i.kind !== 'extra')
+  const highest = numbered.reduce((max, i) => Math.max(max, Number(i.installment_number || 0)), 0)
+  return Math.max(numbered.length, highest)
+})
 
 function installmentLabel(installment: ServiceOrderInstallment) {
   if (installment.kind === 'down_payment') return 'Entrada'
-  if (installment.kind === 'extra') return 'Avulso'
-  return installment.installment_number ? `Parcela ${installment.installment_number}` : 'Parcela'
+  if (installment.kind === 'extra') return 'Fora do plano'
+  if (!installment.installment_number) return 'Parcela'
+  return `Parcela ${installment.installment_number} de ${numberedInstallmentsTotal.value}`
 }
+
+/** Texto do círculo sobreposto à faixa: "01", "02"... (entrada e avulso usam ícone). */
+function installmentCircleText(installment: ServiceOrderInstallment) {
+  if (installment.kind === 'down_payment' || installment.kind === 'extra' || !installment.installment_number) return undefined
+  return String(installment.installment_number).padStart(2, '0')
+}
+
+function installmentCircleIcon(installment: ServiceOrderInstallment) {
+  if (installment.kind === 'down_payment') return 'i-lucide-hand-coins'
+  if (installment.kind === 'extra') return 'i-lucide-banknote'
+  return installment.installment_number ? undefined : 'i-lucide-hash'
+}
+
+const todayKey = computed(() => dayKeyBRT(new Date()))
+
+function dueDateText(installment: ServiceOrderInstallment) {
+  const due = installment.due_date ? dayKeyBRT(installment.due_date) : null
+  const verb = due && todayKey.value && due < todayKey.value ? 'Venceu em' : 'Vence em'
+  return `${verb} ${formatDate(installment.due_date)}`
+}
+
+function canPayInstallment(installment: ServiceOrderInstallment) {
+  return !!props.canUpdate && !!props.canReceive && installment.status !== 'paid'
+}
+
+// Editar só enquanto pendente; excluir exige permissão própria (qualquer status).
+function getInstallmentActions(installment: ServiceOrderInstallment): DropdownMenuItem[] {
+  const items: DropdownMenuItem[] = []
+  if (props.canUpdate && installment.status === 'pending') {
+    items.push({ label: 'Editar', icon: 'i-lucide-pencil', onSelect: () => requestEdit(installment) })
+  }
+  if (props.canDeleteInstallment) {
+    items.push({ label: 'Excluir', icon: 'i-lucide-trash-2', color: 'error', onSelect: () => requestDelete(installment) })
+  }
+  return items
+}
+
+const receiptsAccordionItems = [{ label: 'Recebimentos', value: 'receipts' }]
 
 function remainingBalance(installment: ServiceOrderInstallment) {
   return installment.remaining_amount ?? Number(installment.amount || 0)
@@ -232,13 +281,8 @@ async function confirmDelete() {
 
 // ─── Undo a specific receipt ─────────────────────────────────────────────────────
 
-const expandedInstallmentId = ref<string | null>(null)
 const undoingReceipt = ref<{ installment: ServiceOrderInstallment, receipt: ServiceOrderInstallmentReceipt } | null>(null)
 const isUndoingReceipt = ref(false)
-
-function toggleReceipts(installment: ServiceOrderInstallment) {
-  expandedInstallmentId.value = expandedInstallmentId.value === installment.id ? null : installment.id
-}
 
 function requestUndoReceipt(installment: ServiceOrderInstallment, receipt: ServiceOrderInstallmentReceipt) {
   undoingReceipt.value = { installment, receipt }
@@ -275,142 +319,131 @@ async function confirmUndoReceipt() {
       <div class="flex items-center gap-2">
         <UIcon name="i-lucide-credit-card" class="size-4 text-primary" />
         <h3 class="font-semibold text-highlighted">
-          Parcelas ({{ installments.length }})
+          Pagamentos
         </h3>
       </div>
     </template>
 
-    <div
-      v-if="downPaymentTotal > 0"
-      class="mb-3 flex items-center gap-2 rounded-lg border border-info/30 bg-info/5 px-3 py-2 text-sm"
-    >
-      <UIcon name="i-lucide-hand-coins" class="size-4 shrink-0 text-info" />
-      <span class="text-muted">Adiantamento recebido: <strong class="text-highlighted">{{ formatCurrency(downPaymentTotal) }}</strong></span>
-    </div>
-
-    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-      <div
-        v-for="installment in installments"
-        :key="installment.id"
-        class="rounded-lg border p-3"
-        :class="
-          installment.status === 'paid'
-            ? 'border-success/30 bg-success/5'
-            : installment.status === 'overdue'
-              ? 'border-error/30 bg-error/5'
-              : installment.status === 'partial'
-                ? 'border-info/30 bg-info/5'
-                : 'border-default bg-elevated'
-        "
-      >
-        <div class="flex items-center justify-between gap-2">
-          <span class="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted">
-            <UIcon :name="installment.kind === 'down_payment' ? 'i-lucide-hand-coins' : 'i-lucide-hash'" class="size-3.5" />
-            {{ installmentLabel(installment) }}
-          </span>
-          <UBadge
-            :color="installmentStatusColor[installment.status] ?? 'neutral'"
-            :label="
-              installmentStatusLabel[installment.status] ?? installment.status
-            "
-            variant="soft"
-            size="xs"
-          />
-        </div>
-
-        <div class="mt-2 flex items-center justify-between gap-2">
-          <span class="font-semibold text-highlighted">
-            {{ formatCurrency(installment.amount) }}
-          </span>
-        </div>
-
-        <p v-if="installment.status === 'partial'" class="mt-1 text-xs text-info">
-          Recebido {{ formatCurrency(installment.received_amount ?? 0) }} — falta {{ formatCurrency(remainingBalance(installment)) }}
-        </p>
-
-        <div class="mt-2 grid grid-cols-2">
-          <div class="space-y-1 text-xs text-muted">
-            <p>Venc.: {{ formatDate(installment.due_date) }}</p>
-            <p v-if="installment.payment_date">
-              Pago: {{ formatDate(installment.payment_date) }}
-            </p>
-          </div>
-
-          <div
-            v-if="canUpdate && installment.status !== 'paid'"
-            class="mt-3 flex items-center justify-end"
-          >
-            <UButton
-              size="xs"
-              color="success"
+    <div class="@container space-y-4">
+      <div class="grid grid-cols-1 items-start gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
+        <article
+          v-for="installment in installments"
+          :key="installment.id"
+          class="flex flex-col overflow-hidden rounded-xl border border-default bg-default shadow-xs"
+        >
+          <!-- Faixa: status à esquerda, menu de ações à direita -->
+          <div class="relative h-14 bg-primary/15">
+            <UBadge
+              :color="installmentStatusColor[installment.status] ?? 'neutral'"
+              :label="installmentStatusLabel[installment.status] ?? installment.status"
+              :leading-icon="installmentStatusIcon[installment.status] ?? 'i-lucide-circle-dot'"
               variant="soft"
-              icon="i-lucide-check"
-              :label="installment.status === 'partial' ? 'Receber restante' : 'Pagar'"
-              :loading="payingId === installment.id"
-              :disabled="!!payingId"
-              @click="requestPay(installment)"
+              size="md"
+              class="absolute left-3 top-3"
             />
-          </div>
-        </div>
-
-        <!-- Pending lines can be rescheduled/renegotiated; any line can be deleted -->
-        <div v-if="(canUpdate && installment.status === 'pending') || canDeleteInstallment" class="mt-2 flex items-center justify-end gap-1">
-          <UTooltip v-if="canUpdate && installment.status === 'pending'" text="Editar vencimento/valor">
-            <UButton
-              icon="i-lucide-pencil"
-              color="neutral"
-              variant="ghost"
-              size="xs"
-              @click="requestEdit(installment)"
-            />
-          </UTooltip>
-          <UTooltip v-if="canDeleteInstallment" text="Excluir parcela">
-            <UButton
-              icon="i-lucide-trash-2"
-              color="error"
-              variant="ghost"
-              size="xs"
-              @click="requestDelete(installment)"
-            />
-          </UTooltip>
-        </div>
-
-        <!-- Receipts already settled against this line, each cancellable on its own -->
-        <div v-if="installment.receipts?.length" class="mt-2">
-          <button
-            type="button"
-            class="text-xs text-muted underline-offset-2 hover:underline"
-            @click="toggleReceipts(installment)"
-          >
-            {{ expandedInstallmentId === installment.id ? 'Ocultar' : 'Ver' }} recebimentos ({{ installment.receipts.length }})
-          </button>
-
-          <div v-if="expandedInstallmentId === installment.id" class="mt-2 space-y-1.5">
-            <div
-              v-for="receipt in installment.receipts"
-              :key="receipt.id"
-              class="flex items-center justify-between gap-2 rounded border border-default bg-default px-2 py-1.5 text-xs"
+            <UDropdownMenu
+              v-if="getInstallmentActions(installment).length"
+              :items="[getInstallmentActions(installment)]"
+              :content="{ align: 'end' }"
             >
-              <div class="min-w-0">
-                <p class="font-medium text-highlighted">
-                  {{ formatCurrency(receipt.amount) }}
-                </p>
-                <p class="text-muted">
-                  {{ formatDate(receipt.due_date) }} · {{ paymentMethodLabel[receipt.payment_method || ''] || receipt.payment_method || '—' }}
-                </p>
-              </div>
-              <UTooltip v-if="canUpdate" text="Desfazer este recebimento">
-                <UButton
-                  icon="i-lucide-undo-2"
-                  color="error"
-                  variant="ghost"
-                  size="xs"
-                  @click="requestUndoReceipt(installment, receipt)"
-                />
-              </UTooltip>
+              <UButton
+                icon="i-lucide-ellipsis-vertical"
+                color="neutral"
+                variant="ghost"
+                size="sm"
+                class="absolute right-2 top-2"
+                aria-label="Ações da parcela"
+              />
+            </UDropdownMenu>
+          </div>
+
+          <!-- Número da parcela sobreposto à faixa -->
+          <div class="-mt-8 flex flex-col items-center px-4 text-center">
+            <div class="rounded-full bg-default p-1 shadow-sm">
+              <UAvatar
+                :text="installmentCircleText(installment)"
+                :icon="installmentCircleIcon(installment)"
+                size="xl"
+                class="font-semibold text-primary"
+                :style="{ backgroundColor: 'color-mix(in srgb, var(--ui-primary) 18%, var(--ui-bg))' }"
+              />
+            </div>
+
+            <h4 class="mt-2 text-sm font-semibold text-highlighted">
+              {{ installmentLabel(installment) }}
+            </h4>
+            <p class="mt-1 text-lg font-semibold text-highlighted">
+              {{ formatCurrency(installment.amount) }}
+            </p>
+
+            <p v-if="installment.status === 'partial'" class="mt-1 text-xs text-info">
+              Recebido {{ formatCurrency(installment.received_amount ?? 0) }} — falta {{ formatCurrency(remainingBalance(installment)) }}
+            </p>
+
+            <div class="mt-1.5 space-y-0.5 text-xs text-muted">
+              <p>{{ dueDateText(installment) }}</p>
+              <p v-if="installment.payment_date" class="text-success">
+                Paga em {{ formatDate(installment.payment_date) }}
+              </p>
             </div>
           </div>
-        </div>
+
+          <!-- Rodapé: recebimentos (accordion) e/ou ação de pagar -->
+          <div v-if="installment.receipts?.length || canPayInstallment(installment)" class="mt-3 px-4 pb-4">
+            <div class="border-t border-default">
+              <UAccordion
+                v-if="installment.receipts?.length"
+                :items="receiptsAccordionItems"
+                :ui="{ trigger: 'text-sm', body: 'pb-1' }"
+              >
+                <template #default>
+                  <span>Recebimentos</span>
+                </template>
+                <template #body>
+                  <div class="space-y-2">
+                    <div
+                      v-for="receipt in installment.receipts"
+                      :key="receipt.id"
+                      class="flex items-center justify-between gap-3 rounded-xl border border-default bg-elevated/60 px-3 py-2.5"
+                    >
+                      <p class="min-w-0 flex-1 truncate text-sm font-semibold text-highlighted">
+                        {{ formatDate(receipt.due_date) }} · {{ paymentMethodLabel[receipt.payment_method || ''] || receipt.payment_method || '—' }}
+                      </p>
+                      <div class="flex shrink-0 items-center gap-3">
+                        <span class="text-sm font-semibold tabular-nums text-highlighted">
+                          {{ formatCurrency(receipt.amount) }}
+                        </span>
+                        <UTooltip v-if="canCancel" text="Desfazer este recebimento">
+                          <UButton
+                            icon="i-lucide-undo-2"
+                            color="error"
+                            variant="ghost"
+                            size="sm"
+                            @click="requestUndoReceipt(installment, receipt)"
+                          />
+                        </UTooltip>
+                      </div>
+                    </div>
+                  </div>
+                </template>
+              </UAccordion>
+
+              <div v-if="canPayInstallment(installment)" class="flex justify-center pt-3">
+                <UButton
+                  size="sm"
+                  color="success"
+                  icon="i-lucide-check"
+                  class="rounded-full"
+                  :label="installment.status === 'partial' ? 'Receber restante' : 'Pagar parcela'"
+                  :loading="payingId === installment.id"
+                  :disabled="!!payingId"
+                  @click="requestPay(installment)"
+                />
+              </div>
+            </div>
+          </div>
+          <div v-else class="pb-4" />
+        </article>
       </div>
     </div>
   </UCard>
@@ -433,17 +466,17 @@ async function confirmUndoReceipt() {
         </p>
 
         <UFormField label="Valor recebido agora">
-          <UiCurrencyInput v-model="payAmount" class="w-full" />
+          <UiCurrencyInput v-model="payAmount" prefix="R$" class="w-full" />
         </UFormField>
 
-        <div v-if="isLoadingPayOptions" class="flex items-center gap-2 text-xs text-muted">
-          <UIcon name="i-lucide-loader-circle" class="size-3.5 animate-spin" />
-          Carregando contas e maquininhas...
-        </div>
+        <!-- Texto só para leitores de tela/testes; visualmente o carregamento é o skeleton dos campos. -->
+        <span v-if="isLoadingPayOptions" class="sr-only">Carregando contas e maquininhas...</span>
 
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <UFormField label="Conta bancária">
+            <USkeleton v-if="isLoadingPayOptions" class="h-8 w-full" />
             <USelectMenu
+              v-else
               v-model="payBankAccountId"
               :items="bankAccountOptions"
               value-key="value"
@@ -464,7 +497,9 @@ async function confirmUndoReceipt() {
         </div>
 
         <UFormField v-if="showTerminalField" label="Maquininha">
+          <USkeleton v-if="isLoadingPayOptions" class="h-8 w-full" />
           <USelectMenu
+            v-else
             v-model="payPaymentTerminalId"
             :items="paymentTerminalOptions"
             value-key="value"
@@ -479,7 +514,7 @@ async function confirmUndoReceipt() {
   <!-- Edit a pending line -->
   <AppConfirmModal
     :open="!!editingInstallment"
-    title="Editar parcela"
+    title="Editar registro"
     confirm-label="Salvar"
     confirm-color="primary"
     :loading="isSavingEdit"
@@ -495,7 +530,7 @@ async function confirmUndoReceipt() {
           <UiDatePicker v-model="editDueDate" class="w-full" />
         </UFormField>
         <UFormField label="Valor esperado">
-          <UiCurrencyInput v-model="editAmount" class="w-full" />
+          <UiCurrencyInput v-model="editAmount" prefix="R$" class="w-full" />
         </UFormField>
       </div>
     </template>
@@ -504,8 +539,8 @@ async function confirmUndoReceipt() {
   <!-- Delete a line (any status) — reason always required -->
   <AppConfirmModal
     :open="!!deletingInstallment"
-    title="Excluir parcela"
-    confirm-label="Excluir parcela"
+    title="Excluir registro"
+    confirm-label="Excluir registro"
     confirm-color="error"
     :loading="isDeletingInstallment"
     :confirm-disabled="!deletionReasonValid"

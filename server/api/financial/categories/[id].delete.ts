@@ -1,7 +1,9 @@
 import { defineEventHandler, getRouterParam, createError } from 'h3'
 import { getSupabaseAdminClient } from '../../../utils/supabase'
 import { requireAuthUser } from '../../../utils/require-auth'
+import { requireOrgPermission } from '../../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../../utils/organization'
+import { recordAudit } from '../../../utils/audit/record'
 
 /**
  * DELETE /api/financial/categories/:id
@@ -9,6 +11,7 @@ import { resolveOrganizationId } from '../../../utils/organization'
  */
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
+  await requireOrgPermission(authUser.id, 'financial.delete', event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
 
@@ -17,7 +20,7 @@ export default defineEventHandler(async (event) => {
 
   const { data: existing } = await supabase
     .from('financial_categories')
-    .select('id')
+    .select('*')
     .eq('id', id)
     .eq('organization_id', organizationId)
     .is('deleted_at', null)
@@ -40,6 +43,8 @@ export default defineEventHandler(async (event) => {
     .eq('organization_id', organizationId)
 
   if (error) throw createError({ statusCode: 500, statusMessage: error.message })
+
+  recordAudit(event, { before: existing })
 
   return { success: true }
 })

@@ -1,9 +1,11 @@
 import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
+import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
+  await requireOrgPermission(authUser.id, 'products.update', event)
   const supabase = getSupabaseAdminClient()
 
   const organizationId = await resolveOrganizationId(event, authUser.id)
@@ -31,7 +33,7 @@ export default defineEventHandler(async (event) => {
   } = body
 
   const productCode = code === undefined ? undefined : Number(code)
-  if (code !== undefined && (!Number.isSafeInteger(productCode) || productCode <= 0))
+  if (code !== undefined && (!Number.isSafeInteger(productCode) || productCode! <= 0))
     throw createError({ statusCode: 400, statusMessage: 'O código do produto deve ser um número inteiro positivo' })
 
   const { data: item, error } = await supabase
@@ -50,6 +52,7 @@ export default defineEventHandler(async (event) => {
       updated_by: authUser.email
     })
     .eq('id', id)
+    .eq('organization_id', organizationId)
     .select()
     .single()
 

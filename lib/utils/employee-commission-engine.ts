@@ -214,9 +214,30 @@ export interface CommissionOrderItemInput {
   quantity: number
 }
 
+/**
+ * Intermediate numbers behind one item's commission, exposed so the UI/PDF can
+ * show the calculation step by step. Purely informational: computed from the same
+ * values as `amount`, never fed back into it.
+ */
+export interface CommissionItemCalc {
+  quantity: number
+  /** Item total, already quantity-multiplied (before discount). */
+  itemTotal: number
+  /** This item's share of the order discount (prorated over the employee's eligible items). */
+  discount: number
+  /** This item's share of the order taxes (same proration). */
+  taxes: number
+  /** itemTotal − discount. */
+  revenue: number
+  itemCost: number
+  /** max(0, revenue − itemCost − taxes). */
+  profit: number
+}
+
 export interface CommissionOrderItemResult {
   amount: number
   rule: ResolvedCommissionRule
+  calc: CommissionItemCalc
 }
 
 export interface EmployeeOrderCommissionResult {
@@ -285,9 +306,18 @@ export function computeEmployeeOrderCommission(
     const profit = Math.max(0, revenue - item.cost - itemTaxes)
 
     const amount = computeCommissionAmount(rule, { revenue, profit, quantity })
-    allMatches[index] = { amount, rule }
+    const calc: CommissionItemCalc = {
+      quantity,
+      itemTotal: item.total,
+      discount: itemDiscount,
+      taxes: itemTaxes,
+      revenue,
+      itemCost: item.cost,
+      profit
+    }
+    allMatches[index] = { amount, rule, calc }
     if (amount > 0) {
-      perItem[index] = { amount, rule }
+      perItem[index] = { amount, rule, calc }
       total = roundMoney(total + amount)
     }
   }
@@ -440,25 +470,17 @@ export function getActiveOverridePlanIds(log: CommissionManualAdjustmentLogEntry
 }
 
 /**
- * The rules to actually use for each employee on this order: a PATCH of
- * their active override plan's rules (if any — looked up in
- * planRulesByPlanId, see getActiveOverridePlanIds() above for what that map
- * needs to contain) over their normal resolved plan rules — not a full
- * replacement. An override only ever covers some of the categories an
- * employee's standard plan(s) cover; categories it doesn't mention keep
- * using the standard rule. E.g. employee's standard plan has 9% on
- * "cabeçote" and 20% on "motor"; applying an override plan with just 15% on
- * "cabeçote" makes cabeçote items use 15%, but motor items keep 20% — the
- * override didn't touch that category, so there's nothing to patch.
- *
- * This falls out of getApplicableCommissionRule()'s existing "first
- * matching rule in the array wins" resolution for free: putting the
- * override's rules BEFORE the standard rules in the combined list means an
- * item's category resolves against the override first (specific rule, then
- * the override's own catch-all if it has one) and only reaches the standard
- * rules — specific, then its catch-all — when the override has neither. No
- * change needed in getApplicableCommissionRule()/computeEmployeeOrderCommission()
- * themselves.
+ * The rules to actually use for each employee on this order. The override
+ * plan's rules WIN over the employee's standard plan (PR-13, D-8):
+ *   - override WITH a catch-all (is_default): covers every category, so the
+ *     standard plan is never used (only the override's rules are returned);
+ *   - override WITHOUT a catch-all: covers only the categories it declares;
+ *     the others fall back to the standard plan. Override rules are placed
+ *     BEFORE the standard ones, so a category the override declares resolves
+ *     to the override even when the standard plan has a specific rule for it.
+ * E.g. standard plan has 9% on "cabeçote" and 20% on "motor"; an override with
+ * just 15% on "cabeçote" makes cabeçote use 15% and motor keep 20%.
+ * Without an active override the standard rules are used unchanged.
  *
  * Callers use this in place of the raw rulesByEmployeeId map wherever they
  * compute commission for an existing order (release, item snapshot sync,
@@ -478,7 +500,8 @@ export function resolveEffectiveCommissionRules(
 
     const overrideRules = planRulesByPlanId.get(override.commissionPlanId) ?? []
     const standardRules = rulesByEmployeeId.get(employeeId) ?? []
-    result.set(employeeId, [...overrideRules, ...standardRules])
+    const coversAll = overrideRules.some(rule => rule.is_default)
+    result.set(employeeId, coversAll ? [...overrideRules] : [...overrideRules, ...standardRules])
   }
   return result
 }

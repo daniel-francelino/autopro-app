@@ -1,9 +1,12 @@
 import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
+import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
+import { recordAudit } from '../../utils/audit/record'
 
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
+  await requireOrgPermission(authUser.id, 'authorizations.create', event)
   const supabase = getSupabaseAdminClient()
 
   const organizationId = await resolveOrganizationId(event, authUser.id)
@@ -23,7 +26,7 @@ export default defineEventHandler(async (event) => {
   const nextNumber = String((count ?? 0) + 1).padStart(5, '0')
   const requestNumber = `SOL-${nextNumber}`
 
-  const totalAmount = body.items.reduce((sum: number, item: any) => sum + (parseFloat(item.estimated_total_price) || 0), 0)
+  const totalAmount = body.items.reduce((sum: number, item: { estimated_total_price?: string | number | null }) => sum + (parseFloat(String(item.estimated_total_price)) || 0), 0)
 
   const { data: item, error } = await supabase
     .from('purchase_requests')
@@ -47,6 +50,8 @@ export default defineEventHandler(async (event) => {
 
   if (error)
     throw createError({ statusCode: 500, statusMessage: error.message })
+
+  recordAudit(event, { after: item })
 
   return { item }
 })

@@ -18,7 +18,15 @@ const requestHeaders = import.meta.server
 const canView = computed(() => workshop.can(ActionCode.SETTINGS_VIEW))
 const canUpdate = computed(() => workshop.can(ActionCode.SETTINGS_UPDATE))
 
-type OrgData = Record<string, any>
+type ViaCepResponse = {
+  erro?: boolean | string
+  logradouro?: string
+  bairro?: string
+  localidade?: string
+  uf?: string
+}
+
+type OrgData = Record<string, unknown>
 
 const schema = z.object({
   name: z.string().min(2, 'Nome deve ter ao menos 2 caracteres'),
@@ -46,8 +54,23 @@ const schema = z.object({
   state_registration: z.string().optional().nullable(),
   fiscal_regime: z.string().optional().nullable(),
   logo_url: z.string().optional().nullable(),
-  initial_service_order_number: z.number().int().min(1).optional().nullable()
+  initial_service_order_number: z.number().int().min(1).optional().nullable(),
+  commission_release_mode: z.enum(['proportional', 'full']).optional(),
+  commission_due_mode: z.enum(['next_month_day', 'days_after']).optional(),
+  commission_due_day: z.number().int().min(1, 'Informe um dia de 1 a 28').max(28, 'Informe um dia de 1 a 28').optional(),
+  commission_due_days: z.number().int().min(1, 'Informe de 1 a 365 dias').max(365, 'Informe de 1 a 365 dias').optional(),
+  auto_create_appointment: z.boolean().optional()
 })
+
+const commissionDueModeOptions = [
+  { label: 'Dia fixo do mês seguinte', value: 'next_month_day' },
+  { label: 'N dias após a conclusão da OS', value: 'days_after' }
+]
+
+const commissionReleaseModeOptions = [
+  { label: 'Conforme o recebimento', value: 'proportional' },
+  { label: 'Integral ao gerar o pagamento', value: 'full' }
+]
 
 type Schema = z.output<typeof schema>
 
@@ -59,9 +82,15 @@ const {
   requestFetch<OrgData>('/api/organizations', { headers: requestHeaders })
 )
 
-const form = reactive<Partial<Schema>>({})
+// Banco sem a migration 124: o GET não traz as colunas da vigência. Nesse caso a seção some e o PUT não as envia
+// (senão salvar qualquer configuração da empresa falharia por coluna inexistente).
+const dueColumnsAvailable = computed(() => !!orgData.value && 'commission_due_mode' in (orgData.value as object))
 
-function fillForm(data: OrgData | null) {
+// Estado do formulario: campos nullable do schema sao tratados como opcionais na UI (tipo apenas)
+type FormState = { [K in Exclude<keyof Schema, 'logo_url'>]?: NonNullable<Schema[K]> } & { logo_url?: string | null }
+const form = reactive<FormState>({})
+
+function fillForm(data: OrgData | null | undefined) {
   if (!data) return
   Object.assign(form, {
     name: data.name ?? '',
@@ -84,7 +113,12 @@ function fillForm(data: OrgData | null) {
     state_registration: data.state_registration ?? '',
     fiscal_regime: data.fiscal_regime ?? '',
     logo_url: data.logo_url ?? null,
-    initial_service_order_number: data.initial_service_order_number ?? 1
+    initial_service_order_number: data.initial_service_order_number ?? 1,
+    commission_release_mode: data.commission_release_mode === 'proportional' ? 'proportional' : 'full',
+    commission_due_mode: data.commission_due_mode === 'days_after' ? 'days_after' : 'next_month_day',
+    commission_due_day: Number(data.commission_due_day) >= 1 && Number(data.commission_due_day) <= 28 ? Number(data.commission_due_day) : 5,
+    commission_due_days: Number(data.commission_due_days) >= 1 ? Number(data.commission_due_days) : 30,
+    auto_create_appointment: data.auto_create_appointment === true
   })
 }
 
@@ -149,9 +183,10 @@ async function onSubmit(_event: FormSubmitEvent<Schema>) {
   if (isSaving.value || !canUpdate.value) return
   isSaving.value = true
   try {
+    const { commission_due_mode: _dueMode, commission_due_day: _dueDay, commission_due_days: _dueDays, ...formWithoutDue } = form
     await $fetch('/api/organizations', {
       method: 'PUT',
-      body: form
+      body: dueColumnsAvailable.value ? form : formWithoutDue
     })
     await refresh()
     toast.add({
@@ -182,7 +217,7 @@ async function lookupCep() {
   if (cep.length !== 8) return
   isLoadingCep.value = true
   try {
-    const res = await $fetch<any>(`https://viacep.com.br/ws/${cep}/json/`)
+    const res = await $fetch<ViaCepResponse>(`https://viacep.com.br/ws/${cep}/json/`)
     if (res.erro) {
       toast.add({ title: 'CEP não encontrado', color: 'warning' })
       return
@@ -735,16 +770,148 @@ async function syncFiscalCompany(overrides: Record<string, unknown> = {}) {
 
         <UFormField
           name="initial_service_order_number"
-          label="Número inicial de OS"
-          description="As novas ordens de serviço serão numeradas a partir deste valor."
           class="grid gap-2"
         >
+          <template #label>
+            <span class="inline-flex items-center gap-1.5">
+              Número inicial de OS
+              <UTooltip
+                :content="{ side: 'right' }"
+                :ui="{ content: 'h-auto max-w-xs whitespace-normal py-2' }"
+                text="As novas ordens de serviço serão numeradas a partir deste valor."
+              >
+                <UIcon
+                  name="i-lucide-info"
+                  class="size-4 text-muted cursor-help"
+                  aria-label="Como funciona o número inicial de OS"
+                />
+              </UTooltip>
+            </span>
+          </template>
           <UInput
             v-model.number="form.initial_service_order_number"
             type="number"
             min="1"
             :disabled="!canUpdate"
             class="w-full sm:max-w-32"
+          />
+        </UFormField>
+
+        <UFormField
+          name="commission_release_mode"
+          class="grid gap-2 mt-4"
+        >
+          <template #label>
+            <span class="inline-flex items-center gap-1.5">
+              Liberação de comissão
+              <UTooltip
+                :content="{ side: 'right' }"
+                :ui="{ content: 'h-auto max-w-xs whitespace-normal py-2' }"
+                text="Vale para novas OS e para OS que ainda não tiveram comissão liberada. Conforme o recebimento: libera proporcional ao que o cliente pagou e o estorno desfaz a parte pendente. Integral ao gerar o pagamento: libera o valor total ao gerar o plano de pagamento e o estorno não desfaz."
+              >
+                <UIcon
+                  name="i-lucide-info"
+                  class="size-4 text-muted cursor-help"
+                  aria-label="Como funciona a liberação de comissão"
+                />
+              </UTooltip>
+            </span>
+          </template>
+          <USelect
+            v-model="form.commission_release_mode"
+            :items="commissionReleaseModeOptions"
+            value-key="value"
+            :disabled="!canUpdate"
+            class="w-full sm:max-w-72"
+          />
+        </UFormField>
+
+        <template v-if="dueColumnsAvailable">
+          <UFormField
+            name="commission_due_mode"
+            class="grid gap-2 mt-4"
+            help="Vigência é a data prevista para pagar a comissão, calculada a partir da conclusão da OS. Mudar a regra vale só para comissões geradas daqui em diante; as existentes não mudam."
+          >
+            <template #label>
+              <span class="inline-flex items-center gap-1.5">
+                Vigência das comissões
+                <UTooltip
+                  :content="{ side: 'right' }"
+                  :ui="{ content: 'h-auto max-w-xs whitespace-normal py-2' }"
+                  text="Dia fixo do mês seguinte: a comissão vence no dia escolhido do mês seguinte à conclusão da OS. N dias após a conclusão: vence em N dias corridos depois da conclusão da OS."
+                >
+                  <UIcon
+                    name="i-lucide-info"
+                    class="size-4 text-muted cursor-help"
+                    aria-label="Como funciona a vigência das comissões"
+                  />
+                </UTooltip>
+              </span>
+            </template>
+            <URadioGroup
+              v-model="form.commission_due_mode"
+              :items="commissionDueModeOptions"
+              value-key="value"
+              :disabled="!canUpdate"
+            />
+          </UFormField>
+
+          <UFormField
+            v-if="form.commission_due_mode !== 'days_after'"
+            name="commission_due_day"
+            label="Dia do mês seguinte (1 a 28)"
+            class="grid gap-2 mt-4"
+          >
+            <UInput
+              v-model.number="form.commission_due_day"
+              type="number"
+              min="1"
+              max="28"
+              :disabled="!canUpdate"
+              class="w-full sm:max-w-32"
+            />
+          </UFormField>
+
+          <UFormField
+            v-else
+            name="commission_due_days"
+            label="Dias após a conclusão da OS (dias corridos)"
+            class="grid gap-2 mt-4"
+          >
+            <UInput
+              v-model.number="form.commission_due_days"
+              type="number"
+              min="1"
+              max="365"
+              :disabled="!canUpdate"
+              class="w-full sm:max-w-32"
+            />
+          </UFormField>
+        </template>
+
+        <UFormField
+          name="auto_create_appointment"
+          class="grid gap-2 mt-4"
+        >
+          <template #label>
+            <span class="inline-flex items-center gap-1.5">
+              Agendamento automático na OS
+              <UTooltip
+                :content="{ side: 'right' }"
+                :ui="{ content: 'h-auto max-w-xs whitespace-normal py-2' }"
+                text="Ao criar uma nova OS, pede data e horário e cria o agendamento automaticamente ao salvar."
+              >
+                <UIcon
+                  name="i-lucide-info"
+                  class="size-4 text-muted cursor-help"
+                  aria-label="Como funciona o agendamento automático"
+                />
+              </UTooltip>
+            </span>
+          </template>
+          <USwitch
+            v-model="form.auto_create_appointment"
+            :disabled="!canUpdate"
           />
         </UFormField>
       </UPageCard>

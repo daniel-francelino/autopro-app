@@ -31,6 +31,9 @@ export interface FinancialCategory {
   icon: string | null
   color: string | null
   type: TransactionType
+  expense_group?: string
+  expense_behavior?: string
+  counts_in_result?: boolean
   createdAt: string
 }
 
@@ -108,12 +111,18 @@ export interface CreateCategoryPayload {
   icon?: string
   color?: string
   type: TransactionType
+  expense_group?: string
+  expense_behavior?: string
+  counts_in_result?: boolean
 }
 
 export interface UpdateCategoryPayload {
   name?: string
   icon?: string
   color?: string
+  expense_group?: string
+  expense_behavior?: string
+  counts_in_result?: boolean
 }
 
 export interface CreateIncomePayload {
@@ -225,4 +234,56 @@ export interface MonthlyComparison {
   currentMonthExpenses: number
   previousMonthIncome: number
   previousMonthExpenses: number
+}
+
+export interface BankAccount {
+  id: string
+  account_name?: string | null
+  account_type?: string | null
+  bank_name?: string | null
+  branch?: string | null
+  account_number?: string | null
+  initial_balance?: number | string | null
+  current_balance?: number | string | null
+  preferred_payment_method?: string | null
+  is_active?: boolean | null
+  notes?: string | null
+  [key: string]: unknown
+}
+
+export interface PaymentTerminal {
+  id: string
+  terminal_name?: string | null
+  provider_company?: string | null
+  payment_receipt_days?: number | string | null
+  is_active?: boolean | null
+  [key: string]: unknown
+}
+
+export interface Tax {
+  id: string
+  name?: string | null
+  type?: string | null
+  rate?: number | string | null
+  [key: string]: unknown
+}
+
+/** Metodos de pagamento aceitos nas baixas de OS (valores persistidos). */
+export type PaymentMethod = 'pix' | 'cash' | 'credit_card' | 'debit_card' | 'bank_slip' | 'transfer' | 'check'
+
+/**
+ * Conta bancaria resumida usada em seletores/baixas.
+ * `preferred_payment_method` e texto livre (nao e `PaymentMethod`); normalizar com `normalizePaymentMethod`.
+ */
+export interface BankAccountItem {
+  id: string
+  account_name: string
+  bank_name?: string | null
+  preferred_payment_method?: string | null
+}
+
+export interface PaymentTerminalItem {
+  id: string
+  terminal_name: string
+  provider_company: string | null
 }

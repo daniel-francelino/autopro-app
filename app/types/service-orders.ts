@@ -6,6 +6,7 @@ export type ServiceOrder = {
   status: string
   payment_status: string | null
   is_installment: boolean
+  installment_count?: number | null
   client_id: string | null
   client_name: string | null
   vehicle_id: string | null
@@ -17,7 +18,7 @@ export type ServiceOrder = {
   responsible_name: string | null
   responsible_names: string[]
   has_commissions: boolean
-  installments_progress: { paid: number, total: number } | null
+  installments_progress: { paid: number, total: number, plan_count?: number, allocated?: number } | null
   commission_release_mode?: string | null
 }
 
@@ -122,6 +123,8 @@ export type ServiceOrderCommission = {
   description: string | null
   payment_date: string | null
   reference_date: string | null
+  /** Vigência: data civil (YYYY-MM-DD) prevista para pagar; nula em legado/sem coluna. */
+  due_date?: string | null
 }
 
 export type ServiceOrderEmployee = {
@@ -194,12 +197,13 @@ export type ServiceOrderDetailFull = {
   employees: ServiceOrderEmployee[]
   installments: ServiceOrderInstallment[]
   commissions: ServiceOrderCommission[]
-  editLogs: {
-    id: string
-    created_at: string
-    action?: string | null
-    changed_by?: string | null
-    changes?: Record<string, unknown> | null
-  }[]
   responsibleNames: { employee_id: string, name: string | null }[]
+}
+
+/** Produto mestre (catalogo) vinculado a OS; `description`/`notes` opcionais. */
+export type MasterProductItem = {
+  id: string
+  name: string
+  description?: string | null
+  notes?: string | null
 }

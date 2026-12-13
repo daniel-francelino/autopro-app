@@ -2,11 +2,11 @@
 import { watchDebounced } from '@vueuse/core'
 import type { RowSelectionState, SortingState } from '@tanstack/table-core'
 import { ActionCode } from '~/constants/action-codes'
+import type { ViewMode } from '~/types/ui'
 
 definePageMeta({ layout: 'app' })
 useSeoMeta({ title: 'Devoluções' })
 
-type ViewMode = 'table' | 'card'
 type ReturnStatusFilter = 'all' | 'pending' | 'completed'
 type ReturnReasonFilter = 'all' | 'warranty' | 'wrong_part' | 'manufacturing_defect' | 'damaged_product' | 'incompatible' | 'other'
 
@@ -1101,7 +1101,7 @@ const lineColumns = [
     </template>
 
     <template #footer>
-      <div class="flex justify-end gap-2">
+      <div class="flex justify-between gap-2">
         <UButton
           label="Cancelar"
           color="neutral"

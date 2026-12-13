@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { ActionCode } from '~/constants/action-codes'
 import type { SortingState } from '@tanstack/vue-table'
 import type { SupplierDetailData } from '~/components/reports/suppliers/SuppliersDetailSlideover.vue'
 
-interface SupplierReportItem {
+type SupplierReportItem = {
   id: string
   name: string
   tradeName: string | null
@@ -18,6 +19,7 @@ interface SupplierReportItem {
   averagePurchase: number
   lastPurchase: string | null
   topItems: Array<[string, number]>
+  isNoSupplier?: boolean
 }
 
 interface SuppliersReportResponse {
@@ -38,7 +40,11 @@ interface SuppliersReportResponse {
   }
 }
 
-definePageMeta({ layout: 'app' })
+definePageMeta({
+  layout: 'app',
+  middleware: 'workshop-permission',
+  requiredPermission: ActionCode.REPORTS_SUPPLIERS
+})
 useSeoMeta({ title: 'Relatório de Fornecedores' })
 
 const requestFetch = useRequestFetch()
@@ -47,6 +53,7 @@ const toast = useToast()
 
 const { dateFrom, dateTo } = useReportDateRange()
 const search = useReportQueryParam('q', '')
+const debouncedSearch = refDebounced(search, 400)
 const page = useReportQueryParam('page', 1)
 const pageSize = 20
 const supplierIds = useReportQueryParam('suppliers', [] as string[])
@@ -54,8 +61,8 @@ const detailOpen = ref(false)
 const detailLoading = ref(false)
 const detailData = ref<SupplierDetailData | null>(null)
 
-const sortByParam = useReportQueryParam('sortBy', 'totalPurchased')
-const sortOrderParam = useReportQueryParam('sortOrder', 'desc')
+const sortByParam = useReportQueryParam<string>('sortBy', 'totalPurchased')
+const sortOrderParam = useReportQueryParam<string>('sortOrder', 'desc')
 const sorting = computed<SortingState>({
   get: () => [{ id: sortByParam.value, desc: sortOrderParam.value !== 'asc' }],
   set: (val) => {
@@ -77,12 +84,12 @@ const sortByMap: Record<string, string> = {
 const sortBy = computed(() => sortByMap[sortByParam.value] ?? 'totalPurchased')
 const sortOrder = computed(() => sortOrderParam.value)
 
-watch([dateFrom, dateTo, search, supplierIds, sortBy, sortOrder], () => {
+watch([dateFrom, dateTo, debouncedSearch, supplierIds, sortBy, sortOrder], () => {
   page.value = 1
 })
 
 const queryKey = computed(() =>
-  `report-suppliers-${dateFrom.value}-${dateTo.value}-${page.value}-${search.value}-${supplierIds.value.join(',')}-${sortBy.value}-${sortOrder.value}`
+  `report-suppliers-${dateFrom.value}-${dateTo.value}-${page.value}-${debouncedSearch.value}-${supplierIds.value.join(',')}-${sortBy.value}-${sortOrder.value}`
 )
 
 const { data, status } = await useAsyncData(
@@ -94,7 +101,7 @@ const { data, status } = await useAsyncData(
       dateTo: dateTo.value,
       page: page.value,
       pageSize,
-      searchTerm: search.value || undefined,
+      searchTerm: debouncedSearch.value || undefined,
       supplierIds: supplierIds.value.length ? supplierIds.value : undefined,
       sortBy: sortBy.value,
       sortOrder: sortOrder.value
@@ -150,7 +157,7 @@ async function openDetail(row: SupplierReportItem) {
         dateFrom: dateFrom.value,
         dateTo: dateTo.value,
         supplierIds: supplierIds.value.length ? supplierIds.value : undefined,
-        searchTerm: search.value || undefined
+        searchTerm: debouncedSearch.value || undefined
       }
     })
 
@@ -252,6 +259,7 @@ async function openDetail(row: SupplierReportItem) {
               color="neutral"
               variant="ghost"
               size="xs"
+              :disabled="Boolean(row.original.isNoSupplier)"
               @click="openDetail(row.original as SupplierReportItem)"
             />
           </template>

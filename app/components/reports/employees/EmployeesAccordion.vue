@@ -24,7 +24,7 @@ const props = defineProps<{
   paymentStatusFilters: string[]
   paymentMethods: string[]
   commissionStatus: string[]
-  recordType: string[]
+  viewMode: 'completed' | 'custom'
 }>()
 
 const openValues = ref<string[]>([])
@@ -76,7 +76,7 @@ const items = computed(() => props.employees.map(employee => ({
         :payment-status-filters="paymentStatusFilters"
         :payment-methods="paymentMethods"
         :commission-status="commissionStatus"
-        :record-type="recordType"
+        :view-mode="viewMode"
       />
     </template>
   </UAccordion>

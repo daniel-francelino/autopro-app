@@ -1,4 +1,5 @@
 import { defineEventHandler, getRouterParam, createError } from 'h3'
+import { assertNfseBelongsToOrg } from '../../../../utils/nfse-ownership'
 import { requireOrgPermission } from '../../../../utils/require-org-permission'
 import {
   getFocusNfeApiBaseUrl,
@@ -11,12 +12,14 @@ import type { WebhookTrigger } from '../../../../types/fiscal'
 
 export default defineEventHandler(async (event) => {
   const user = await requireAuthUser(event)
-  await requireOrgPermission(user.id, 'service_invoice.update')
+  await requireOrgPermission(user.id, 'service_invoice.update', event)
 
   const reference = getRouterParam(event, 'reference')
   if (!reference) {
     throw createError({ statusCode: 400, message: 'reference é obrigatório' })
   }
+
+  await assertNfseBelongsToOrg(event, user.id, reference)
 
   const authHeader = getFocusNfeBasicAuthHeader()
   const apiBaseUrl = getFocusNfeApiBaseUrl()

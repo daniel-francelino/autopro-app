@@ -1,7 +1,11 @@
 import { defineEventHandler, readBody, createError } from 'h3'
 import { getSupabaseAdminClient } from '../../../utils/supabase'
 import { requireAuthUser } from '../../../utils/require-auth'
+import { requireOrgPermission } from '../../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../../utils/organization'
+import { recordAudit } from '../../../utils/audit/record'
+import { DEFAULT_EXPENSE_GROUP, EXPENSE_GROUPS, defaultCountsInResult, isExpenseGroupKey } from '../../../../lib/utils/expense-groups'
+import { DEFAULT_EXPENSE_BEHAVIOR, EXPENSE_BEHAVIORS, isExpenseBehaviorKey } from '../../../../lib/utils/expense-behavior'
 
 /**
  * POST /api/financial/categories
@@ -9,6 +13,7 @@ import { resolveOrganizationId } from '../../../utils/organization'
  */
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
+  await requireOrgPermission(authUser.id, 'financial.update', event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
 
@@ -22,6 +27,37 @@ export default defineEventHandler(async (event) => {
 
   if (!name) throw createError({ statusCode: 400, statusMessage: 'O campo "name" é obrigatório' })
   if (!['income', 'expense'].includes(type)) throw createError({ statusCode: 400, statusMessage: 'O campo "type" deve ser "income" ou "expense"' })
+
+  // Grupo só vale para despesa; income é sempre 'unclassified'. Ausente = 'unclassified'.
+  let expenseGroup: string = DEFAULT_EXPENSE_GROUP
+  if (type === 'expense' && body?.expense_group !== undefined && body?.expense_group !== null && body?.expense_group !== '') {
+    if (!isExpenseGroupKey(body.expense_group)) {
+      throw createError({ statusCode: 400, statusMessage: `O campo "expense_group" é inválido. Valores aceitos: ${EXPENSE_GROUPS.map(g => g.key).join(', ')}` })
+    }
+    expenseGroup = body.expense_group
+  }
+
+  // "Entra no lucro?" só vale para despesa (income = true, sem efeito). Ausente = padrão sugerido pelo grupo.
+  let countsInResult = true
+  if (type === 'expense') {
+    if (body?.counts_in_result !== undefined && body?.counts_in_result !== null) {
+      if (typeof body.counts_in_result !== 'boolean') {
+        throw createError({ statusCode: 400, statusMessage: 'O campo "counts_in_result" deve ser verdadeiro ou falso' })
+      }
+      countsInResult = body.counts_in_result
+    } else {
+      countsInResult = defaultCountsInResult(expenseGroup)
+    }
+  }
+
+  // Comportamento (fixa/variável) só vale para despesa; income é sempre 'unclassified'. Ausente = 'unclassified'.
+  let expenseBehavior: string = DEFAULT_EXPENSE_BEHAVIOR
+  if (type === 'expense' && body?.expense_behavior !== undefined && body?.expense_behavior !== null && body?.expense_behavior !== '') {
+    if (!isExpenseBehaviorKey(body.expense_behavior)) {
+      throw createError({ statusCode: 400, statusMessage: `O campo "expense_behavior" é inválido. Valores aceitos: ${EXPENSE_BEHAVIORS.map(b => b.key).join(', ')}` })
+    }
+    expenseBehavior = body.expense_behavior
+  }
 
   // Matches against is_default rows too — a custom category can't shadow a
   // default one of the same name+type (docs/finance/financial-categories-crud.md,
@@ -46,12 +82,17 @@ export default defineEventHandler(async (event) => {
       type,
       icon,
       color,
+      expense_group: expenseGroup,
+      expense_behavior: expenseBehavior,
+      counts_in_result: countsInResult,
       created_by: authUser.email
     })
     .select()
     .single()
 
   if (error) throw createError({ statusCode: 500, statusMessage: error.message })
+
+  recordAudit(event, { after: category })
 
   return category
 })

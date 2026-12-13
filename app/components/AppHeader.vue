@@ -1,20 +1,10 @@
 <script setup lang="ts">
-import { PostHogEvent } from '~/types/analytics'
-
-const { capture } = usePostHog()
-
-function trackNavigation(label: string, target: string, location: 'header' | 'header-mobile') {
-  capture(PostHogEvent.PublicNavigationClicked, {
-    location,
-    target,
-    target_label: label
-  })
-}
+const { track } = useAnalytics()
 
 const items = computed(() => [{
   label: 'Planos',
   to: '/pricing',
-  onSelect: () => trackNavigation('Pricing', '/pricing', 'header')
+  onSelect: () => track('nav_click')
 }])
 </script>
 
@@ -38,11 +28,12 @@ const items = computed(() => [{
     <template #right>
       <UButton
         icon="i-lucide-log-in"
+        aria-label="Entrar"
         color="neutral"
         variant="ghost"
         to="/login"
         class="lg:hidden"
-        @click="trackNavigation('Login', '/login', 'header')"
+        @click="track('nav_click')"
       />
 
       <UButton
@@ -51,7 +42,7 @@ const items = computed(() => [{
         variant="outline"
         to="/login"
         class="hidden lg:inline-flex"
-        @click="trackNavigation('Login', '/login', 'header')"
+        @click="track('nav_click')"
       />
 
       <UButton
@@ -60,7 +51,7 @@ const items = computed(() => [{
         trailing-icon="i-lucide-arrow-right"
         class="hidden lg:inline-flex"
         to="/signup"
-        @click="trackNavigation('Signup', '/signup', 'header')"
+        @click="track('nav_click')"
       />
     </template>
 
@@ -80,14 +71,14 @@ const items = computed(() => [{
         to="/login"
         block
         class="mb-3"
-        @click="trackNavigation('Login', '/login', 'header-mobile')"
+        @click="track('nav_click')"
       />
       <UButton
         label="Criar conta"
         color="neutral"
         to="/signup"
         block
-        @click="trackNavigation('Signup', '/signup', 'header-mobile')"
+        @click="track('nav_click')"
       />
     </template>
   </UHeader>

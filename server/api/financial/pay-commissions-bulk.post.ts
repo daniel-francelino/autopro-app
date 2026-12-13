@@ -1,15 +1,31 @@
 import { defineEventHandler, readBody, createError } from 'h3'
 import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
+import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
+import { recordAudit } from '../../utils/audit/record'
+import { recordCommissionRecordChanges } from '../../utils/audit/commission-changes'
+import { revertStatementOnAccount } from '../../utils/bank-balance'
 import { resolveDefaultCategoryId } from '../../utils/financial-category-defaults'
 import { softDeleteFinancialTransaction, FINANCIAL_TRANSACTION_DELETION_SOURCES } from '../../utils/financial-transaction-deletion'
+import { dayKeyBRT, noonBRTIso, nowInstantIso } from '../../../lib/utils/brazil-time'
+import { resolveCommissionPayAccount } from '../../utils/commission-pay-account'
+import { OS_SOURCE_POLICIES, buildCommissionPaidEvent, createHistoryCache, historyContext, loadEmployeeNames, prefetchReceivedTotals, recordWithContext } from '../../utils/os-history/events'
 
 /**
  * POST /api/financial/pay-commissions-bulk
- * Pays multiple commission records, creates financial transactions & bank statements.
+ * Pays multiple commission/bonus records, creates financial transactions & bank statements.
  * Migrated from: supabase/functions/payCommissionsBulk
+ *
+ * Per item: conditional reservation (pending -> paid) -> expense -> balance -> statement -> link.
+ * A step failure isolates the item and is undone in reverse order by the amount moved.
  */
+
+// Só comissão e bônus pagam em lote (advance/salary/discount e valores legados são não elegíveis).
+const ELIGIBLE_RECORD_TYPES = new Set(['commission', 'bonus'])
+
+type ItemStatus = 'paid' | 'failed' | 'critical' | 'ineligible'
+type ItemResult = { registroId: string, status: ItemStatus, code?: string, message?: string, lancamentoId?: string }
 
 function normalizeId(value: unknown) {
   const id = String(value ?? '').trim()
@@ -22,13 +38,9 @@ function normalizeNumber(value: unknown) {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
+// Só o dia BRT escolhido ('YYYY-MM-DD' ou instante ISO); inválido/vazio -> null.
 function normalizeIsoDateOrNull(value: unknown) {
-  const raw = String(value ?? '').trim()
-  if (!raw) return null
-  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw
-  const date = new Date(raw)
-  if (Number.isNaN(date.getTime())) return null
-  return date.toISOString().split('T')[0]
+  return dayKeyBRT(String(value ?? ''))
 }
 
 function parseStringArray(value: unknown) {
@@ -49,6 +61,7 @@ function uniquePreserveOrder(ids: string[]) {
 
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
+  await requireOrgPermission(authUser.id, 'financial.update', event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
 
@@ -63,156 +76,279 @@ export default defineEventHandler(async (event) => {
   }
 
   const requestedContaId = normalizeId(body.contaBancariaId)
-  const today = new Date().toISOString().split('T')[0]
-  const dataPagamento = normalizeIsoDateOrNull(body.dataPagamento) || today
+  const nowInstant = nowInstantIso()
+  const today = dayKeyBRT(nowInstant)!
+  const chosenDay = normalizeIsoDateOrNull(body.dataPagamento)
+  // Informada e inválida => 400 do lote antes de qualquer reserva (vazio/ausente = hoje).
+  if (!chosenDay && String(body.dataPagamento ?? '').trim()) {
+    throw createError({ statusCode: 400, statusMessage: 'Data de pagamento inválida' })
+  }
+  const dataPagamento = chosenDay || today
   const dateStrategy = body.dateStrategy === 'reference_date' ? 'reference_date' : 'today'
 
-  let contaBancaria: any = null
+  // Conta validada ANTES de qualquer reserva (organização, não excluída, ativa; preferencial ou 1ª por nome).
+  const contaBancaria = await resolveCommissionPayAccount(supabase, organizationId, requestedContaId)
 
-  if (requestedContaId) {
-    const { data: conta } = await supabase.from('bank_accounts').select('*').eq('id', requestedContaId).eq('organization_id', organizationId).single()
-    if (!conta) throw createError({ statusCode: 400, statusMessage: 'Conta bancária inválida ou acesso negado' })
-    contaBancaria = conta
-  } else {
-    const { data: contasAtivas } = await supabase.from('bank_accounts').select('*').eq('organization_id', organizationId).eq('is_active', true).limit(1)
-    if (!contasAtivas || contasAtivas.length === 0) {
-      throw createError({ statusCode: 400, statusMessage: 'Nenhuma conta bancária ativa encontrada. Configure uma conta bancária antes de pagar comissões.' })
-    }
-    contaBancaria = contasAtivas[0]
-  }
+  const history = historyContext(event, OS_SOURCE_POLICIES.commissionBulk)
+  const paidForHistory: Array<{ registro: Record<string, unknown>, transactionId: string, paymentDate: string }> = []
 
   const salariesCategory = await resolveDefaultCategoryId(supabase, organizationId, 'Salários', 'expense')
+  const contaId = String(contaBancaria?.id || '')
 
-  const results: any[] = []
-  let paidCount = 0, skippedCount = 0, failedCount = 0
+  const results: ItemResult[] = []
+  const counts: Record<ItemStatus, number> = { paid: 0, failed: 0, critical: 0, ineligible: 0 }
+  const push = (r: ItemResult) => {
+    counts[r.status] += 1
+    results.push(r)
+  }
 
   for (const registroId of registroIds) {
-    const resultBase = { registroId }
-
     const { data: registro } = await supabase.from('employee_financial_records').select('*').eq('id', registroId).eq('organization_id', organizationId).is('deleted_at', null).single()
 
+    // Outra organização e id inexistente retornam a mesma falha (não revela existência).
     if (!registro) {
-      failedCount += 1
-      results.push({ ...resultBase, status: 'failed', message: 'Registro não encontrado ou acesso negado' })
+      push({ registroId, status: 'failed', code: 'NOT_FOUND', message: 'Registro não encontrado ou acesso negado' })
       continue
     }
 
-    if (String(registro?.status || '') === 'paid') {
-      skippedCount += 1
-      results.push({ ...resultBase, status: 'skipped', message: 'Já estava pago' })
+    if (!ELIGIBLE_RECORD_TYPES.has(String(registro.record_type || ''))) {
+      push({ registroId, status: 'ineligible', code: 'INELIGIBLE_TYPE', message: 'Tipo de registro não suportado para pagamento em massa' })
       continue
     }
 
-    if (String(registro?.record_type || '') === 'adiantamento') {
-      skippedCount += 1
-      results.push({ ...resultBase, status: 'skipped', message: 'Tipo de registro não suportado para pagamento em massa' })
+    if (String(registro.status || '') === 'paid') {
+      push({ registroId, status: 'failed', code: 'ALREADY_PAID', message: 'Já estava pago' })
       continue
     }
 
-    const contaId = String(contaBancaria?.id || '')
-    if (!contaId) {
-      failedCount += 1
-      results.push({ ...resultBase, status: 'failed', message: 'Conta bancária inválida' })
-      continue
-    }
-
+    // Dia BRT (despesa, extrato, histórico) e instante gravado em payment_date.
+    // Estratégia 'reference_date' (nome mantido por compatibilidade da API): retroage para a VIGÊNCIA efetiva da
+    // comissão (due_date, ou reference_date na falta dela), sem nunca passar de hoje.
+    const vigenciaDay = dayKeyBRT((registro.due_date ?? registro.reference_date) as string | null)
     const registroDataPagamento = dateStrategy === 'reference_date'
-      ? (registro?.reference_date || today)
+      ? (vigenciaDay && vigenciaDay <= today ? vigenciaDay : today)
       : dataPagamento
+    const registroInstante = dateStrategy === 'reference_date' || chosenDay
+      ? noonBRTIso(registroDataPagamento)
+      : nowInstant
+    const valor = normalizeNumber(registro.amount)
+    const description = registro.description || `Pagamento de comissão (${registroId})`
+    const notes = `Pagamento de comissão - ${String(registro.employee_id || '')}`
 
-    let lancamento: any = null
-    let extrato: any = null
-    let saldoAnterior: number | null = null
-    let saldoPosterior: number | null = null
+    // Reserva condicional pending -> paid: só um chamador concorrente obtém 1 linha afetada.
+    const { data: reservedRows, error: reserveError } = await supabase.from('employee_financial_records')
+      .update({ status: 'paid', payment_date: registroInstante, updated_by: authUser.email })
+      .eq('id', registroId)
+      .eq('organization_id', organizationId)
+      .eq('status', 'pending')
+      .is('deleted_at', null)
+      .select('id')
+
+    if (reserveError) {
+      push({ registroId, status: 'failed', code: 'STEP_FAILED', message: reserveError.message })
+      continue
+    }
+    if (!reservedRows || reservedRows.length !== 1) {
+      push({ registroId, status: 'failed', code: 'ALREADY_PAID', message: 'Já estava pago' })
+      continue
+    }
+
+    let lancamentoId: string | null = null
+    let extratoId: string | null = null
     let updatedConta = false
 
     try {
-      const { data: contaAtual } = await supabase.from('bank_accounts').select('*').eq('id', contaId).eq('organization_id', organizationId).single()
+      const { data: contaAtual } = await supabase.from('bank_accounts').select('*').eq('id', contaId).eq('organization_id', organizationId).is('deleted_at', null).single()
       if (!contaAtual) throw new Error('Conta bancária não encontrada ou acesso negado')
 
-      saldoAnterior = normalizeNumber(contaAtual?.current_balance)
-      const valor = normalizeNumber(registro?.amount)
-      saldoPosterior = saldoAnterior - valor
+      const saldoAnterior = normalizeNumber(contaAtual.current_balance)
+      const saldoPosterior = saldoAnterior - valor
 
-      const { data: lancamentoCreated } = await supabase.from('financial_transactions').insert({
-        description: registro?.description || `Pagamento de comissão (${registroId})`,
+      const { data: lancamento, error: lancamentoError } = await supabase.from('financial_transactions').insert({
+        description,
         amount: valor,
         due_date: registroDataPagamento,
         type: 'expense',
         status: 'paid',
+        payment_date: registroDataPagamento,
         category: salariesCategory.name,
         category_id: salariesCategory.id,
         recurrence: 'non_recurring',
         bank_account_id: contaId,
         employee_financial_record_id: registroId,
-        notes: `Pagamento de comissão - ${String(registro?.employee_id || '')}`,
+        notes,
         organization_id: organizationId,
         created_by: authUser.email
       }).select().single()
+      if (lancamentoError || !lancamento) throw new Error(lancamentoError?.message || 'Erro ao criar transação financeira')
+      lancamentoId = lancamento.id
 
-      lancamento = lancamentoCreated
-
-      await supabase.from('bank_accounts').update({ current_balance: saldoPosterior, updated_by: authUser.email }).eq('id', contaId)
+      const { error: saldoError } = await supabase.from('bank_accounts')
+        .update({ current_balance: saldoPosterior, updated_by: authUser.email })
+        .eq('id', contaId)
+        .eq('organization_id', organizationId)
+      if (saldoError) throw new Error(saldoError.message)
       updatedConta = true
 
-      const { data: extratoCreated } = await supabase.from('bank_account_statements').insert({
+      const { data: extrato, error: extratoError } = await supabase.from('bank_account_statements').insert({
         bank_account_id: contaId,
-        financial_transaction_id: String(lancamento?.id || ''),
+        financial_transaction_id: lancamentoId,
         transaction_date: registroDataPagamento,
-        description: registro?.description || `Pagamento de comissão (${registroId})`,
+        description,
         transaction_type: 'expense',
         amount: valor,
         previous_balance: saldoAnterior,
         balance_after: saldoPosterior,
-        notes: `Pagamento de comissão - ${String(registro?.employee_id || '')}`,
+        notes,
         organization_id: organizationId,
         created_by: authUser.email
       }).select().single()
+      if (extratoError || !extrato) throw new Error(extratoError?.message || 'Erro ao criar extrato bancário')
+      extratoId = extrato.id
 
-      extrato = extratoCreated
-
-      // Status must be 'paid' (DB check constraint only allows 'paid'/'pending')
-      const { data: registroUpdated, error: registroError } = await supabase.from('employee_financial_records').update({
-        status: 'paid',
-        payment_date: registroDataPagamento,
-        financial_transaction_id: String(lancamento?.id || ''),
-        updated_by: authUser.email
-      }).eq('id', registroId).is('deleted_at', null).select('id')
-
+      // Status must be 'paid' (DB check constraint only allows 'paid'/'pending'); already set by the reservation.
+      const { data: registroUpdated, error: registroError } = await supabase.from('employee_financial_records')
+        .update({ financial_transaction_id: lancamentoId, updated_by: authUser.email })
+        .eq('id', registroId)
+        .eq('organization_id', organizationId)
+        .is('deleted_at', null)
+        .select('id')
       if (registroError) throw new Error(registroError.message)
-      // Matched zero rows — the record was deleted between the read above and
-      // this write (e.g. reprocessed from another tab). Roll back the
-      // transaction/statement/balance just created instead of leaving a real,
-      // untracked payment attached to a record nobody can see anymore.
       if (!registroUpdated || registroUpdated.length === 0) throw new Error('Registro foi excluído durante o pagamento')
 
-      paidCount += 1
-      results.push({ ...resultBase, status: 'paid', lancamentoId: lancamento?.id })
-    } catch (error: any) {
-      failedCount += 1
+      push({ registroId, status: 'paid', lancamentoId: String(lancamentoId) })
+      // Só entra no histórico o que confirmou o último passo.
+      paidForHistory.push({ registro, transactionId: String(lancamentoId), paymentDate: String(registroDataPagamento) })
+    } catch (error: unknown) {
+      const errorMessage = (error as { message?: string } | null)?.message || String(error)
 
-      // Best-effort rollback
-      try { if (extrato?.id) await supabase.from('bank_account_statements').delete().eq('id', extrato.id) } catch {}
-      try { if (updatedConta && saldoAnterior !== null) await supabase.from('bank_accounts').update({ current_balance: saldoAnterior, updated_by: authUser.email }).eq('id', contaId) } catch {}
-      try {
-        if (lancamento?.id) {
-          await softDeleteFinancialTransaction({
+      // Desfaz em ordem inversa, pelo valor movido (nunca saldo absoluto). Para na 1ª falha do desfazer, sem nova tentativa.
+      let failedStep: string | null = null
+      const undo = async (step: string, fn: () => Promise<boolean>) => {
+        if (failedStep) return
+        let ok = false
+        try {
+          ok = await fn()
+        } catch {
+          ok = false
+        }
+        if (!ok) failedStep = step
+      }
+
+      if (extratoId) {
+        await undo('extrato', async () => {
+          const { error: e } = await supabase.from('bank_account_statements').delete().eq('id', extratoId!).eq('organization_id', organizationId)
+          return !e
+        })
+      }
+      if (updatedConta) {
+        await undo('saldo', () => revertStatementOnAccount({
+          supabase,
+          organizationId,
+          statement: { bank_account_id: contaId, amount: valor, transaction_type: 'expense' },
+          userEmail: authUser.email
+        }))
+      }
+      if (lancamentoId) {
+        await undo('despesa', async () => {
+          const res = await softDeleteFinancialTransaction({
             supabase,
-            id: lancamento.id,
+            id: lancamentoId!,
             organizationId,
-            reason: `Rollback automático: falha ao pagar comissão em lote (${error?.message || String(error)})`,
+            reason: `Rollback automático: falha ao pagar comissão em lote (${errorMessage})`,
             source: FINANCIAL_TRANSACTION_DELETION_SOURCES.PAY_COMMISSIONS_BULK_ROLLBACK,
             userEmail: authUser.email
           })
-        }
-      } catch {}
+          return !res?.error
+        })
+      }
+      // Restaura os valores originais de payment_date e financial_transaction_id (pré-reserva).
+      await undo('reserva', async () => {
+        const { error: e } = await supabase.from('employee_financial_records')
+          .update({
+            status: 'pending',
+            payment_date: registro.payment_date ?? null,
+            financial_transaction_id: registro.financial_transaction_id ?? null,
+            updated_by: authUser.email
+          })
+          .eq('id', registroId)
+          .eq('organization_id', organizationId)
+        return !e
+      })
 
-      results.push({ ...resultBase, status: 'failed', message: error?.message || String(error) })
+      if (failedStep) {
+        console.error('[commission-pay-bulk] falha ao desfazer pagamento; possível inconsistência', {
+          record_id: registroId,
+          financial_transaction_id: lancamentoId,
+          bank_account_id: contaId,
+          amount: valor,
+          failed_undo_step: failedStep,
+          original_error: errorMessage
+        })
+        push({
+          registroId,
+          status: 'critical',
+          code: 'UNDO_FAILED',
+          message: `Falha ao pagar e ao desfazer (${failedStep}). Possível inconsistência financeira no registro ${registroId}; verifique o saldo e o extrato. Erro original: ${errorMessage}`
+        })
+      } else {
+        push({ registroId, status: 'failed', code: 'STEP_FAILED', message: errorMessage })
+      }
     }
   }
 
+  const paidCount = counts.paid
+  const failedCount = counts.failed
+  const criticalCount = counts.critical
+  const ineligibleCount = counts.ineligible
+  const skippedCount = ineligibleCount // alias de compatibilidade
+
+  // Histórico da OS: uma gravação por comissão de OS paga, depois do loop (nunca derruba o lote).
+  const accountId = contaId
+  await recordWithContext(history, supabase, async () => {
+    const events = []
+    // Cache por requisição: nomes em lote (1 consulta), conta e recebido por OS uma vez só.
+    const cache = createHistoryCache()
+    await loadEmployeeNames(supabase, organizationId, paidForHistory.map(p => p.registro.employee_id as string | null), cache)
+    await prefetchReceivedTotals(supabase, organizationId, paidForHistory.map(p => p.registro.service_order_id as string | null), cache)
+    for (const p of paidForHistory) {
+      if (!p.registro.service_order_id || p.registro.record_type !== 'commission' || !p.transactionId) continue
+      events.push(await buildCommissionPaidEvent(supabase, {
+        organizationId,
+        serviceOrderId: String(p.registro.service_order_id),
+        recordId: String(p.registro.id),
+        employeeId: p.registro.employee_id as string | null,
+        amount: p.registro.amount,
+        paymentDate: p.paymentDate,
+        bankAccountId: accountId,
+        transactionId: p.transactionId,
+        cache
+      }))
+    }
+    return events
+  })
+
+  recordCommissionRecordChanges(event, paidForHistory.filter(p => p.registro.record_type === 'commission').map(({ registro }) => ({
+    id: String(registro.id),
+    employee_id: String(registro.employee_id),
+    service_order_id: registro.service_order_id ? String(registro.service_order_id) : null,
+    op: 'update' as const,
+    before: { status: String(registro.status ?? 'pending'), amount: registro.amount as number | string | null },
+    after: { status: 'paid', amount: registro.amount as number | string | null }
+  })))
+  recordAudit(event, {
+    extra: {
+      paidCount,
+      failedCount,
+      criticalCount,
+      ineligibleCount,
+      skippedCount,
+      results: results.map(r => ({ id: r.registroId ?? null, status: r.status, code: r.code ?? null, message: r.message ?? null }))
+    }
+  })
+
   return {
     organization_id: organizationId,
-    data: { paidCount, skippedCount, failedCount, results }
+    data: { paidCount, failedCount, criticalCount, ineligibleCount, skippedCount, results }
   }
 })

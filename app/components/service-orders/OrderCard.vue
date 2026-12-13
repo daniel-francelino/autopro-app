@@ -1,6 +1,14 @@
 <script setup lang="ts">
 import type { ServiceOrder } from '~/types/service-orders'
-import { canEditServiceOrder } from '~/utils/service-orders'
+import {
+  canEditServiceOrder,
+  isServiceOrderDeletable,
+  PAYMENT_STATUS_COLOR,
+  PAYMENT_STATUS_ICON,
+  PAYMENT_STATUS_LABEL
+} from '~/utils/service-orders'
+import { canReceiveRemaining } from '~/utils/service-order-receivable'
+import type { BadgeColor } from '~/types/ui'
 
 const props = defineProps<{
   order: ServiceOrder
@@ -8,6 +16,10 @@ const props = defineProps<{
   canDelete?: boolean
   canCreate?: boolean
   canUpdate?: boolean
+  /** emitir NF-e: permissão service_invoice.create + empresa configurada para emissão fiscal */
+  canIssueNfse?: boolean
+  /** receber dinheiro (parcela, entrada, extra): exige orders.pay (D4) */
+  canReceive?: boolean
   isAdvancing?: boolean
   isEditing?: boolean
   isDuplicating?: boolean
@@ -26,8 +38,6 @@ const emit = defineEmits<{
   'pdf': [order: ServiceOrder]
   'issue-nfse': [order: ServiceOrder]
 }>()
-
-type BadgeColor = 'neutral' | 'info' | 'warning' | 'success' | 'error' | 'primary' | 'secondary'
 
 const statusColorMap: Record<string, BadgeColor> = {
   estimate: 'neutral',
@@ -63,25 +73,6 @@ const statusIconMap: Record<string, string> = {
   delivered: 'i-lucide-truck',
   cancelled: 'i-lucide-x-circle'
 }
-const paymentStatusColorMap: Record<string, BadgeColor> = {
-  pending: 'warning',
-  paid: 'success',
-  partial: 'info'
-}
-
-function paymentColor(s: string | null): BadgeColor {
-  return paymentStatusColorMap[s ?? ''] ?? 'neutral'
-}
-const paymentStatusLabelMap: Record<string, string> = {
-  pending: 'Pendente',
-  paid: 'Pago',
-  partial: 'Parcial'
-}
-const paymentStatusIconMap: Record<string, string> = {
-  pending: 'i-lucide-clock-3',
-  paid: 'i-lucide-badge-check',
-  partial: 'i-lucide-circle-dollar-sign'
-}
 
 type AdvanceInfo = { label: string, icon: string, color: 'info' | 'warning' | 'success' }
 
@@ -97,20 +88,27 @@ const isEstimate = computed(() => props.order.status === 'estimate')
 const canEdit = computed(() =>
   props.canUpdate && canEditServiceOrder(props.order.status, props.order.payment_status)
 )
-const canPay = computed(() =>
-  props.canUpdate
-  && props.order.payment_status === 'pending'
-  && props.order.status === 'completed'
-  && !props.order.installments_progress
-)
+// A lista não traz kind/valores das parcelas: o helper infere o plano por is_installment,
+// installment_count e parcelas pendentes. O modal de pagamento recalcula o saldo com o detalhe.
+const canPay = computed(() => canReceiveRemaining({
+  canUpdate: props.canUpdate,
+  canReceive: props.canReceive,
+  status: props.order.status,
+  paymentStatus: props.order.payment_status,
+  totalAmount: props.order.total_amount,
+  isInstallment: props.order.is_installment,
+  installmentCount: props.order.installment_count,
+  installmentsProgress: props.order.installments_progress
+}))
 
 const canReceiveDownPayment = computed(() =>
   props.canUpdate
+  && props.canReceive
   && ['open', 'in_progress', 'waiting_for_part'].includes(props.order.status)
 )
 
-const canIssueNfse = computed(() =>
-  props.canCreate
+const showIssueNfse = computed(() =>
+  props.canIssueNfse
   && ['completed', 'invoiced', 'delivered'].includes(props.order.status)
 )
 
@@ -207,8 +205,8 @@ function initials(value: string | null | undefined) {
               />
             </UTooltip>
 
-            <!-- Receber sinal -->
-            <UTooltip v-if="canReceiveDownPayment" text="Receber sinal">
+            <!-- Receber adiantamento -->
+            <UTooltip v-if="canReceiveDownPayment" text="Receber adiantamento">
               <UButton
                 icon="i-lucide-hand-coins"
                 color="info"
@@ -219,7 +217,7 @@ function initials(value: string | null | undefined) {
             </UTooltip>
 
             <!-- Emitir NF-e -->
-            <UTooltip v-if="canIssueNfse" text="Emitir NF-e">
+            <UTooltip v-if="showIssueNfse" text="Emitir NF-e">
               <UButton
                 icon="i-lucide-file-badge"
                 color="primary"
@@ -238,16 +236,6 @@ function initials(value: string | null | undefined) {
                 size="sm"
                 :loading="isAdvancing"
                 @click="emit('advance-status', order)"
-              />
-            </UTooltip>
-
-            <UTooltip v-if="isEstimate" text="Orçamento">
-              <UButton
-                icon="i-lucide-file-text"
-                color="info"
-                variant="ghost"
-                size="sm"
-                @click="emit('quote', order)"
               />
             </UTooltip>
 
@@ -273,13 +261,24 @@ function initials(value: string | null | undefined) {
               />
             </UTooltip>
 
-            <UTooltip v-if="!isEstimate" text="Exportar PDF">
+            <UTooltip v-if="!isEstimate" text="Exportar OS">
               <UButton
                 icon="i-lucide-file-down"
                 color="neutral"
                 variant="ghost"
                 size="sm"
                 @click="emit('pdf', order)"
+              />
+            </UTooltip>
+
+            <!-- Exportar orçamento (OS em orçamento) ou PDF da OS -->
+            <UTooltip v-if="isEstimate" text="Exportar orçamento">
+              <UButton
+                icon="i-lucide-file-check-corner"
+                color="neutral"
+                variant="ghost"
+                size="sm"
+                @click="emit('quote', order)"
               />
             </UTooltip>
 
@@ -310,7 +309,7 @@ function initials(value: string | null | undefined) {
             </UTooltip>
 
             <!-- Excluir -->
-            <UTooltip v-if="canDelete" text="Excluir OS">
+            <UTooltip v-if="canDelete && isServiceOrderDeletable(order)" text="Excluir OS">
               <UButton
                 icon="i-lucide-trash-2"
                 color="error"
@@ -335,10 +334,10 @@ function initials(value: string | null | undefined) {
             />
             <UBadge
               v-if="order.payment_status"
-              :color="paymentColor(order.payment_status)"
-              :label="paymentStatusLabelMap[order.payment_status] ?? order.payment_status"
-              :leading-icon="paymentStatusIconMap[order.payment_status] ?? 'i-lucide-credit-card'"
-              variant="soft"
+              :color="PAYMENT_STATUS_COLOR[order.payment_status] ?? 'neutral'"
+              :label="PAYMENT_STATUS_LABEL[order.payment_status] ?? order.payment_status"
+              :leading-icon="PAYMENT_STATUS_ICON[order.payment_status] ?? 'i-lucide-credit-card'"
+              variant="subtle"
               size="sm"
               class="px-2.5 py-1"
             />

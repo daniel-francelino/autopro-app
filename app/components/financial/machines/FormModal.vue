@@ -1,5 +1,5 @@
 <script setup lang="ts">
-type Terminal = Record<string, any>
+import type { PaymentTerminal as Terminal } from '~/types/financial'
 
 const props = defineProps<{
   open: boolean
@@ -95,7 +95,7 @@ async function save() {
           </UFormField>
           <UFormField label="Prazo de recebimento (dias)">
             <UInput
-              v-model="form.payment_receipt_days"
+              v-model.number="form.payment_receipt_days"
               type="number"
               min="0"
               class="w-full"
@@ -106,7 +106,7 @@ async function save() {
       </div>
     </template>
     <template #footer>
-      <div class="flex justify-end gap-2">
+      <div class="flex justify-between gap-2">
         <UButton
           label="Cancelar"
           color="neutral"

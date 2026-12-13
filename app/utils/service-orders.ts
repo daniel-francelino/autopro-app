@@ -1,14 +1,19 @@
+import type { BadgeColor } from '~/types/ui'
 import type { ServiceOrderCommission, ServiceOrderEmployee, ServiceOrderItem, ServiceOrderRaw } from '~/types/service-orders'
 import {
   computeEmployeeOrderCommission,
   toCommissionOrderItemInput,
   resolveEffectiveCommissionRules,
+  type CommissionItemCalc,
   type ResolvedCommissionRule
 } from '../../lib/utils/employee-commission-engine'
 
+// Regra de exclusão de OS (mesma do servidor): excluir só OS "limpa".
+export { getServiceOrderDeletionBlock, isServiceOrderDeletable } from '../../lib/utils/service-order-deletion'
+
 // ─── Status maps ──────────────────────────────────────────────────────────────
 
-export const STATUS_COLOR: Record<string, string> = {
+export const STATUS_COLOR: Record<string, BadgeColor> = {
   estimate: 'neutral',
   open: 'info',
   in_progress: 'warning',
@@ -41,7 +46,7 @@ export const STATUS_ICON: Record<string, string> = {
   cancelled: 'i-lucide-x-circle'
 }
 
-export const PAYMENT_STATUS_COLOR: Record<string, string> = {
+export const PAYMENT_STATUS_COLOR: Record<string, BadgeColor> = {
   pending: 'warning',
   paid: 'success',
   partial: 'info'
@@ -56,7 +61,7 @@ export const PAYMENT_STATUS_LABEL: Record<string, string> = {
 export const PAYMENT_STATUS_ICON: Record<string, string> = {
   pending: 'i-lucide-clock',
   paid: 'i-lucide-circle-check',
-  partial: 'i-lucide-circle-half'
+  partial: 'i-lucide-circle-dollar-sign'
 }
 
 // ─── Advance status map ───────────────────────────────────────────────────────
@@ -127,6 +132,11 @@ export function getItemTotal(item: ServiceOrderItem) {
   return toNumber(item.total_price ?? item.total_amount) || toNumber(item.unit_price) * toNumber(item.quantity)
 }
 
+/** Subtotal (soma dos itens) lido com o mesmo critério de getItemTotal; único leitor de total_price (D-B). */
+export function getItemsSubtotal(items: ServiceOrderItem[] | null | undefined) {
+  return roundCurrency((items ?? []).reduce((total, item) => total + getItemTotal(item), 0))
+}
+
 export function formatTaxId(value: string | null | undefined) {
   const digits = String(value ?? '').replace(/\D/g, '')
   if (digits.length === 11) return digits.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4')
@@ -151,6 +161,11 @@ export type ServiceOrderItemCommission = {
   commission_type: string | null
   commission_base: string | null
   commission_percentage: number | null
+  /** Nome da regra aplicada (quando existir) e valor fixo por unidade (regras 'fixed_amount'). */
+  rule_name?: string | null
+  rule_fixed_amount?: number | null
+  /** Números intermediários do cálculo (só informativo — para explicar o valor, não para recalculá-lo). */
+  calc?: CommissionItemCalc
 }
 
 /** e.g. "10% • Faturamento" or "Valor fixo • Lucro" — the rule that generated one commission line, for display next to its amount. */
@@ -271,7 +286,10 @@ export function computeServiceOrderCommissionBreakdown(
         amount: matched.amount,
         commission_type: matched.rule.commission_type,
         commission_base: matched.rule.commission_base,
-        commission_percentage: matched.rule.commission_type === 'percentage' ? matched.rule.commission_amount : null
+        commission_percentage: matched.rule.commission_type === 'percentage' ? matched.rule.commission_amount : null,
+        rule_name: matched.rule.name ?? null,
+        rule_fixed_amount: matched.rule.commission_type === 'fixed_amount' ? matched.rule.commission_amount : null,
+        calc: matched.calc
       })
     })
 

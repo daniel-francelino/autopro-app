@@ -1,7 +1,7 @@
 <script setup lang="ts">
 definePageMeta({
   layout: 'admin',
-  middleware: ['workshop-admin']
+  middleware: ['owner-only']
 })
 useSeoMeta({ title: 'Fiscal — Logs' })
 
@@ -16,9 +16,9 @@ const pageSize = 50
 const { data, status, refresh } = await useAsyncData('admin-fiscal-logs', () =>
   requestFetch<{
     success: boolean
-    data: any[]
+    data: Record<string, unknown>[]
     meta: { total: number, page: number, pageSize: number }
-  }>('/api/fiscal/config/logs', {
+  }>('/api/admin/fiscal/logs', {
     headers: requestHeaders,
     query: { page: page.value, pageSize }
   })
@@ -42,18 +42,11 @@ function formatDate(val: string | null) {
   if (!val) return '—'
   return new Date(val).toLocaleString('pt-BR')
 }
-
-function statusColor(code: number | null) {
-  if (!code) return 'neutral'
-  if (code >= 500) return 'error'
-  if (code >= 400) return 'warning'
-  return 'success'
-}
 </script>
 
 <template>
   <UDashboardPanel>
-    <UDashboardNavbar title="Logs de Integração Fiscal" />
+    <AppPageHeader title="Logs de Integração Fiscal" />
     <div class="p-6 space-y-8 overflow-auto">
       <AppDataTable
         v-model:page="page"
@@ -63,8 +56,8 @@ function statusColor(code: number | null) {
         :page-size="pageSize"
         :total="total"
         empty-icon="i-lucide-scroll-text"
-        empty-title="Nenhum log encontrado"
-        empty-description="Os logs de integração fiscal aparecerão aqui."
+        empty-title="Nenhum log fiscal"
+        empty-description="Cada chamada ao provedor de NFS-e fica registrada aqui. Ainda não houve nenhuma."
       >
         <template #created_at-cell="{ row }">
           <span class="font-mono text-xs">{{
@@ -73,13 +66,7 @@ function statusColor(code: number | null) {
         </template>
 
         <template #response_status-cell="{ row }">
-          <UBadge
-            :color="statusColor(Number(row.original.response_status) || null)"
-            variant="subtle"
-            size="sm"
-          >
-            {{ row.original.response_status ?? "—" }}
-          </UBadge>
+          <AdminStatusBadge kind="http" :value="Number(row.original.response_status) || null" />
         </template>
 
         <template #request_url-cell="{ row }">

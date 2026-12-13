@@ -1,9 +1,11 @@
 import { defineEventHandler, getQuery } from 'h3'
 import { getSupabaseAdminClient } from '../../utils/supabase'
 import { requireAuthUser } from '../../utils/require-auth'
+import { requireOrgPermission } from '../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../utils/organization'
 import { fetchAllOrganizationRows } from '../../utils/supabase-pagination'
-import { parseDateRange, toNumber, qArr, paginate, sortFactor, formatDayLabel, getPurchasePaymentStatus } from '../../utils/report-helpers'
+import { assertValidDateRange, toNumber, qArr, paginate, sortFactor, formatDayLabel, getPurchasePaymentStatus, roundMoney } from '../../utils/report-helpers'
+import { fetchReturnedByPurchase, returnedForPurchase } from '../../utils/purchase-returns-report'
 
 interface PurchaseRecord {
   supplier_id?: string | null
@@ -23,15 +25,19 @@ interface SupplierRecord {
 interface PurchaseReportItem extends PurchaseRecord {
   supplierName: string
   paymentStatus: string
+  totalReturned: number
+  netPurchased: number
 }
 
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
+  await requireOrgPermission(authUser.id, 'reports.purchases', event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
 
   const query = getQuery(event)
 
+  assertValidDateRange(query.dateFrom, query.dateTo)
   const dateFrom = parseDateStart(query.dateFrom as string)
   const dateTo = parseDateEnd(query.dateTo as string)
   const supplierIds = qArr(query.supplierIds as string | string[] | undefined)
@@ -42,7 +48,7 @@ export default defineEventHandler(async (event) => {
   const page = Math.max(1, Math.floor(toNumber(query.page, 1)))
   const pageSize = Math.min(100, Math.max(1, Math.floor(toNumber(query.pageSize, 20))))
 
-  const [purchasesRaw, suppliers] = await Promise.all([
+  const [purchasesRaw, suppliers, returnedByPurchase] = await Promise.all([
     fetchAllOrganizationRows<PurchaseRecord>(supabase, {
       table: 'purchases',
       organizationId,
@@ -53,14 +59,17 @@ export default defineEventHandler(async (event) => {
       table: 'suppliers',
       organizationId,
       nullColumns: ['deleted_at']
-    })
+    }),
+    fetchReturnedByPurchase(supabase, organizationId)
   ])
   const suppliersMap = new Map<string, SupplierRecord>(suppliers.map(s => [String(s.id), s]))
 
   let filteredPurchases: PurchaseReportItem[] = purchasesRaw.map(p => ({
     ...p,
     supplierName: suppliersMap.get(String(p?.supplier_id || ''))?.name || 'Sem fornecedor',
-    paymentStatus: getPurchasePaymentStatus(p)
+    paymentStatus: getPurchasePaymentStatus(p),
+    totalReturned: returnedForPurchase(returnedByPurchase, p?.id),
+    netPurchased: roundMoney(toNumber(p?.total_amount, 0) - returnedForPurchase(returnedByPurchase, p?.id))
   }))
 
   if (dateFrom || dateTo) {
@@ -94,6 +103,10 @@ export default defineEventHandler(async (event) => {
   const totalPurchased = filteredPurchases.reduce((s: number, p) => s + toNumber(p?.total_amount, 0), 0)
   const totalPaid = filteredPurchases.filter(p => p.paymentStatus === 'paid').reduce((s: number, p) => s + toNumber(p?.total_amount, 0), 0)
 
+  // D9 C (BL-34): campos aditivos; totalPurchased segue bruto.
+  const totalReturned = roundMoney(filteredPurchases.reduce((s: number, p) => s + p.totalReturned, 0))
+  const netPurchased = roundMoney(totalPurchased - totalReturned)
+
   // Chart: top 10 suppliers by total
   const supplierTotals: Record<string, { name: string, total: number }> = {}
   for (const p of filteredPurchases) {
@@ -126,7 +139,7 @@ export default defineEventHandler(async (event) => {
     data: {
       items: paginatedItems,
       pagination,
-      summary: { totalPurchased, totalPaid, totalPending: totalPurchased - totalPaid, count: filteredPurchases.length },
+      summary: { totalPurchased, totalReturned, netPurchased, totalPaid, totalPending: totalPurchased - totalPaid, count: filteredPurchases.length },
       charts: { bySupplier: bySupplierChart, byDay: byDayChart },
       suppliers: suppliers.sort((a, b) => String(a?.name || '').localeCompare(String(b?.name || ''), 'pt-BR'))
     }

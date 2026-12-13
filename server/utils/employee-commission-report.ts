@@ -1,39 +1,7 @@
 import { normalizeReportStatus, parseDateEnd, parseDateStart, roundMoney, toNumber } from './report-helpers'
-import { fetchAllOrganizationRows } from './supabase-pagination'
-
-interface EmployeeRecord {
-  id: string
-  name?: string | null
-  role?: string | null
-  email?: string | null
-  phone?: string | null
-  tax_id?: string | null
-  person_type?: string | null
-  photo_url?: string | null
-  city?: string | null
-  state?: string | null
-  neighborhood?: string | null
-  street?: string | null
-  address_number?: string | null
-  address_complement?: string | null
-  zip_code?: string | null
-  termination_date?: string | null
-  termination_reason?: string | null
-}
-
-interface ServiceOrderRecord {
-  id: string
-  number?: string | number | null
-  status?: string | null
-  payment_status?: string | null
-  entry_date?: string | null
-  client_id?: string | null
-}
-
-interface ClientRecord {
-  id: string
-  name?: string | null
-}
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { fetchAllOrganizationRows, type SupabaseClientLike } from './supabase-pagination'
+import type { EmployeeRecord, EmployeeCommissionOrderRecord, ClientNameRecord } from '../types/reports'
 
 interface EmployeeFinancialRecord {
   id: string
@@ -172,7 +140,7 @@ function buildDate(value: string | null | undefined) {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
-function resolveReferenceDate(record: EmployeeFinancialRecord, order: ServiceOrderRecord | null) {
+function resolveReferenceDate(record: EmployeeFinancialRecord, order: EmployeeCommissionOrderRecord | null) {
   return record.reference_date || record.date || order?.entry_date || null
 }
 
@@ -183,7 +151,7 @@ export async function getEmployeeCommissionReport({
   dateFrom,
   dateTo
 }: {
-  supabase: any
+  supabase: SupabaseClient
   organizationId: string
   employeeId: string
   dateFrom?: string | null
@@ -207,7 +175,7 @@ export async function getEmployeeCommissionReport({
 
   const employee = employeeRecord as EmployeeRecord
 
-  const rawRecordsData = await fetchAllOrganizationRows<EmployeeFinancialRecord>(supabase, {
+  const rawRecordsData = await fetchAllOrganizationRows<EmployeeFinancialRecord>(supabase as unknown as SupabaseClientLike, {
     table: 'employee_financial_records',
     organizationId,
     eq: { employee_id: normalizedEmployeeId },
@@ -224,26 +192,28 @@ export async function getEmployeeCommissionReport({
       .filter(Boolean)
   ))
 
+  const serviceOrderIdSet = new Set(serviceOrderIds)
+
   const [ordersData, clientsData] = await Promise.all([
     serviceOrderIds.length > 0
-      ? fetchAllOrganizationRows<ServiceOrderRecord>(supabase, {
+      ? fetchAllOrganizationRows<EmployeeCommissionOrderRecord>(supabase as unknown as SupabaseClientLike, {
           table: 'service_orders',
           organizationId,
           columns: 'id, number, status, payment_status, entry_date, client_id',
           nullColumns: ['deleted_at']
-        }).then(orders => orders.filter(order => serviceOrderIds.includes(String(order.id))))
-      : Promise.resolve([] as ServiceOrderRecord[]),
+        }).then(orders => orders.filter(order => serviceOrderIdSet.has(String(order.id))))
+      : Promise.resolve([] as EmployeeCommissionOrderRecord[]),
     serviceOrderIds.length > 0
-      ? fetchAllOrganizationRows<ClientRecord>(supabase, {
+      ? fetchAllOrganizationRows<ClientNameRecord>(supabase as unknown as SupabaseClientLike, {
           table: 'clients',
           organizationId,
           columns: 'id, name',
           nullColumns: ['deleted_at']
         })
-      : Promise.resolve([] as ClientRecord[])
+      : Promise.resolve([] as ClientNameRecord[])
   ])
 
-  const ordersMap = new Map<string, ServiceOrderRecord>(
+  const ordersMap = new Map<string, EmployeeCommissionOrderRecord>(
     ordersData.map(order => [String(order.id), order])
   )
 
@@ -305,9 +275,10 @@ export async function getEmployeeCommissionReport({
     })
     .sort((itemA, itemB) => String(itemB.referenceDate || '').localeCompare(String(itemA.referenceDate || '')))
 
-  const totalCommissions = roundMoney(items.reduce((sum, item) => sum + item.amount, 0))
   const totalPaid = roundMoney(items.filter(item => item.status === 'paid').reduce((sum, item) => sum + item.amount, 0))
   const totalPending = roundMoney(items.filter(item => item.status === 'pending').reduce((sum, item) => sum + item.amount, 0))
+  // BL-10: total = pago + pendente (canceladas fora, mesma regra de Comissões).
+  const totalCommissions = roundMoney(totalPaid + totalPending)
   const orderCount = new Set(items.map(item => item.orderId).filter(Boolean)).size
 
   return {

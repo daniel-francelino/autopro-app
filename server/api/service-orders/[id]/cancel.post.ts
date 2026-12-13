@@ -1,23 +1,34 @@
-import { defineEventHandler, getRouterParam, createError } from 'h3'
+import { defineEventHandler, getRouterParam, createError, readBody } from 'h3'
 import { getSupabaseAdminClient } from '../../../utils/supabase'
+import { revertStatementOnAccount } from '../../../utils/bank-balance'
 import { requireAuthUser } from '../../../utils/require-auth'
 import { resolveOrganizationId } from '../../../utils/organization'
+import { requireOrgPermission } from '../../../utils/require-org-permission'
+import { assertNoPaidCommission, deleteUnpaidCommissionOrBlock } from '../../../utils/service-order-paid-commission-guard'
+import { requireServiceOrderReason } from '../../../utils/service-order-deletion-guard'
+import { recordAudit } from '../../../utils/audit/record'
 import { softDeleteFinancialTransaction, FINANCIAL_TRANSACTION_DELETION_SOURCES } from '../../../utils/financial-transaction-deletion'
+import { OS_EVENT_KEYS, OS_SOURCE_POLICIES, commissionRemovedPayload, historyContext, loadEmployeeNames, osEvent, recordWithContext } from '../../../utils/os-history/events'
 
 /**
- * POST /api/service-orders/:id/cancel
+ * POST /api/service-orders/:id/cancel   body: { reason }
  * Cancels a service order: deletes commissions/financial entries, sets status to cancelled.
+ * Motivo obrigatório; vai para o histórico da OS e para a auditoria.
  */
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
+  await requireOrgPermission(authUser.id, 'orders.cancel', event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
 
+  const history = historyContext(event, OS_SOURCE_POLICIES.orderCancel)
   const orderId = getRouterParam(event, 'id')
 
   if (!orderId) {
     throw createError({ statusCode: 400, statusMessage: 'orderId is required' })
   }
+
+  const reason = requireServiceOrderReason(await readBody(event).catch(() => null), 'cancelamento')
 
   const warnings: string[] = []
 
@@ -104,17 +115,11 @@ export default defineEventHandler(async (event) => {
 
     for (const stmt of statements || []) {
       try {
-        if (stmt.bank_account_id) {
-          await supabase
-            .from('bank_accounts')
-            .update({ current_balance: stmt.previous_balance, updated_by: authUser.email })
-            .eq('id', stmt.bank_account_id)
-            .eq('organization_id', organizationId)
-        }
+        await revertStatementOnAccount({ supabase, organizationId, statement: stmt, userEmail: authUser.email })
         await supabase.from('bank_account_statements').delete().eq('id', stmt.id)
         deletedStatements++
-      } catch (err: any) {
-        warnings.push(`Failed to delete statement ${stmt.id}: ${err.message}`)
+      } catch (err: unknown) {
+        warnings.push(`Failed to delete statement ${stmt.id}: ${(err as Error).message}`)
       }
     }
   }
@@ -126,8 +131,26 @@ export default defineEventHandler(async (event) => {
     .eq('service_order_id', orderId)
     .eq('record_type', 'commission')
     .eq('organization_id', organizationId)
+    .is('deleted_at', null)
+
+  // PR-5 (US-11): comissão paga ativa bloqueia (409) antes de qualquer escrita.
+  assertNoPaidCommission(commissions)
+
+  // D5: ids/valores removidos, gravados na auditoria da requisição.
+  const removedCommissions: Array<Record<string, unknown>> = []
+  const removedTransactionIds: string[] = []
+  const confirmedRemovedCommissions: typeof commissions = []
 
   for (const commission of commissions || []) {
+    removedCommissions.push({
+      id: commission.id,
+      employee_id: commission.employee_id ?? null,
+      amount: commission.amount ?? null,
+      status: commission.status ?? null,
+      financial_transaction_id: commission.financial_transaction_id ?? null
+    })
+    // P5-F1: delete condicional primeiro; pagamento concorrente => 409 antes de tocar no dinheiro.
+    if (await deleteUnpaidCommissionOrBlock(supabase, organizationId, String(commission.id))) confirmedRemovedCommissions!.push(commission)
     if (commission.financial_transaction_id) {
       await deleteStatementsAndRevert(commission.financial_transaction_id)
       const { error } = await softDeleteFinancialTransaction({
@@ -138,9 +161,11 @@ export default defineEventHandler(async (event) => {
         source: FINANCIAL_TRANSACTION_DELETION_SOURCES.SERVICE_ORDER_CANCEL,
         userEmail: authUser.email
       })
-      if (!error) deletedTransactions++
+      if (!error) {
+        deletedTransactions++
+        removedTransactionIds.push(String(commission.financial_transaction_id))
+      }
     }
-    await supabase.from('employee_financial_records').delete().eq('id', commission.id)
     deletedCommissions++
   }
 
@@ -155,6 +180,39 @@ export default defineEventHandler(async (event) => {
     .eq('id', orderId)
     .select()
     .single()
+
+  // Histórico da OS: depois do cancelamento confirmado. A mensagem de cancelamento não cita comissões;
+  // a remoção delas é evento próprio (visível só a quem pode ver comissão).
+  // Só grava se o status 'cancelled' realmente persistiu; comissões só as que o delete confirmou.
+  if (updatedOrder?.status === 'cancelled') await recordWithContext(history, supabase, async () => {
+    const names = await loadEmployeeNames(supabase, organizationId, (confirmedRemovedCommissions || []).map(c => c.employee_id))
+    return [
+      osEvent('order.cancelled', {
+        organizationId,
+        serviceOrderId: orderId,
+        entityType: 'service_order',
+        entityId: orderId,
+        idempotencyKey: OS_EVENT_KEYS.orderCancelled(orderId, history.scope!)
+      }, { order_number: order.number ?? null, previous_status: order.status ?? null, reason }),
+      ...(confirmedRemovedCommissions || []).map(c => osEvent('commission.removed', {
+        organizationId,
+        serviceOrderId: orderId,
+        entityType: 'employee_financial_record',
+        entityId: String(c.id),
+        idempotencyKey: OS_EVENT_KEYS.commissionRemoved(String(c.id))
+      }, commissionRemovedPayload(c, names.get(String(c.employee_id)) ?? null, 'order_cancelled')))
+    ]
+  })
+
+  recordAudit(event, {
+    before: order,
+    after: updatedOrder as Record<string, unknown> | null,
+    extra: {
+      reason,
+      deleted: { statements: deletedStatements, transactions: deletedTransactions, commissions: deletedCommissions },
+      removed: { commissions: removedCommissions, financial_transaction_ids: removedTransactionIds }
+    }
+  })
 
   return {
     data: {

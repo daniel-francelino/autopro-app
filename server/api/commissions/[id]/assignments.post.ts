@@ -3,14 +3,14 @@ import { getSupabaseAdminClient } from '../../../utils/supabase'
 import { requireAuthUser } from '../../../utils/require-auth'
 import { requireOrgPermission } from '../../../utils/require-org-permission'
 import { resolveOrganizationId } from '../../../utils/organization'
+import { recordAudit } from '../../../utils/audit/record'
 import {
+  buildCommissionConflictMessage,
   fetchCommissionPlan,
   fetchCommissionRuleVersions,
-  fetchCommissionRulesForVersion,
-  findCommissionConflicts,
-  resolveEmployeeCommissionRules
+  findCommissionScheduleConflicts
 } from '../../../utils/employee-commission-plans'
-import { currentCommissionMonthStart, resolveEffectiveCommissionVersion } from '../../../../lib/utils/employee-commission-engine'
+import { currentCommissionMonthStart } from '../../../../lib/utils/employee-commission-engine'
 
 /**
  * POST /api/commissions/:id/assignments
@@ -28,7 +28,7 @@ import { currentCommissionMonthStart, resolveEffectiveCommissionVersion } from '
  */
 export default defineEventHandler(async (event) => {
   const authUser = await requireAuthUser(event)
-  await requireOrgPermission(authUser.id, 'commissions.update')
+  await requireOrgPermission(authUser.id, 'commissions.update', event)
   const supabase = getSupabaseAdminClient()
   const organizationId = await resolveOrganizationId(event, authUser.id)
 
@@ -60,29 +60,21 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 404, statusMessage: 'Funcionário não encontrado' })
   }
 
-  const referenceDate = currentCommissionMonthStart()
-  const versions = await fetchCommissionRuleVersions(supabase, planId)
-  const effectiveVersion = resolveEffectiveCommissionVersion(versions, referenceDate)
-  const candidateRules = effectiveVersion ? await fetchCommissionRulesForVersion(supabase, effectiveVersion.id) : []
-
-  const existingRules = await resolveEmployeeCommissionRules(supabase, organizationId, employeeId, referenceDate)
-  const conflicts = findCommissionConflicts(candidateRules, existingRules)
-
-  if (conflicts.length > 0) {
-    const hasCategoryConflict = conflicts.some(conflict => conflict.type === 'category')
-    const hasDefaultConflict = conflicts.some(conflict => conflict.type === 'default')
-
-    let message = 'Esta configuração conflita com outra já atribuída a este funcionário.'
-    if (hasCategoryConflict && !hasDefaultConflict) {
-      const categoryIds = conflicts.map(conflict => conflict.categoryId).filter((id): id is string => Boolean(id))
-      const { data: categories } = await supabase.from('product_categories').select('name').in('id', categoryIds)
-      const names = (categories || []).map(category => category.name).join(', ')
-      message = `Categoria já coberta por outra configuração deste funcionário: ${names || 'categoria em conflito'}.`
-    } else if (hasDefaultConflict && !hasCategoryConflict) {
-      message = 'Este funcionário já tem outra configuração com regra padrão ativa.'
-    }
-
-    throw createError({ statusCode: 409, statusMessage: message })
+  // D1: conflicts are checked from today onwards (today + every future change
+  // point of either side); a conflict that exists only in the past never blocks.
+  let scheduleConflicts
+  try {
+    scheduleConflicts = await findCommissionScheduleConflicts(supabase, organizationId, {
+      planId,
+      employeeIds: [employeeId],
+      candidateVersions: await fetchCommissionRuleVersions(supabase, planId),
+      startDate: currentCommissionMonthStart()
+    })
+  } catch (error) {
+    throw createError({ statusCode: 500, statusMessage: (error as Error).message })
+  }
+  if (scheduleConflicts[0]) {
+    throw createError({ statusCode: 409, statusMessage: await buildCommissionConflictMessage(supabase, organizationId, scheduleConflicts[0]) })
   }
 
   const { data: existing, error: existingError } = await supabase
@@ -111,6 +103,7 @@ export default defineEventHandler(async (event) => {
     if (error) {
       throw createError({ statusCode: 500, statusMessage: `Failed to reactivate assignment: ${error.message}` })
     }
+    recordAudit(event, { before: { active: existing.active }, after: { active: true }, extra: { employee_id: employeeId, reactivated: true } })
     return { item: data }
   }
 
@@ -128,6 +121,8 @@ export default defineEventHandler(async (event) => {
   if (error) {
     throw createError({ statusCode: 500, statusMessage: `Failed to create assignment: ${error.message}` })
   }
+
+  recordAudit(event, { after: { active: true }, extra: { employee_id: employeeId } })
 
   return { item: data }
 })

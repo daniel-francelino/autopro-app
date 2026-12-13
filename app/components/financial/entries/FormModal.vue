@@ -1,13 +1,10 @@
 <script setup lang="ts">
 import { addMonths, addYears, format, parseISO } from 'date-fns'
 import { formatCategoryName } from '~/utils/financial-category-options'
+import { ActionCode } from '~/constants/action-codes'
+import type { BankAccountItem } from '~/types/financial'
 
 type Entry = Record<string, unknown>
-type BankAccountItem = {
-  id: string
-  account_name: string
-  bank_name?: string | null
-}
 type CategoryItem = { id: string, name: string, type: 'income' | 'expense', icon: string, color: string, is_default: boolean }
 type CategoryResponse = {
   defaults: CategoryItem[]
@@ -29,6 +26,7 @@ const emit = defineEmits<{
 const toast = useToast()
 const isSaving = ref(false)
 const showCategoryModal = ref(false)
+const workshop = useWorkshopPermissions()
 const showRecurringDialog = ref(false)
 const pendingPayload = ref<Record<string, unknown> | null>(null)
 const activeTab = ref<'general' | 'recurrence' | 'installments'>('general')
@@ -110,11 +108,6 @@ interface Installment {
   due_date: string
   status: string
 }
-
-const installmentCountOptions = Array.from({ length: 23 }, (_, i) => ({
-  label: `${i + 2}x`,
-  value: i + 2
-}))
 
 // Ceiling of 60 occurrences per call (creation or later extension) — 5 years
 // of monthly. See docs/finance/financial-recurrence-flow.md section 5.
@@ -773,7 +766,7 @@ function formatCurrency(value: number) {
                     :loading="categoriesLoading"
                     class="flex-1"
                   />
-                  <UTooltip text="Gerenciar categorias">
+                  <UTooltip v-if="workshop.can(ActionCode.FINANCIAL_UPDATE)" text="Gerenciar categorias">
                     <UButton
                       icon="i-lucide-settings-2"
                       color="neutral"
@@ -1104,7 +1097,7 @@ function formatCurrency(value: number) {
     </template>
 
     <template #footer>
-      <div class="flex justify-end gap-2">
+      <div class="flex justify-between gap-2 w-full">
         <UButton
           label="Cancelar"
           color="neutral"
@@ -1130,7 +1123,7 @@ function formatCurrency(value: number) {
     description="Deseja alterar somente este lançamento ou aplicar as alterações também para os próximos meses desta recorrência?"
   >
     <template #footer>
-      <div class="flex flex-col gap-2 w-full sm:flex-row sm:justify-end">
+      <div class="flex flex-col gap-2 w-full sm:flex-row sm:justify-between">
         <UButton
           label="Cancelar"
           color="neutral"
@@ -1138,19 +1131,21 @@ function formatCurrency(value: number) {
           :disabled="isSaving"
           @click="showRecurringDialog = false"
         />
-        <UButton
-          label="Somente este"
-          color="neutral"
-          variant="outline"
-          :loading="isSaving"
-          @click="confirmRecurringSingle"
-        />
-        <UButton
-          label="Este e os próximos"
-          color="neutral"
-          :loading="isSaving"
-          @click="confirmRecurringFuture"
-        />
+        <div class="flex flex-col gap-2 sm:flex-row">
+          <UButton
+            label="Somente este"
+            color="neutral"
+            variant="outline"
+            :loading="isSaving"
+            @click="confirmRecurringSingle"
+          />
+          <UButton
+            label="Este e os próximos"
+            color="neutral"
+            :loading="isSaving"
+            @click="confirmRecurringFuture"
+          />
+        </div>
       </div>
     </template>
   </UModal>

@@ -1,12 +1,7 @@
 <script setup lang="ts">
-interface MasterProductItem {
-  id: string
-  name: string
-  description: string | null
-  notes: string | null
-}
+import type { MasterProductItem } from '~/types/service-orders'
 
-const props = defineProps<{
+defineProps<{
   modelValue: string
   selectedProduct: { name: string, description?: string | null } | null
 }>()

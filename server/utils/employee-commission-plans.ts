@@ -413,6 +413,7 @@ export async function insertCommissionRuleVersion(
     .select()
     .single()
 
+  if (isUniqueViolation(versionError)) throw new CommissionVersionDuplicateError()
   if (versionError || !version) {
     throw new Error(`Failed to create rule version: ${versionError?.message}`)
   }
@@ -465,6 +466,148 @@ export async function insertCommissionRuleVersion(
     await supabase.from('employee_commission_rule_versions').delete().eq('id', version.id)
     throw error
   }
+}
+
+/** Raised when UNIQUE(plan_id, effective_from) rejects a version insert (race after the pre-check). */
+export class CommissionVersionDuplicateError extends Error {
+  constructor() {
+    super('Já existe uma versão desta configuração começando neste mês.')
+    this.name = 'CommissionVersionDuplicateError'
+  }
+}
+
+function isUniqueViolation(error: { code?: string | number | null, message?: string | null } | null | undefined): boolean {
+  if (!error) return false
+  if (String(error.code) === '23505') return true
+  return /duplicate key.*unique constraint/i.test(String(error.message ?? ''))
+}
+
+/**
+ * Validates the effectiveFrom of a new rule version: 'YYYY-MM-DD', a real
+ * date, day 01 (versions always start on the 1st of a month). Blank/absent =>
+ * first day of the current month. Past and future are accepted. Throws Error
+ * (callers map it to 400).
+ */
+export function parseCommissionEffectiveFrom(raw: unknown): string {
+  if (raw === undefined || raw === null || (typeof raw === 'string' && !raw.trim())) {
+    return currentCommissionMonthStart()
+  }
+  const value = typeof raw === 'string' ? raw.trim() : ''
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  const month = match ? Number(match[2]) : 0
+  if (!match || month < 1 || month > 12 || match[3] !== '01') {
+    throw new Error('effectiveFrom deve ser uma data válida no formato AAAA-MM-DD e cair no dia 01 do mês')
+  }
+  return value
+}
+
+export interface CommissionScheduleConflict {
+  employeeId: string
+  /** Change point (YYYY-MM-DD) where the overlap happens. */
+  date: string
+  conflicts: CommissionConflict[]
+}
+
+/**
+ * Checks, for each employee, the candidate plan's rule schedule against the
+ * schedules of the employee's OTHER active plans, at the change points from
+ * `startDate` onwards (startDate itself + every later effective_from of any
+ * involved plan). Returns the first conflict per employee.
+ * `candidateVersions` is the full version list of the candidate plan (already
+ * including a hypothetical new version) and `candidateRulesByVersion` supplies
+ * rules for versions not yet persisted (others are fetched).
+ */
+export async function findCommissionScheduleConflicts(
+  supabase: SupabaseClient,
+  organizationId: string,
+  options: {
+    planId: string
+    employeeIds: string[]
+    candidateVersions: CommissionRuleVersionRecord[]
+    candidateRulesByVersion?: Map<string, CommissionRuleRecord[]>
+    startDate: string
+  }
+): Promise<CommissionScheduleConflict[]> {
+  const ruleCache = new Map<string, CommissionRuleRecord[]>(options.candidateRulesByVersion ?? [])
+  const rulesOf = async (versionId: string) => {
+    if (!ruleCache.has(versionId)) ruleCache.set(versionId, await fetchCommissionRulesForVersion(supabase, versionId))
+    return ruleCache.get(versionId)!
+  }
+  const rulesAt = async (versions: CommissionRuleVersionRecord[], date: string) => {
+    const version = resolveEffectiveCommissionVersion(versions, date)
+    return version ? await rulesOf(version.id) : []
+  }
+
+  const result: CommissionScheduleConflict[] = []
+  for (const employeeId of [...new Set(options.employeeIds)]) {
+    const { data: assignments, error: assignmentsError } = await supabase
+      .from('employee_commission_plan_assignments')
+      .select('plan_id')
+      .eq('employee_id', employeeId)
+      .eq('active', true)
+      .is('deleted_at', null)
+    if (assignmentsError) throw new Error(assignmentsError.message)
+
+    const otherIds = [...new Set((assignments || []).map(row => row.plan_id as string))].filter(id => id !== options.planId)
+    const otherPlans: Array<{ id: string, versions: CommissionRuleVersionRecord[] }> = []
+    if (otherIds.length > 0) {
+      const { data: plans, error: plansError } = await supabase
+        .from('employee_commission_plans')
+        .select('id')
+        .in('id', otherIds)
+        .eq('organization_id', organizationId)
+        .eq('active', true)
+        .is('deleted_at', null)
+      if (plansError) throw new Error(plansError.message)
+      for (const plan of plans || []) {
+        otherPlans.push({ id: plan.id, versions: await fetchCommissionRuleVersions(supabase, plan.id) })
+      }
+    }
+    if (otherPlans.length === 0) continue
+
+    const points = new Set<string>([options.startDate])
+    for (const version of [...options.candidateVersions, ...otherPlans.flatMap(p => p.versions)]) {
+      if (version.effective_from > options.startDate) points.add(version.effective_from)
+    }
+
+    for (const date of [...points].sort()) {
+      const candidateRules = await rulesAt(options.candidateVersions, date)
+      const existingRules: CommissionRuleRecord[] = []
+      for (const plan of otherPlans) existingRules.push(...await rulesAt(plan.versions, date))
+      const conflicts = findCommissionConflicts(candidateRules, existingRules)
+      if (conflicts.length > 0) {
+        result.push({ employeeId, date, conflicts })
+        break
+      }
+    }
+  }
+  return result
+}
+
+/** Human-readable 409 message for the first schedule conflict (employee/category/month when available). */
+export async function buildCommissionConflictMessage(
+  supabase: SupabaseClient,
+  organizationId: string,
+  conflict: CommissionScheduleConflict
+): Promise<string> {
+  const { data: employee } = await supabase
+    .from('employees').select('name').eq('id', conflict.employeeId).eq('organization_id', organizationId).maybeSingle()
+  const who = employee?.name ? `Funcionário ${employee.name}` : 'Funcionário'
+  const [year, month] = conflict.date.split('-')
+  const when = `a partir de ${month}/${year}`
+  const hasCategory = conflict.conflicts.some(c => c.type === 'category')
+  const hasDefault = conflict.conflicts.some(c => c.type === 'default')
+
+  if (hasCategory && !hasDefault) {
+    const categoryIds = conflict.conflicts.map(c => c.categoryId).filter((id): id is string => Boolean(id))
+    const { data: categories } = await supabase.from('product_categories').select('name').eq('organization_id', organizationId).in('id', categoryIds)
+    const names = (categories || []).map(c => c.name).join(', ')
+    return `Categoria já coberta por outra configuração deste funcionário (${who}, ${when}): ${names || 'categoria em conflito'}.`
+  }
+  if (hasDefault && !hasCategory) {
+    return `${who} já tem outra configuração com regra padrão ativa ${when}.`
+  }
+  return `Esta configuração conflita com outra já atribuída a este funcionário (${who}, ${when}).`
 }
 
 export interface CommissionConflict {

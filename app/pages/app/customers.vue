@@ -3,6 +3,7 @@ import { watchDebounced } from '@vueuse/core'
 import type { RowSelectionState, SortingState } from '@tanstack/table-core'
 import { ActionCode } from '~/constants/action-codes'
 import type { Client, PersonType } from '~/types/clients'
+import type { ViewMode } from '~/types/ui'
 
 function formatTaxId(taxId: string | null, personType: PersonType): string {
   if (!taxId) return '-'
@@ -30,7 +31,6 @@ function formatPhone(phone: string | null): string {
 definePageMeta({ layout: 'app' })
 useSeoMeta({ title: 'Clientes' })
 
-type ViewMode = 'table' | 'card'
 const ALL_PERSON_TYPES_VALUE = 'all'
 
 type ClientsResponse = {
@@ -62,6 +62,7 @@ const route = useRoute()
 const router = useRouter()
 
 const canRead = computed(() => workshop.can(ActionCode.CUSTOMERS_READ))
+const canReadOrders = computed(() => canShowOrderHistory(workshop.can(ActionCode.ORDERS_READ)))
 const canCreate = computed(() => workshop.can(ActionCode.CUSTOMERS_CREATE))
 const canUpdate = computed(() => workshop.can(ActionCode.CUSTOMERS_UPDATE))
 const canDelete = computed(() => workshop.can(ActionCode.CUSTOMERS_DELETE))
@@ -511,7 +512,7 @@ function openHistoryModal(client: Client) {
             @search-submit="submitSearch"
           >
             <template #toolbar-right>
-              <UTooltip text="Importar clientes">
+              <UTooltip v-if="canCreate" text="Importar clientes">
                 <UButton
                   icon="i-lucide-upload"
                   color="neutral"
@@ -623,7 +624,7 @@ function openHistoryModal(client: Client) {
                     @click="openVehiclesModal(row.original as Client)"
                   />
                 </UTooltip>
-                <UTooltip text="Histórico financeiro">
+                <UTooltip v-if="canReadOrders" text="Histórico financeiro">
                   <UButton
                     icon="i-lucide-dollar-sign"
                     color="neutral"
@@ -692,7 +693,7 @@ function openHistoryModal(client: Client) {
                             @click="openVehiclesModal(client as Client)"
                           />
                         </UTooltip>
-                        <UTooltip text="Histórico financeiro">
+                        <UTooltip v-if="canReadOrders" text="Histórico financeiro">
                           <UButton
                             icon="i-lucide-dollar-sign"
                             color="neutral"

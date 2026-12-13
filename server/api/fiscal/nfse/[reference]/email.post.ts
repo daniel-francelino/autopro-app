@@ -1,4 +1,5 @@
 import { defineEventHandler, getRouterParam, readBody, createError } from 'h3'
+import { assertNfseBelongsToOrg } from '../../../../utils/nfse-ownership'
 import { requireOrgPermission } from '../../../../utils/require-org-permission'
 import {
   getFocusNfeApiBaseUrl,
@@ -9,12 +10,14 @@ import { mapFiscalErrorDetails } from '../../../../utils/fiscal-mappers'
 
 export default defineEventHandler(async (event) => {
   const user = await requireAuthUser(event)
-  await requireOrgPermission(user.id, 'service_invoice.read')
+  await requireOrgPermission(user.id, 'service_invoice.read', event)
 
   const reference = getRouterParam(event, 'reference')
   if (!reference) {
     throw createError({ statusCode: 400, message: 'reference é obrigatório' })
   }
+
+  await assertNfseBelongsToOrg(event, user.id, reference)
 
   const body: { emails?: string[] } = await readBody(event)
   if (!Array.isArray(body?.emails) || body.emails.length === 0) {

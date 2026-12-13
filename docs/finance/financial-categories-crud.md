@@ -360,3 +360,25 @@ Keeps the goal of the original proposal, adjusted for the new model:
 - The `UNIQUE (organization_id, name, type)` constraint (section 3.1, already widened to include `type`) is still a full-table constraint, not a partial index — same observation as the previous version of this document: if you want to allow recreating a category with the same name as one that was previously soft-deleted, it needs to become a partial unique index `WHERE deleted_at IS NULL`. More relevant now than before, because the backfill (section 5) can create new categories whose names collide with something removed in the past.
 - **There are two parallel implementations of the webhook that creates an organization** (`server/api/stripe/webhook.post.ts` and `supabase/functions/stripe-webhook/index.ts`, section 2.7), and there's no way to tell from the code which one Stripe is actually calling in production. This is an external dependency (Stripe dashboard configuration) that blocks the decision of where to put the default-category creation step (section 3.6) — needs to be resolved before Phase 0 ships, not during.
 - **Icon/color for the 3 default income categories have no precedent to copy** — the existing heuristic (`getCostCategoryVisual`, section 2.6) was only ever designed for expenses, because the only screen that needed it (`/app/reports/costs`) only lists expenses. Choosing icon/color for "Vendas"/"Serviços"/"Outros"(income) is a fresh design decision, not an extraction from existing code.
+
+## 9. Expense group (BL-58, "Grupo" part)
+
+`financial_categories.expense_group varchar(30) NOT NULL DEFAULT 'unclassified'` (migration `20240101000116`, CHECK `financial_categories_expense_group_chk`). Only meaningful for `type = 'expense'`; income rows are always `unclassified` (POST forces it, PUT ignores the field for income, the UI hides it). The single shared list (key, pt-BR label, short description, `inResult`) lives in `lib/utils/expense-groups.ts`; the CHECK list in the migration must be kept in sync with it. The "Comportamento" field is out of scope. The Visão Geral report uses the group (groups with `inResult: false` are kept out of the result); see `docs/engineering/migracao-grupos-categorias-financeiras.md` before taking this to production.
+
+| Key | Label | `inResult` |
+|---|---|---|
+| `parts_materials` | Peças e materiais | yes |
+| `outsourced_services` | Serviços terceirizados | yes |
+| `personnel` | Pessoal | yes |
+| `facilities_utilities` | Instalações e utilidades | yes |
+| `administrative` | Administrativo e serviços | yes |
+| `operational` | Operacional | yes |
+| `taxes_fees` | Impostos e taxas | yes |
+| `marketing` | Marketing | yes |
+| `debt_financing` | Dívidas e financiamentos | no (BL-58: outside the Result, informational only) |
+| `investment` | Investimento | no |
+| `owner_withdrawal` | Retirada do sócio | no |
+| `other` | Outros | yes |
+| `unclassified` | Sem classificação | yes |
+
+Default expense categories are seeded already classified (and the migration backfills existing `is_default` rows): Aluguel -> `facilities_utilities`; Salários -> `personnel`; Fornecedores -> `parts_materials`; Impostos -> `taxes_fees`; Marketing -> `marketing`; Outros (expense) -> `other`. Default income categories and all pre-existing custom categories stay `unclassified`. Defaults remain non-editable (their group is read-only); custom categories choose the group on create and can change it via PUT (invalid value -> 400). The default list is duplicated in the Deno webhook (`supabase/functions/stripe-webhook/index.ts`) and must be kept in sync by hand. Manual rollback: `supabase/rollbacks/20240101000116_add_expense_group_to_financial_categories.down.sql`.

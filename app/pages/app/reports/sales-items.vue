@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { SortingState } from '@tanstack/vue-table'
+import { ActionCode } from '~/constants/action-codes'
 import type { SalesItemsDetailData } from '~/components/reports/sales-items/SalesItemsDetailSlideover.vue'
 
 interface SalesItemRow {
@@ -50,7 +51,7 @@ interface SalesItemsReportResponse {
     salesItemsReport?: {
       filters?: {
         availableClients?: Array<{ value: string, label: string }>
-        availableOrders?: Array<{ value: string, label: string }>
+        availableOrders?: Array<{ value: string, label: string, description?: string }>
         availableResponsibles?: Array<{ value: string, label: string }>
         availableStatuses?: Array<{ value: string, label: string }>
         availableCategories?: Array<{ value: string, label: string }>
@@ -76,17 +77,35 @@ interface SalesItemsReportResponse {
   }
 }
 
-definePageMeta({ layout: 'app' })
+definePageMeta({
+  layout: 'app',
+  middleware: 'workshop-permission',
+  requiredPermission: ActionCode.REPORTS_SALES
+})
 useSeoMeta({ title: 'Itens Vendidos' })
 
 const requestFetch = useRequestFetch()
 const requestHeaders = import.meta.server ? useRequestHeaders(['cookie']) : undefined
 const toast = useToast()
+const workshop = useWorkshopPermissions()
+const canExport = computed(() => workshop.can(ActionCode.REPORTS_SALES))
 
 const { dateFrom, dateTo, orderStatusFilters: statusFilters, paymentStatusFilters, paymentMethodFilters, clientIds, selectedEmployees: responsibleIds } = useReportDateRange()
 const search = useReportQueryParam('q', '')
+const debouncedSearch = refDebounced(search, 400)
 const pageSize = 20
 const viewMode = useReportQueryParam('view', 'item' as 'item' | 'os')
+
+// Escopo: 'completed' (Por OS concluída, padrão) e 'custom' (Personalizado). Distinto de `view` (item/OS).
+// Na view concluída o status é fixo no servidor: não envia statusFilters (valores antigos da URL não filtram).
+const salesView = useReportQueryParam('salesView', 'completed' as 'completed' | 'custom')
+const scope = computed<'completed' | 'custom'>(() => salesView.value === 'custom' ? 'custom' : 'completed')
+const effectiveStatusFilters = computed(() => scope.value === 'custom' ? statusFilters.value : [])
+const dateLabel = computed(() => scope.value === 'custom' ? 'Entrada' : 'Conclusão')
+const scopeItems = [
+  { label: 'Por OS concluída', value: 'completed' as const, icon: 'i-lucide-circle-check' },
+  { label: 'Personalizado', value: 'custom' as const, icon: 'i-lucide-sliders-horizontal' }
+]
 
 const page = ref(1)
 const accumulatedItems = ref<Array<SalesItemRow | SalesOrderRow>>([])
@@ -96,6 +115,22 @@ const orderIds = useReportQueryParam('orders', [] as string[])
 const categoryIds = useReportQueryParam('categories', [] as string[])
 const costFilters = useReportQueryParam('costFilters', [] as string[])
 const costSources = useReportQueryParam('costSources', [] as string[])
+
+// Comissão estimada x lançada (só "Por OS concluída"): um fetch alimenta o card, a lista de diferenças e o detalhe da OS.
+const {
+  active: estimateActive,
+  estimate: commissionEstimate,
+  rows: commissionEstimateRows,
+  truncated: commissionEstimateTruncated,
+  loading: commissionEstimateLoading,
+  error: commissionEstimateError
+} = useSalesItemsCommissionEstimate({
+  dateFrom,
+  dateTo,
+  employeeIds: responsibleIds,
+  enabled: computed(() => scope.value !== 'custom')
+})
+const estimateListOpen = ref(false)
 
 const detailOpen = ref(false)
 const detailLoading = ref(false)
@@ -117,8 +152,8 @@ const exportItems = computed(() => [[
   }
 ]])
 
-const sortByParam = useReportQueryParam('sortBy', 'totalValue')
-const sortOrderParam = useReportQueryParam('sortOrder', 'desc')
+const sortByParam = useReportQueryParam<string>('sortBy', 'totalValue')
+const sortOrderParam = useReportQueryParam<string>('sortOrder', 'desc')
 const sorting = computed<SortingState>({
   get: () => [{ id: sortByParam.value, desc: sortOrderParam.value !== 'asc' }],
   set: (val) => {
@@ -145,12 +180,13 @@ const sortOrder = computed(() => sortOrderParam.value)
 watch([
   dateFrom,
   dateTo,
-  search,
+  debouncedSearch,
   viewMode,
+  scope,
   clientIds,
   orderIds,
   responsibleIds,
-  statusFilters,
+  effectiveStatusFilters,
   paymentStatusFilters,
   paymentMethodFilters,
   categoryIds,
@@ -164,7 +200,7 @@ watch([
 })
 
 const queryKey = computed(() =>
-  `report-sales-items-${dateFrom.value}-${dateTo.value}-${search.value}-${page.value}-${viewMode.value}-${clientIds.value.join(',')}-${orderIds.value.join(',')}-${responsibleIds.value.join(',')}-${statusFilters.value.join(',')}-${paymentStatusFilters.value.join(',')}-${paymentMethodFilters.value.join(',')}-${categoryIds.value.join(',')}-${costFilters.value.join(',')}-${costSources.value.join(',')}-${sortBy.value}-${sortOrder.value}`
+  `report-sales-items-${dateFrom.value}-${dateTo.value}-${debouncedSearch.value}-${page.value}-${viewMode.value}-${scope.value}-${clientIds.value.join(',')}-${orderIds.value.join(',')}-${responsibleIds.value.join(',')}-${effectiveStatusFilters.value.join(',')}-${paymentStatusFilters.value.join(',')}-${paymentMethodFilters.value.join(',')}-${categoryIds.value.join(',')}-${costFilters.value.join(',')}-${costSources.value.join(',')}-${sortBy.value}-${sortOrder.value}`
 )
 
 const { data, status } = await useAsyncData(
@@ -174,14 +210,15 @@ const { data, status } = await useAsyncData(
     query: {
       dateFrom: dateFrom.value,
       dateTo: dateTo.value,
-      searchTerm: search.value || undefined,
+      searchTerm: debouncedSearch.value || undefined,
       page: page.value,
       pageSize,
       viewMode: viewMode.value,
+      scope: scope.value,
       clientIds: clientIds.value.length ? clientIds.value : undefined,
       orderIds: orderIds.value.length ? orderIds.value : undefined,
       responsibleIds: responsibleIds.value.length ? responsibleIds.value : undefined,
-      statusFilters: statusFilters.value.length ? statusFilters.value : undefined,
+      statusFilters: effectiveStatusFilters.value.length ? effectiveStatusFilters.value : undefined,
       paymentStatusFilters: paymentStatusFilters.value.length ? paymentStatusFilters.value : undefined,
       paymentMethodFilters: paymentMethodFilters.value.length ? paymentMethodFilters.value : undefined,
       categoryIds: categoryIds.value.length ? categoryIds.value : undefined,
@@ -197,7 +234,6 @@ const { data, status } = await useAsyncData(
 const report = computed(() => data.value?.data?.salesItemsReport)
 const summary = computed(() => report.value?.summary ?? {})
 const filters = computed(() => report.value?.filters ?? {})
-const topItemsChart = computed(() => report.value?.charts?.topItemsByQuantity ?? [])
 
 watch(data, (newData) => {
   const table = newData?.data?.salesItemsReport?.table
@@ -247,13 +283,6 @@ function formatCurrency(v: number | string) {
   return parseFloat(String(v || 0)).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 }
 
-function formatDate(v: string | null | undefined) {
-  if (!v) return '—'
-  const [year, month, day] = v.split('-')
-  if (!year || !month || !day) return '—'
-  return `${day}/${month}/${year}`
-}
-
 function getInitials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean)
   if (parts.length === 0) return '?'
@@ -284,12 +313,13 @@ async function openDetail(row: SalesItemRow | SalesOrderRow) {
       query: {
         dateFrom: dateFrom.value,
         dateTo: dateTo.value,
-        searchTerm: search.value || undefined,
+        searchTerm: debouncedSearch.value || undefined,
         viewMode: viewMode.value,
+        scope: scope.value,
         clientIds: clientIds.value.length ? clientIds.value : undefined,
         orderIds: orderIds.value.length ? orderIds.value : undefined,
         responsibleIds: responsibleIds.value.length ? responsibleIds.value : undefined,
-        statusFilters: statusFilters.value.length ? statusFilters.value : undefined,
+        statusFilters: effectiveStatusFilters.value.length ? effectiveStatusFilters.value : undefined,
         paymentStatusFilters: paymentStatusFilters.value.length ? paymentStatusFilters.value : undefined,
         paymentMethodFilters: paymentMethodFilters.value.length ? paymentMethodFilters.value : undefined,
         categoryIds: categoryIds.value.length ? categoryIds.value : undefined,
@@ -320,12 +350,13 @@ async function exportReport(format: 'csv' | 'pdf') {
         body: {
           format,
           viewMode: viewMode.value,
+          scope: scope.value,
           dateFrom: dateFrom.value,
           dateTo: dateTo.value,
           clientIds: clientIds.value.length ? clientIds.value : undefined,
           orderIds: orderIds.value.length ? orderIds.value : undefined,
           responsibleIds: responsibleIds.value.length ? responsibleIds.value : undefined,
-          statusFilters: statusFilters.value.length ? statusFilters.value : undefined,
+          statusFilters: effectiveStatusFilters.value.length ? effectiveStatusFilters.value : undefined,
           paymentStatusFilters: paymentStatusFilters.value.length ? paymentStatusFilters.value : undefined,
           paymentMethods: paymentMethodFilters.value.length ? paymentMethodFilters.value : undefined,
           categoryIds: categoryIds.value.length ? categoryIds.value : undefined,
@@ -365,6 +396,14 @@ async function exportReport(format: 'csv' | 'pdf') {
 
     <template #body>
       <div class="space-y-4 p-4">
+        <UTabs
+          v-model="salesView"
+          :items="scopeItems"
+          :content="false"
+          variant="link"
+          class="min-w-0"
+        />
+
         <ReportsSalesItemsFilters
           v-model:date-from="dateFrom"
           v-model:date-to="dateTo"
@@ -382,11 +421,19 @@ async function exportReport(format: 'csv' | 'pdf') {
           :responsibles="filters.availableResponsibles ?? []"
           :statuses="filters.availableStatuses ?? []"
           :categories="filters.availableCategories ?? []"
+          :scope="scope"
         />
 
         <ReportsSalesItemsSummary
           :summary="summary"
           :view-mode="viewMode"
+          :scope="scope"
+          :loading="status === 'pending' && page === 1"
+          :estimate="commissionEstimate"
+          :estimate-enabled="estimateActive"
+          :estimate-loading="commissionEstimateLoading"
+          :estimate-error="Boolean(commissionEstimateError)"
+          @open-estimate="estimateListOpen = true"
         />
 
         <AppDataTableInfinite
@@ -428,7 +475,7 @@ async function exportReport(format: 'csv' | 'pdf') {
                 </UTooltip>
               </div>
 
-              <UTooltip text="Exportar relatório">
+              <UTooltip v-if="canExport" text="Exportar relatório">
                 <UDropdownMenu
                   :items="exportItems"
                   :content="{ align: 'end' }"
@@ -511,13 +558,29 @@ async function exportReport(format: 'csv' | 'pdf') {
           </template>
 
           <template #actions-cell="{ row }">
-            <UButton
-              icon="i-lucide-eye"
-              color="neutral"
-              variant="ghost"
-              size="xs"
-              @click="openDetail(row.original as unknown as SalesItemRow | SalesOrderRow)"
-            />
+            <div class="flex items-center justify-end gap-0.5">
+              <UTooltip text="Ver detalhes">
+                <UButton
+                  icon="i-lucide-eye"
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  aria-label="Ver detalhes"
+                  @click="openDetail(row.original as unknown as SalesItemRow | SalesOrderRow)"
+                />
+              </UTooltip>
+              <UTooltip v-if="row.original.orderId" text="Abrir OS">
+                <UButton
+                  icon="i-lucide-external-link"
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  aria-label="Abrir OS em nova aba"
+                  :to="`/app/service-orders/${row.original.orderId}`"
+                  target="_blank"
+                />
+              </UTooltip>
+            </div>
           </template>
         </AppDataTableInfinite>
       </div>
@@ -526,7 +589,16 @@ async function exportReport(format: 'csv' | 'pdf') {
         :open="detailOpen"
         :loading="detailLoading"
         :data="detailData"
+        :date-label="dateLabel"
         @update:open="detailOpen = $event"
+      />
+
+      <ReportsSalesItemsCommissionEstimateSlideover
+        :open="estimateListOpen"
+        :rows="commissionEstimateRows"
+        :estimate="commissionEstimate"
+        :truncated="commissionEstimateTruncated"
+        @update:open="estimateListOpen = $event"
       />
     </template>
   </UDashboardPanel>

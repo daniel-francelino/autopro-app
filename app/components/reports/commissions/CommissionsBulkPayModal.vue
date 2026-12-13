@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { dayKeyBRT } from '../../../../lib/utils/brazil-time'
+
 export interface BankAccount {
   id: string
   account_name?: string
@@ -26,11 +28,18 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:open': [value: boolean]
-  'confirm': [accountId: string, dateStrategy: BulkDateStrategy]
+  'confirm': [accountId: string, dateStrategy: BulkDateStrategy, paymentDate: string]
 }>()
 
+const todayBrt = dayKeyBRT(new Date())!
 const selectedAccountId = ref('')
+const paymentDate = ref<string | undefined>(todayBrt)
 const dateStrategy = ref<BulkDateStrategy>('today')
+
+function confirm() {
+  // Hoje = vazio: o servidor decide o instante atual (comportamento anterior).
+  emit('confirm', selectedAccountId.value, dateStrategy.value, paymentDate.value === todayBrt ? '' : (paymentDate.value ?? ''))
+}
 
 watch(() => props.accounts, (accounts) => {
   if (accounts.length > 0 && !selectedAccountId.value) {
@@ -39,7 +48,10 @@ watch(() => props.accounts, (accounts) => {
 }, { immediate: true })
 
 watch(() => props.open, (open) => {
-  if (open) dateStrategy.value = 'today'
+  if (!open) return
+  dateStrategy.value = 'today'
+  paymentDate.value = todayBrt
+  selectedAccountId.value = props.accounts[0]?.id ?? selectedAccountId.value
 })
 
 function formatCurrency(v: number) {
@@ -57,13 +69,13 @@ const oldItems = computed(() => props.items.filter(item => item.isOld))
 
 const dateStrategyOptions = computed(() => [
   {
-    label: 'Pagar tudo com a data de hoje',
-    description: 'Todas as despesas entram no fluxo de caixa e nos relatórios do mês atual.',
+    label: 'Pagar tudo com a data escolhida',
+    description: 'Todas as despesas entram no fluxo de caixa e nos relatórios da data de pagamento informada.',
     value: 'today' as const
   },
   {
-    label: 'Usar a data de referência nas comissões antigas',
-    description: `As recentes continuam com a data de hoje. As ${oldItems.value.length} antigas retroagem para a respectiva data de referência.`,
+    label: 'Usar a data de vigência nas comissões antigas',
+    description: `As recentes continuam com a data escolhida. As ${oldItems.value.length} antigas retroagem para a respectiva data de vigência.`,
     value: 'reference_date' as const
   }
 ])
@@ -90,6 +102,13 @@ const dateStrategyOptions = computed(() => [
             placeholder="Selecione a conta"
             class="w-full"
           />
+        </div>
+
+        <div>
+          <p class="text-sm font-medium text-highlighted mb-1.5">
+            Data do pagamento
+          </p>
+          <UiDatePicker v-model="paymentDate" class="w-full" />
         </div>
 
         <!-- Items list -->
@@ -140,7 +159,7 @@ const dateStrategyOptions = computed(() => [
           <span class="text-base font-bold text-success">{{ formatCurrency(total) }}</span>
         </div>
 
-        <div class="flex justify-end gap-3">
+        <div class="flex justify-between gap-3 w-full">
           <UButton
             label="Cancelar"
             color="neutral"
@@ -153,8 +172,8 @@ const dateStrategyOptions = computed(() => [
             color="success"
             icon="i-lucide-credit-card"
             :loading="loading"
-            :disabled="!selectedAccountId || items.length === 0"
-            @click="emit('confirm', selectedAccountId, dateStrategy)"
+            :disabled="!selectedAccountId || !paymentDate || items.length === 0"
+            @click="confirm"
           />
         </div>
       </div>

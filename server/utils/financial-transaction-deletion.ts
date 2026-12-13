@@ -15,7 +15,8 @@ export const FINANCIAL_TRANSACTION_DELETION_SOURCES = {
   PAY_COMMISSIONS_BULK_ROLLBACK: 'financial.pay_commissions_bulk.rollback',
   COMMISSION_PAY_ROLLBACK: 'reports.commissions.pay.rollback',
   INCOME_TRANSACTION_ROLLBACK: 'financial_income.rollback',
-  EMPLOYEE_FINANCIAL_RECORD_DELETE: 'employee_financial_records.manual_delete'
+  EMPLOYEE_FINANCIAL_RECORD_DELETE: 'employee_financial_records.manual_delete',
+  EMPLOYEE_FINANCIAL_RECORD_PAID_REVERSAL: 'employee_financial_records.paid_reversal'
 } as const
 
 export type FinancialTransactionDeletionSource

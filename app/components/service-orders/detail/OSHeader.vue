@@ -1,32 +1,44 @@
 <script setup lang="ts">
-import type { ServiceOrderRaw, ServiceOrderDetailFull, ServiceOrderEmployee } from '~/types/service-orders'
+import type { ServiceOrderRaw, ServiceOrderDetailFull, ServiceOrderEmployee, ServiceOrderInstallment } from '~/types/service-orders'
 import {
   STATUS_COLOR,
   STATUS_LABEL,
   STATUS_ICON,
-  PAYMENT_STATUS_COLOR,
-  PAYMENT_STATUS_LABEL,
-  PAYMENT_STATUS_ICON,
   ADVANCE_STATUS_MAP,
   canEditServiceOrder,
   getNextStatus
 } from '~/utils/service-orders'
+import { canReceiveRemaining } from '~/utils/service-order-receivable'
 
 const props = defineProps<{
   order: ServiceOrderRaw
+  /** parcelas do detalhe: necessárias para saber se há plano e qual o saldo (D1) */
+  installments?: ServiceOrderInstallment[]
   client?: ServiceOrderDetailFull['client']
   responsibleNames?: ServiceOrderDetailFull['responsibleNames']
   employees?: ServiceOrderEmployee[]
   canUpdate?: boolean
+  /** receber dinheiro (parcela, entrada, extra): exige orders.pay (D4) */
+  canReceive?: boolean
   canCancel?: boolean
   canDelete?: boolean
   canCreate?: boolean
   isAdvancing?: boolean
   isCancellingPayment?: boolean
+  /** recarga silenciosa do detalhe em curso: bloqueia ações financeiras para evitar duplo clique */
+  isRefreshing?: boolean
+  /** orders.history: o botão só existe no DOM com a permissão (sem disabled/tooltip) */
+  canViewHistory?: boolean
+  historyOpen?: boolean
+  /** Na página de detalhe não há o que fechar: o botão X some (a navegação é o "Voltar" da página). */
+  hideClose?: boolean
+  /** Página de detalhe: botão (só ícone) de voltar, à esquerda do título. */
+  showBack?: boolean
 }>()
 
 const emit = defineEmits<{
   'close': []
+  'back': []
   'pay': []
   'down-payment': []
   'extra-payment': []
@@ -36,7 +48,9 @@ const emit = defineEmits<{
   'delete': []
   'duplicate': []
   'quote': []
+  'pdf': []
   'edit': []
+  'toggle-history': []
 }>()
 
 const nextStatus = computed(() => getNextStatus(props.order.status))
@@ -45,26 +59,36 @@ const advanceInfo = computed(() => nextStatus.value ? ADVANCE_STATUS_MAP[props.o
 const isCancelled = computed(() => props.order.status === 'cancelled')
 const isEstimate = computed(() => props.order.status === 'estimate')
 
-const canPay = computed(() =>
-  props.canUpdate
-  && props.order.payment_status === 'pending'
-  && props.order.status === 'completed'
-  && !props.order.installment_count
-)
+const canPay = computed(() => canReceiveRemaining({
+  canUpdate: props.canUpdate,
+  canReceive: props.canReceive,
+  status: props.order.status,
+  paymentStatus: props.order.payment_status,
+  totalAmount: props.order.total_amount,
+  installments: props.installments ?? [],
+  isInstallment: props.order.is_installment,
+  installmentCount: props.order.installment_count
+}))
 
+// Estornar pagamento exige orders.cancel (D5, V6): mesmo código do servidor.
 const canCancelPayment = computed(() =>
-  props.canUpdate
+  props.canCancel
   && (props.order.payment_status === 'paid' || props.order.payment_status === 'partial')
   && !isCancelled.value
 )
 
 const canReceiveDownPayment = computed(() =>
   props.canUpdate
+  && props.canReceive
   && ['open', 'in_progress', 'waiting_for_part'].includes(props.order.status)
 )
 
+// Este recebimento é fora do plano: não faz sentido oferecê-lo quando a OS já está quitada.
 const canReceiveExtraPayment = computed(() =>
-  props.canUpdate && props.order.status === 'completed'
+  props.canUpdate
+  && props.canReceive
+  && props.order.status === 'completed'
+  && props.order.payment_status !== 'paid'
 )
 
 const canAdvance = computed(() =>
@@ -77,19 +101,30 @@ const canEdit = computed(() =>
 </script>
 
 <template>
-  <div class="flex w-full justify-between gap-4 p-4 lg:px-6 lg:py-5">
-    <div class="min-w-0 flex-1 space-y-4">
-      <div class="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
-        <div class="space-y-1.5">
-          <p class="font-semibold uppercase tracking-[0.22em] text-primary/80">
-            Detalhes da Ordem de Serviço
-          </p>
+  <div class="relative flex w-full justify-between gap-4 p-4 pr-14 lg:px-6 lg:py-5 lg:pr-16">
+    <UButton
+      v-if="showBack"
+      icon="i-lucide-arrow-left"
+      color="neutral"
+      variant="ghost"
+      size="sm"
+      square
+      aria-label="Voltar"
+      class="shrink-0 self-start"
+      @click="emit('back')"
+    />
+
+    <div class="flex min-w-0 flex-1 flex-col gap-1.5">
+      <p class="font-semibold uppercase tracking-[0.22em] text-primary/80">
+        Detalhes da Ordem de Serviço
+      </p>
+
+      <!-- 2ª linha: número + status à esquerda, ações à direita (se não couberem, descem alinhadas à esquerda) -->
+      <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <div class="flex flex-wrap items-center gap-3">
           <h1 class="text-xl font-bold leading-tight text-highlighted lg:text-2xl">
             #{{ order.number ?? '—' }}
           </h1>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2">
           <UBadge
             :color="STATUS_COLOR[order.status] ?? 'neutral'"
             :label="STATUS_LABEL[order.status] ?? order.status"
@@ -97,29 +132,9 @@ const canEdit = computed(() =>
             variant="subtle"
             class="px-3 py-1"
           />
-
-          <UBadge
-            v-if="order.payment_status"
-            :color="PAYMENT_STATUS_COLOR[order.payment_status] ?? 'neutral'"
-            :label="PAYMENT_STATUS_LABEL[order.payment_status] ?? order.payment_status"
-            :leading-icon="PAYMENT_STATUS_ICON[order.payment_status]"
-            variant="soft"
-            class="px-3 py-1"
-          />
-
-          <UBadge
-            v-if="order.is_installment && order.installment_count"
-            color="info"
-            :label="`${order.installment_count}x`"
-            leading-icon="i-lucide-layers"
-            variant="outline"
-            class="px-3 py-1"
-          />
         </div>
-      </div>
 
-      <div class="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-        <div class="flex shrink-0 flex-wrap items-center justify-end gap-2">
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
           <!-- Receber pagamento -->
           <UButton
             v-if="canPay"
@@ -127,28 +142,31 @@ const canEdit = computed(() =>
             icon="i-lucide-credit-card"
             color="success"
             size="sm"
+            :disabled="isRefreshing"
             @click="emit('pay')"
           />
 
-          <!-- Receber sinal -->
+          <!-- Receber adiantamento -->
           <UButton
             v-if="canReceiveDownPayment"
-            label="Receber sinal"
+            label="Receber adiantamento"
             icon="i-lucide-hand-coins"
             color="info"
             variant="outline"
             size="sm"
+            :disabled="isRefreshing"
             @click="emit('down-payment')"
           />
 
-          <!-- Receber avulso -->
+          <!-- Receber valor fora do plano -->
           <UButton
             v-if="canReceiveExtraPayment"
-            label="Receber avulso"
+            label="Receber valor fora do plano"
             icon="i-lucide-banknote"
             color="info"
             variant="outline"
             size="sm"
+            :disabled="isRefreshing"
             @click="emit('extra-payment')"
           />
 
@@ -161,7 +179,22 @@ const canEdit = computed(() =>
             variant="outline"
             size="sm"
             :loading="isCancellingPayment"
+            :disabled="isRefreshing"
             @click="emit('cancel-payment')"
+          />
+
+          <!-- Botão de histórico (logo à direita de "Cancelar pagamento") -->
+          <UButton
+            v-if="canViewHistory"
+            id="os-history-toggle"
+            label="Histórico"
+            icon="i-lucide-history"
+            color="neutral"
+            :variant="historyOpen ? 'soft' : 'outline'"
+            size="sm"
+            aria-controls="os-history-panel"
+            :aria-expanded="historyOpen ? 'true' : 'false'"
+            @click="emit('toggle-history')"
           />
 
           <!-- Avançar status -->
@@ -176,20 +209,10 @@ const canEdit = computed(() =>
             @click="emit('advance-status')"
           />
 
-          <UDivider
+          <USeparator
             v-if="canEdit || canCreate || (canCancel && !isCancelled) || canDelete"
             orientation="vertical"
             class="hidden h-5 xl:block"
-          />
-
-          <UButton
-            v-if="isEstimate"
-            label="Orçamento"
-            icon="i-lucide-file-text"
-            color="info"
-            variant="outline"
-            size="sm"
-            @click="emit('quote')"
           />
 
           <UButton
@@ -201,6 +224,29 @@ const canEdit = computed(() =>
             size="sm"
             @click="emit('edit')"
           />
+
+          <!-- Exportar orçamento (OS em orçamento) ou PDF da OS (mesmo da listagem) -->
+          <UTooltip v-if="isEstimate" text="Exportar orçamento">
+            <UButton
+              icon="i-lucide-file-check-corner"
+              color="neutral"
+              variant="ghost"
+              size="sm"
+              aria-label="Exportar orçamento"
+              @click="emit('quote')"
+            />
+          </UTooltip>
+
+          <UTooltip v-if="!isEstimate" text="Exportar OS">
+            <UButton
+              icon="i-lucide-file-down"
+              color="neutral"
+              variant="ghost"
+              size="sm"
+              aria-label="Exportar OS"
+              @click="emit('pdf')"
+            />
+          </UTooltip>
 
           <!-- Duplicar -->
           <UTooltip v-if="canCreate" text="Duplicar OS">
@@ -234,26 +280,19 @@ const canEdit = computed(() =>
               @click="emit('delete')"
             />
           </UTooltip>
-
-          <UButton
-            icon="i-lucide-x"
-            color="neutral"
-            variant="ghost"
-            size="sm"
-            aria-label="Fechar"
-            class="hidden xl:inline-flex"
-            @click="emit('close')"
-          />
         </div>
       </div>
     </div>
 
     <UButton
+      v-if="!hideClose"
       icon="i-lucide-x"
       color="neutral"
       variant="ghost"
+      size="sm"
       square
-      class="shrink-0 xl:hidden"
+      aria-label="Fechar"
+      class="absolute right-3 top-4 lg:right-4 lg:top-5"
       @click="emit('close')"
     />
   </div>
