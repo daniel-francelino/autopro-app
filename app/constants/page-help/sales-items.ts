@@ -155,6 +155,18 @@ export const salesItemsHelp: HelpContent = {
       ]
     },
     {
+      title: 'Aba Anual',
+      icon: 'i-lucide-calendar-range',
+      tone: 'info',
+      items: [
+        'Mostra mês a mês a Venda, o Custo das peças, a Comissão lançada e o Ganho líquido do ano, com filtro por funcionário e categoria.',
+        'A venda do funcionário é a dos itens em que ele participou: quem tem comissão no item ou, sem comissão nele, os responsáveis da OS. Itens compartilhados contam para cada participante.',
+        'Ganho líquido não é lucro: despesas fixas e variáveis não entram.',
+        'A comissão inclui a pendente. A aba Anual do Lucro usa só a paga, por isso os valores podem ser diferentes.',
+        'Clique em um mês para ver os itens na aba Por OS concluída.'
+      ]
+    },
+    {
       title: 'O que você aprende sobre o negócio',
       icon: 'i-lucide-lightbulb',
       tone: 'success',

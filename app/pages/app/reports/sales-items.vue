@@ -88,6 +88,7 @@ const requestFetch = useRequestFetch()
 const requestHeaders = import.meta.server ? useRequestHeaders(['cookie']) : undefined
 const toast = useToast()
 const workshop = useWorkshopPermissions()
+const router = useRouter()
 const canExport = computed(() => workshop.can(ActionCode.REPORTS_SALES))
 
 const { dateFrom, dateTo, orderStatusFilters: statusFilters, paymentStatusFilters, paymentMethodFilters, clientIds, selectedEmployees: responsibleIds } = useReportDateRange()
@@ -97,14 +98,18 @@ const pageSize = 20
 const viewMode = useReportQueryParam('view', 'item' as 'item' | 'os')
 
 // Escopo: 'completed' (Por OS concluída, padrão) e 'custom' (Personalizado). Distinto de `view` (item/OS).
+// 'annual' é uma terceira aba com tela e rota próprias: a lista e a comissão estimada não são buscadas.
 // Na view concluída o status é fixo no servidor: não envia statusFilters (valores antigos da URL não filtram).
-const salesView = useReportQueryParam('salesView', 'completed' as 'completed' | 'custom')
+const salesView = useReportQueryParam('salesView', 'completed' as 'completed' | 'custom' | 'annual')
+const isAnnual = computed(() => salesView.value === 'annual')
+const year = useReportQueryParam('year', new Date().getFullYear(), { persist: false })
 const scope = computed<'completed' | 'custom'>(() => salesView.value === 'custom' ? 'custom' : 'completed')
 const effectiveStatusFilters = computed(() => scope.value === 'custom' ? statusFilters.value : [])
 const dateLabel = computed(() => scope.value === 'custom' ? 'Entrada' : 'Conclusão')
 const scopeItems = [
   { label: 'Por OS concluída', value: 'completed' as const, icon: 'i-lucide-circle-check' },
-  { label: 'Personalizado', value: 'custom' as const, icon: 'i-lucide-sliders-horizontal' }
+  { label: 'Personalizado', value: 'custom' as const, icon: 'i-lucide-sliders-horizontal' },
+  { label: 'Anual', value: 'annual' as const, icon: 'i-lucide-calendar-range' }
 ]
 
 const page = ref(1)
@@ -128,7 +133,7 @@ const {
   dateFrom,
   dateTo,
   employeeIds: responsibleIds,
-  enabled: computed(() => scope.value !== 'custom')
+  enabled: computed(() => scope.value !== 'custom' && !isAnnual.value)
 })
 const estimateListOpen = ref(false)
 
@@ -183,6 +188,7 @@ watch([
   debouncedSearch,
   viewMode,
   scope,
+  isAnnual,
   clientIds,
   orderIds,
   responsibleIds,
@@ -199,35 +205,38 @@ watch([
   page.value = 1
 })
 
-const queryKey = computed(() =>
-  `report-sales-items-${dateFrom.value}-${dateTo.value}-${debouncedSearch.value}-${page.value}-${viewMode.value}-${scope.value}-${clientIds.value.join(',')}-${orderIds.value.join(',')}-${responsibleIds.value.join(',')}-${effectiveStatusFilters.value.join(',')}-${paymentStatusFilters.value.join(',')}-${paymentMethodFilters.value.join(',')}-${categoryIds.value.join(',')}-${costFilters.value.join(',')}-${costSources.value.join(',')}-${sortBy.value}-${sortOrder.value}`
+const queryKey = computed(() => isAnnual.value
+  ? 'report-sales-items-idle'
+  : `report-sales-items-${dateFrom.value}-${dateTo.value}-${debouncedSearch.value}-${page.value}-${viewMode.value}-${scope.value}-${clientIds.value.join(',')}-${orderIds.value.join(',')}-${responsibleIds.value.join(',')}-${effectiveStatusFilters.value.join(',')}-${paymentStatusFilters.value.join(',')}-${paymentMethodFilters.value.join(',')}-${categoryIds.value.join(',')}-${costFilters.value.join(',')}-${costSources.value.join(',')}-${sortBy.value}-${sortOrder.value}`
 )
 
 const { data, status } = await useAsyncData(
   () => queryKey.value,
-  () => requestFetch<SalesItemsReportResponse>('/api/reports/sales-items', {
-    headers: requestHeaders,
-    query: {
-      dateFrom: dateFrom.value,
-      dateTo: dateTo.value,
-      searchTerm: debouncedSearch.value || undefined,
-      page: page.value,
-      pageSize,
-      viewMode: viewMode.value,
-      scope: scope.value,
-      clientIds: clientIds.value.length ? clientIds.value : undefined,
-      orderIds: orderIds.value.length ? orderIds.value : undefined,
-      responsibleIds: responsibleIds.value.length ? responsibleIds.value : undefined,
-      statusFilters: effectiveStatusFilters.value.length ? effectiveStatusFilters.value : undefined,
-      paymentStatusFilters: paymentStatusFilters.value.length ? paymentStatusFilters.value : undefined,
-      paymentMethodFilters: paymentMethodFilters.value.length ? paymentMethodFilters.value : undefined,
-      categoryIds: categoryIds.value.length ? categoryIds.value : undefined,
-      costFilters: costFilters.value.length ? costFilters.value : undefined,
-      costSources: costSources.value.length ? costSources.value : undefined,
-      sortBy: sortBy.value,
-      sortOrder: sortOrder.value
-    }
-  }),
+  async () => isAnnual.value
+    ? null
+    : requestFetch<SalesItemsReportResponse>('/api/reports/sales-items', {
+        headers: requestHeaders,
+        query: {
+          dateFrom: dateFrom.value,
+          dateTo: dateTo.value,
+          searchTerm: debouncedSearch.value || undefined,
+          page: page.value,
+          pageSize,
+          viewMode: viewMode.value,
+          scope: scope.value,
+          clientIds: clientIds.value.length ? clientIds.value : undefined,
+          orderIds: orderIds.value.length ? orderIds.value : undefined,
+          responsibleIds: responsibleIds.value.length ? responsibleIds.value : undefined,
+          statusFilters: effectiveStatusFilters.value.length ? effectiveStatusFilters.value : undefined,
+          paymentStatusFilters: paymentStatusFilters.value.length ? paymentStatusFilters.value : undefined,
+          paymentMethodFilters: paymentMethodFilters.value.length ? paymentMethodFilters.value : undefined,
+          categoryIds: categoryIds.value.length ? categoryIds.value : undefined,
+          costFilters: costFilters.value.length ? costFilters.value : undefined,
+          costSources: costSources.value.length ? costSources.value : undefined,
+          sortBy: sortBy.value,
+          sortOrder: sortOrder.value
+        }
+      }),
   { watch: [queryKey] }
 )
 
@@ -245,6 +254,32 @@ watch(data, (newData) => {
     accumulatedItems.value = [...accumulatedItems.value, ...newItems]
   }
 }, { immediate: true })
+
+// Clique no mês da aba Anual: abre "Por OS concluída" no mês, mantendo funcionário e categoria.
+async function openMonth(range: { from: string, to: string }) {
+  // Filtros que a aba Anual não usa são limpos, senão a lista não bate com a linha clicada.
+  clientIds.value = []
+  orderIds.value = []
+  costFilters.value = []
+  costSources.value = []
+  paymentStatusFilters.value = []
+  paymentMethodFilters.value = []
+  search.value = ''
+  dateFrom.value = range.from
+  dateTo.value = range.to
+  salesView.value = 'completed'
+  await nextTick()
+  // Cada filtro acima atualiza a URL por conta própria; grava o conjunto final de uma vez.
+  await router.replace({
+    query: {
+      from: range.from,
+      to: range.to,
+      ...(responsibleIds.value.length ? { employees: responsibleIds.value.join(',') } : {}),
+      ...(categoryIds.value.length ? { categories: categoryIds.value.join(',') } : {}),
+      ...(viewMode.value === 'os' ? { view: 'os' } : {})
+    }
+  })
+}
 
 const hasMore = computed(() => accumulatedItems.value.length < totalFromServer.value)
 const loadingMore = computed(() => status.value === 'pending' && page.value > 1)
@@ -404,7 +439,16 @@ async function exportReport(format: 'csv' | 'pdf') {
           class="min-w-0"
         />
 
+        <ReportsSalesItemsAnnualView
+          v-if="isAnnual"
+          v-model:year="year"
+          v-model:responsible-ids="responsibleIds"
+          v-model:category-ids="categoryIds"
+          @open-month="openMonth"
+        />
+
         <ReportsSalesItemsFilters
+          v-if="!isAnnual"
           v-model:date-from="dateFrom"
           v-model:date-to="dateTo"
           v-model:client-ids="clientIds"
@@ -425,6 +469,7 @@ async function exportReport(format: 'csv' | 'pdf') {
         />
 
         <ReportsSalesItemsSummary
+          v-if="!isAnnual"
           :summary="summary"
           :view-mode="viewMode"
           :scope="scope"
@@ -437,6 +482,7 @@ async function exportReport(format: 'csv' | 'pdf') {
         />
 
         <AppDataTableInfinite
+          v-if="!isAnnual"
           v-model:sorting="sorting"
           v-model:search-term="search"
           :columns="columns"

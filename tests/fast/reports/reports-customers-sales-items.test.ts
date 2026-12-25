@@ -270,3 +270,59 @@ describe('sales-items: views (scope) completed x custom', () => {
     expect(await exportRows({ scope: 'custom' })).toHaveLength(6)
   })
 })
+
+describe('sales-items-annual', () => {
+  const annual = async (query: Record<string, unknown> = {}) => (await getData('sales-items-annual', { year: '2026', ...query })).salesItemsAnnual
+  const yearList = async (query: Record<string, unknown> = {}) => (await getData('sales-items', { dateFrom: '2026-01-01', dateTo: '2026-12-31', ...query })).salesItemsReport.summary
+
+  it.each([{}, { responsibleIds: 'e1' }, { responsibleIds: 'e2' }])('total do ano = lista de 01/01 a 31/12 (%o)', async (filters) => {
+    const [a, list] = [await annual(filters), await yearList(filters)]
+    expect(a.totals).toMatchObject({ revenue: list.totalRevenue, cost: list.totalCost, commission: list.totalCommissionCost, netGain: list.totalProfit, quantity: list.totalQuantity, orderCount: list.orderCount })
+  })
+
+  it('mês pela conclusão em Brasília, com fallback na entrada', async () => {
+    const before = await annual()
+    // 01/03 02:00 UTC ainda é 28/02 em Brasília.
+    fake.tables.service_orders!.find(o => o.id === 'J')!.completion_date = '2026-03-01T02:00:00Z'
+    const after = await annual()
+    expect(after.months[1].revenue - before.months[1].revenue).toBe(300)
+    expect(after.totals.revenue).toBe(before.totals.revenue)
+  })
+
+  it('item compartilhado conta uma vez com os dois funcionários; dois filtros de categoria; sem categoria é informado', async () => {
+    fake.tables.product_categories!.push(
+      { id: 'motor', organization_id: 'org-a', deleted_at: null, name: 'Motor' },
+      { id: 'cabecote', organization_id: 'org-a', deleted_at: null, name: 'Cabeçote' }
+    )
+    fake.tables.service_orders!.push({
+      id: 'S1', organization_id: 'org-a', deleted_at: null, number: 'S1', client_id: 'c1', status: 'completed', entry_date: '2026-01-10', total_amount: 600, payment_status: 'paid',
+      items: [
+        { description: 'Pistão', quantity: 1, total_amount: 100, category_id: 'motor', commissions: [{ employee_id: 'e1', amount: 5 }, { employee_id: 'e2', amount: 5 }] },
+        { description: 'Válvula', quantity: 1, total_amount: 200, category_id: 'cabecote' },
+        { description: 'Diversos', quantity: 1, total_amount: 300 }
+      ]
+    })
+    const both = await annual({ responsibleIds: 'e1,e2', categoryIds: 'motor' })
+    expect(both.months[0]).toMatchObject({ revenue: 100, quantity: 1, orderCount: 1 })
+    const two = await annual({ categoryIds: 'motor,cabecote' })
+    expect(two.months[0].revenue).toBe(300)
+    expect(two.uncategorizedRevenue).toBeGreaterThanOrEqual(300)
+    expect((await annual()).uncategorizedRevenue).toBeNull()
+  })
+
+  it('org B fora; funcionário excluído com venda aparece como inativo', async () => {
+    const before = await annual()
+    expect(before.totals.revenue).toBeLessThan(123456)
+    expect(before.filters.availableResponsibles.map((r: any) => r.value)).not.toContain('e3')
+    fake.tables.employees!.find(e => e.id === 'e1')!.deleted_at = '2026-03-01T00:00:00Z'
+    const after = await annual({ responsibleIds: 'e1' })
+    expect(after.filters.availableResponsibles.find((r: any) => r.value === 'e1')?.label).toContain('(inativo)')
+    expect(after.totals.revenue).toBeGreaterThan(0)
+  })
+
+  it('ano inválido => 400; starter => 403', async () => {
+    expect((await callGet('sales-items-annual', { year: 'abc' })).status).toBe(400)
+    fake.tables.subscriptions![0]!.plan_key = 'starter'
+    expect((await callGet('sales-items-annual')).status).toBe(403)
+  })
+})
