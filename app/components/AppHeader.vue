@@ -1,11 +1,10 @@
 <script setup lang="ts">
 const { track } = useAnalytics()
 
-const items = computed(() => [{
-  label: 'Planos',
-  to: '/pricing',
+const items = marketingNavigation.map(item => ({
+  ...item,
   onSelect: () => track('nav_click')
-}])
+}))
 </script>
 
 <template>
